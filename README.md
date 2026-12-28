@@ -19,3 +19,9 @@ A supplied due date takes priority over the estimate from the first day of the l
 The activity catalog draws on NHS guidance for [period discomfort](https://www.nhs.uk/symptoms/period-pain/), [movement](https://www.nhs.uk/pregnancy/keeping-well/exercise/), [back discomfort](https://www.nhs.uk/pregnancy/common-symptoms/back-pain/) and [nausea in pregnancy](https://www.nhs.uk/pregnancy/common-symptoms/vomiting-and-morning-sickness/). Individual circumstances vary. Follow your care team’s advice.
 
 Urgent messages replace routine suggestions. The rules use [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/). Automated text checks can miss symptoms. Do not wait for a reminder or app response before contacting emergency services or a maternity team.
+
+## Medical records
+
+Searchable PDFs and UTF-8 text or Markdown notes are parsed locally. Image-only PDFs need a text layer. Flags use a printed label or the report’s own reference range. Unmarked values remain informational. [MedlinePlus explains why reference ranges vary](https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/).
+
+The Box adapter limits downloads to 64 MiB and uploads to 50 MiB including multipart headers. It generates a one-page PDF and a Markdown copy in `HerSpace/VisitBriefs`. The deletion check addresses only a fixed non-file sentinel. Preview operations use synthetic responses and cannot verify a live gateway policy. See [Fly’s connector catalog](https://fly.io/sprites/ecosystem/) and [Box multipart uploads](https://developer.box.com/guides/uploads/direct/file).

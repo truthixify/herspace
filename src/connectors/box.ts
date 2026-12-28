@@ -1,0 +1,217 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
+import { sampleRecordPdf } from '../vault/pdf.js';
+
+export const maxBoxUpload = 50 * 1024 * 1024;
+const maxDownload = 64 * 1024 * 1024;
+
+const item = z.object({
+  id: z.string().regex(/^\d+$/),
+  name: z.string(),
+  type: z.string(),
+  modified_at: z.string().optional(),
+});
+type Item = z.infer<typeof item>;
+type Upload = { folderId: string; filename: string; bytes: Uint8Array; contentType: string };
+
+export class FileLimitError extends Error {}
+
+class PreviewBox {
+  private entries = new Map<string, Item[]>([
+    ['0', [{ id: '1', name: 'HerSpace', type: 'folder' }]],
+    [
+      '1',
+      [
+        { id: '2', name: 'Records', type: 'folder' },
+        { id: '3', name: 'VisitBriefs', type: 'folder' },
+      ],
+    ],
+    ['2', []],
+    ['3', []],
+  ]);
+  private files = new Map<string, Uint8Array>();
+  constructor(private sample: 'lab' | 'ultrasound') {
+    this.entries.get('2')!.push({
+      id: '11',
+      name: sample === 'lab' ? 'November blood panel.pdf' : 'Week 16 ultrasound.pdf',
+      type: 'file',
+    });
+  }
+  list(id: string) {
+    return Response.json({ entries: this.entries.get(id) ?? [] });
+  }
+  async download(id: string) {
+    const data = id === '11' ? await sampleRecordPdf(this.sample) : this.files.get(id);
+    return data ? new Response(new Uint8Array(data)) : new Response(null, { status: 404 });
+  }
+  upload(input: Upload) {
+    const digest = createHash('sha256')
+      .update(input.folderId)
+      .update(input.filename)
+      .update(input.bytes)
+      .digest();
+    const id = '1' + digest.readBigUInt64BE().toString();
+    const entry = { id, type: 'file', name: input.filename };
+    if (!this.files.has(id)) this.entries.get(input.folderId)!.push(entry);
+    this.files.set(entry.id, input.bytes);
+    return Response.json({ entries: [entry] }, { status: 201 });
+  }
+}
+
+function boxId(value: string) {
+  if (!/^\d+$/.test(value)) throw new Error('Invalid Box ID');
+  return value;
+}
+
+export class BoxVaultClient {
+  private local?: PreviewBox;
+  constructor(
+    private gateway: SpritesConnectorClient,
+    sample: 'lab' | 'ultrasound' = 'lab',
+  ) {
+    if (gateway.preview) this.local = new PreviewBox(sample);
+  }
+  private async items(folderId: string) {
+    const entries: Item[] = [];
+    let total = 0;
+    do {
+      const offset = entries.length;
+      const path = `/2.0/folders/${boxId(folderId)}/items` + (offset ? `?offset=${offset}` : '');
+      const response = requireSuccess(
+        'box',
+        await this.gateway.request({
+          provider: 'box',
+          path,
+          method: 'GET',
+          preview: () => this.local!.list(folderId),
+        }),
+      );
+      const page = z
+        .object({ entries: z.array(item), total_count: z.number().optional() })
+        .parse(await response.json());
+      entries.push(...page.entries);
+      total = page.total_count ?? entries.length;
+      if (!page.entries.length) break;
+    } while (entries.length < total);
+    return entries;
+  }
+  private async folder(parent: string, name: string) {
+    const found = (await this.items(parent)).find(
+      (row) => row.type === 'folder' && row.name === name,
+    );
+    if (found) return found.id;
+    const response = await this.gateway.request({
+      provider: 'box',
+      path: '/2.0/folders',
+      method: 'POST',
+      body: JSON.stringify({ name, parent: { id: parent } }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (response.status === 409) {
+      const concurrent = (await this.items(parent)).find(
+        (row) => row.type === 'folder' && row.name === name,
+      );
+      if (concurrent) return concurrent.id;
+    }
+    return item.parse(await requireSuccess('box', response).json()).id;
+  }
+  async ensureFolderStructure() {
+    const root = await this.folder('0', 'HerSpace');
+    return {
+      records: await this.folder(root, 'Records'),
+      briefs: await this.folder(root, 'VisitBriefs'),
+    };
+  }
+  async listRecords(folderId: string) {
+    return (await this.items(folderId)).filter(
+      (row) => row.type === 'file' && /\.(pdf|md|txt)$/i.test(row.name),
+    );
+  }
+  async downloadFile(fileId: string) {
+    const response = requireSuccess(
+      'box',
+      await this.gateway.request({
+        provider: 'box',
+        method: 'GET',
+        path: `/2.0/files/${boxId(fileId)}/content`,
+        preview: () => this.local!.download(fileId),
+      }),
+    );
+    const error = new FileLimitError('Box downloads cannot exceed 64 MiB.');
+    if (Number(response.headers.get('content-length')) > maxDownload) {
+      await response.body?.cancel();
+      throw error;
+    }
+    if (!response.body) throw new Error('Empty Box download');
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxDownload) {
+        await reader.cancel();
+        throw error;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  }
+  async uploadFile(input: Upload) {
+    const error = new FileLimitError(
+      'Box uploads cannot exceed 50 MiB including multipart headers.',
+    );
+    if (input.bytes.length >= maxBoxUpload) throw error;
+    if (!input.filename.trim() || input.filename.length > 255 || /[\\/\r\n]/.test(input.filename))
+      throw new Error('Invalid filename');
+    const form = new FormData();
+    form.append(
+      'attributes',
+      JSON.stringify({ name: input.filename, parent: { id: boxId(input.folderId) } }),
+    );
+    form.append(
+      'file',
+      new Blob([new Uint8Array(input.bytes)], { type: input.contentType }),
+      input.filename,
+    );
+    // Box counts the complete multipart envelope, including its boundary.
+    const encoded = new Response(form);
+    const body = await encoded.arrayBuffer();
+    if (body.byteLength > maxBoxUpload) throw error;
+    const response = requireSuccess(
+      'box',
+      await this.gateway.request({
+        provider: 'box',
+        method: 'POST',
+        path: '/api/2.0/files/content',
+        body,
+        headers: { 'content-type': encoded.headers.get('content-type')! },
+        preview: () => this.local!.upload(input),
+      }),
+    );
+    return z.object({ entries: z.array(item).min(1) }).parse(await response.json()).entries[0]!;
+  }
+  async verifyDeleteProtection(probeFileId = '0') {
+    // Zero can identify the Box root folder but never a medical file.
+    if (probeFileId !== '0') throw new Error('Only the non-file sentinel is allowed');
+    const response = await this.gateway.request({
+      provider: 'box',
+      method: 'DELETE',
+      path: '/2.0/files/0',
+      preview: () => new Response(null, { status: 403 }),
+    });
+    const blocked = response.status === 403 || response.status === 405;
+    return {
+      blocked,
+      status: response.status,
+      verified: blocked && !this.gateway.preview,
+      outcome: this.gateway.preview
+        ? 'preview_mock'
+        : blocked
+          ? 'blocked_by_gateway'
+          : 'unconfirmed',
+    };
+  }
+}
