@@ -1,356 +1,320 @@
-# HerSpace: Authoritative Technical & Product Specification
+# HerSpace product and technical specification
 
-**Product:** HerSpace (Whole-Life Women's Health, Cycle, Pregnancy & Voice Companion)
-**Runtime:** Dedicated Hardware-Isolated Fly.io Sprite (Sprites 2, Node.js 24+ ESM)
-**Status:** Authoritative design specification
+**Product goal.** A woman can start a private check-in on her own phone, learn what has helped her before and take a concise, accurate history to her next appointment. She controls what she records, what she shares and when reminders stop.
 
----
+**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The browser companion and Node service run with preview data. The current local build serves the companion at the root, uses same-origin requests and has no managed enrollment. Managed signup, the public site, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
 
-## 1. Product Purpose & Core Promise
+[First use](#1-product-experience) · [Access](#2-architecture-and-access) · [Providers](#3-runtime-and-provider-contracts) · [Clinical safety](#44-clinical-safety) · [API](#5-http-api-contract) · [Web](#6-website-and-companion) · [Mobile](#7-native-mobile-apps) · [Release checks](#8-release-evidence)
 
-**HerSpace** is a private, mobile-first personal companion built around a woman's entire physical
-and emotional rhythm. Rather than acting like a cold period spreadsheet or an ad-funded health
-surveillance app, HerSpace behaves like a warm, observant, always-with-you friend on her phone:
+## 1. Product experience
 
-1. **Whole-Cycle & Real-Time Awareness:** Tracks menstrual, follicular, ovulatory, and luteal
-   phases, predicts upcoming periods and fertile windows from her actual logged history, tracks
-   mood, energy, sleep, hydration, cravings, and symptoms, and delivers proactive real-time updates
-   and gentle check-in reminders.
-2. **A Real Voice & Text Friend:** Lets her talk hands-free (while cramping in bed, commuting, or
-   exhausted) and hear warm, calm spoken replies and tailored comfort suggestions.
-3. **Actionable Pain-Relief & Lifestyle Care:** Recommends gentle, non-pharmacological comfort
-   activities matched to her exact phase, symptoms, and past what-worked-for-me history (heat
-   therapy timers, guided lower-back stretches, breathing resets, warm tea/hydration pacing, gentle
-   movement, rest windows).
-4. **Seamless Pregnancy Mode:** With one tap, shifts her entire companion into week-by-week
-   pregnancy support (gestational week and trimester calculator, fetal growth milestones,
-   trimester-safe symptom and comfort guidance, kick/symptom check-ins, and OB-GYN appointment
-   preparation) without losing her prior cycle and medical history.
-5. **Private Medical Vault & OB-GYN Visit Prep:** Reads her uploaded lab panels, prescriptions, and
-   ultrasound summaries directly from her own **Box** vault, extracts structured biomarkers locally
-   on her Sprite, connects them to her longitudinal symptom memory in **Pinecone**, and writes a
-   clean 1-page **"Next OB-GYN Visit Brief"** back to Box.
-6. **Her Own Private Computer, Not a Surveillance Cloud:** Each woman's companion runs inside her
-   own hardware-isolated, persistent Linux **Fly.io Sprite**. Her intimate health database lives on
-   her Sprite's durable disk (SQLite), never a shared multi-tenant ad-tech server, and every
-   external API call routes through **Fly.io Sprites Connectors** so raw API keys never enter the
-   Sprite.
+### 1.1 Three ways to use HerSpace
 
----
+| Surface                           | What opens                                           | What a person can do                                                                                                                     |
+| --------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Public website                    | `/`, `/how-it-works`, `/privacy`, `/download`        | Explore a fictional example, understand data use and choose a supported installation.                                                    |
+| Web companion                     | `/app` in a mobile or desktop browser                | Start privately, return to an account or choose an isolated sample. A signed-in owner can track, review, correct and export her history. |
+| Installed iPhone and Android apps | The bundled companion, opening directly into the app | Use the same four tabs with device unlock, protected offline check-ins, scheduled reminders, recording, playback and optional haptics.   |
 
-## 2. Architecture Overview
+The installed apps use [Capacitor 9](https://capacitorjs.com/docs) to package the React interface with iOS and Android projects. Swift and Kotlin implement platform integrations. The bundle must work without downloading the website at launch.
 
-```
-+-------------------------------------------------------------------------+
-| Mobile-First Phone Companion (React + Vite + Tailwind + Framer Motion)  |
-| - Mobile shell (Today · Voice Friend · Relief · Vault · Mode Switch)    |
-| - Real-time SSE notification & reminder stream (/api/events)            |
-| - Discreet "Inspect Sprite" drawer (live zero-key & Connector traces)   |
-+------------------------------------+------------------------------------+
-                                     | HTTPS (Fly Per-Service Public URL)
-                                     v
-+-------------------------------------------------------------------------+
-| Dedicated Fly.io Sprite (Sprites 2, Hardware-Isolated Linux MicroVM)    |
-| Registered service: `http` on 0.0.0.0:8080 (`sprite-env service`)       |
-|                                                                         |
-|  1. API & SSE Server (`src/server/`)                                    |
-|  2. Cycle & Pregnancy Engine (`src/domain/cycle.ts`, `pregnancy.ts`)    |
-|  3. Clinical Safety Guardrail Classifier (`src/domain/safety.ts`)       |
-|  4. Proactive Reminder Scheduler (`src/domain/scheduler.ts`)            |
-|  5. Local PDF & Document Extractor (`src/vault/pdf-extractor.ts`)       |
-|  6. Companion Orchestrator (`src/agent/orchestrator.ts`)                |
-|  7. Durable SQLite Store (`/data/herspace.db` on Sprite durable disk)   |
-|  8. Zero-Key Audit & Trace Ring Buffer (`src/connectors/telemetry.ts`)  |
-+----+--------------------+--------------------+--------------------+-----+
-     |                    |                    |                    |
-     | Sprites 2 Gateway: http://sprite.internal/v1/gateway/<provider>/<id>/...
-     | (Zero API keys stored inside Sprite env or disk; deny-by-default policies)
-     v                    v                    v                    v
-+---------+        +------------+        +------------+       +-----------+
-|   Box   |        |  Deepgram  |        |  Pinecone  |       |    LLM    |
-|  Vault  |        | Voice I/O  |        | Body Memory|       | Connector |
-| (Read/  |        | /v1/listen |        | 2026-10    |       | (OpenRtr/ |
-| Upload; |        | /v1/speak  |        | Upsert &   |       | Anthropic/|
-| DELETE  |        |            |        | Semantic   |       | Gemini)   |
-| blocked)|        |            |        | Query      |       |           |
-+---------+        +------------+        +------------+       +-----------+
-                                                                    |
-                   Optional: WorkOS AuthKit / Audit Logs (SDK or Custom API Connector)
+### 1.2 First use, return and recovery
+
+1. **Start privately** is the primary choice. Show what is stored, the operating cost to the user, available service period and how to leave. The initial managed pilot is operator-funded within an approved capacity. Never start paid usage for the user implicitly. When capacity is exhausted offer a retry or a clearly labeled sample.
+2. Verify the owner through a managed identity service. Provision one private environment automatically or resume an existing one. Show progress, safe retry and a support reference on failure. No Fly account, developer tools, provider key or pasted URL is part of normal setup. Until a private destination is confirmed, collect no health input.
+3. Ask for preferred name, time zone and tracking preferences. Let the user skip uncertain dates and go straight to a quick check-in. Show estimates only when sufficient dates exist. Ask for microphone, notifications, optional providers and device lock separately when useful. Declining all optional integrations still permits check-ins, history, safety guidance and locally computed summaries.
+4. **Reconnect my account** verifies identity again, opens the same history and lists paired devices with last use and a revoke action. Recovery must work without the old phone. Explain that unsynced entries on a lost device cannot be recovered from the server.
+5. **Explore a sample** is an explicit alternative. Amara and Nadia are fictional. Preserve a persistent sample label, reset and exit. A public sample accepts preset interactions only, including prepared voice and document examples. No personal typing, recording or uploads, no sample-to-owner migration and no fallback to a demo on authentication or network failure. A local development preview may accept synthetic test input.
+
+A returning owner lands on **Today** after any required unlock. Display the last successful sync time and a separate state for each pending or failed action. Show urgent guidance ahead of routine activities. From History, the owner can open a prior check-in, correct it and see the impact on estimates, suggested care and the next visit brief.
+
+## 2. Architecture and access
+
+```text
+Public site and sample ── fictional data only, separate storage and provider grants
+
+Web /app ──────────┐                     Identity and provisioning service
+iOS / Android ─────┴─ authenticated HTTPS ── owner and device binding
+                                             │
+                                  Private route for that owner
+                                             │
+                                  Dedicated Fly.io Sprite
+                                    Node 24+ ESM, SQLite
+                                  API, events, safety, timers
+                                             │
+                                Sprites Connectors, by consent
+                          Box · Deepgram · Pinecone · LLM · optional WorkOS
 ```
 
----
+### 2.1 Ownership and isolation
 
-## 3. Verified Fly.io Sprites 2 & Connector Contracts
+- Separate the public origin and sample environment from personal storage, connector grants, caches, event streams, telemetry and downloads. Personal data belongs to one dedicated Sprite. Never clone a seeded or previously used environment for another person.
+- The managed service keeps the minimum identity, device, billing status and owner-to-Sprite mapping required for access. An authenticated routing service can forward the request to the owner's private service. Do not persist clinical payloads there or include them in access logs. Provisioning privileges stay outside the phone, front end and personal Sprite. Never hand an organization credential to an end user.
+- Enforce a single binding per verified owner. Provisioning is resumable and idempotent. Repeated taps, partial failures or a second phone cannot allocate a second billable environment. Block personal access until the owner mapping, tenant isolation, schema and service readiness are confirmed. Surface service interruptions and allow recovery without support staff reading records.
+- **Owner authorization is mandatory.** WorkOS is one optional implementation. Require verified owner and current device session on all personal reads, writes, exports, streams and downloads. Derive scope on the server. Enforce revocation on active streams and future requests. Service access, CORS and a phone unlock each have separate jobs. Check [Fly service visibility](https://docs.fly.io/sprites/concepts/services) and [OWASP mobile authentication](https://mas.owasp.org/MASVS/controls/MASVS-AUTH-1/).
+- Web uses secure, HttpOnly, same-site owner sessions with request-origin and anti-forgery checks. Native uses the platform browser for sign-in and device-protected session storage. Refresh and expire sessions explicitly. Use an authenticated stream transport on native. Never place session material in URLs. Reverify the owner for device removal, export, endpoint changes or account closure.
+- An optional advanced pairing flow may accept a verified HTTPS Sprite endpoint after confirming the intended owner. Disconnect and clear the previous scope before switching. Never redirect a pending write to a different endpoint, profile or account.
 
-All external integrations MUST obey the verified Fly.io Sprites 2 platform specifications:
+### 2.2 What happens to data
 
-### 3.1 Sprite Runtime & Lifecycle
+| Location              | Purpose and control                                                                                                                                                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Phone                 | Only the protected working set and pending entries described in §7. Clear accepted drafts, temporary recordings, notifications and session material at the specified lifecycle boundaries.                                                                                            |
+| Personal Sprite       | Source of truth for entries, consent, corrections, reminders and visit preparation. Retain history until the owner removes it or closes her account. Keep recovery copies encrypted and access restricted.                                                                            |
+| Optional provider     | Explain the named recipient, fields, purpose, retention and consequences of refusal before sending data. Ask separately for Box, voice, semantic memory and model assistance. Separate document storage approval from permission to use document content for memory or model context. |
+| Support and analytics | Give an opaque reference for a failed action. Exclude clinical text, filenames, transcripts, audio, identifiers in URLs, tokens, provider responses and screenshots of personal records. No ad tracking or sale of health information.                                                |
 
-- **Gateway Base URL:**
-  - Sprites 2 (default): `http://sprite.internal/v1/gateway`
-  - Sprites 1 (fallback via `HERSPACE_GATEWAY_BASE_URL`): `https://api.sprites.dev/v1/gateway`
-  - Pattern: `<gateway_base>/<provider>/<connection_id>/<provider_path>`
-- **Zero-Key Invariant:** No provider API key or OAuth token (`BOX_*`, `DEEPGRAM_*`, `PINECONE_*`,
-  `OPENAI_*`, `ANTHROPIC_*`, `OPENROUTER_*`) is ever placed in the Sprite's environment variables or
-  written to disk. Only non-secret connector identifiers (`HERSPACE_BOX_CONN_ID`,
-  `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID`, optional
-  `HERSPACE_WORKOS_CONN_ID`) are configured.
-- **Per-Service HTTP Registration:**
-  - Server listens on `0.0.0.0:${PORT || 8080}`.
-  - Registered via `sprite-env service register http --port 8080 --protocol http -- npm start`.
-  - Sleeping Sprite wakes automatically on incoming HTTP request or scheduled automation trigger,
-    keeping `/data/herspace.db` intact on durable disk across sleeps and restarts.
-- **Checkpoints & Forking:**
-  - Clean base Sprite state can be checkpointed before loading demo personas or onboarding a new
-    user, and forked (`fly sprites fork`) to instantiate a completely isolated personal Sprite per
-    user.
+Record a versioned grant for each purpose with issue and withdrawal times. Start optional sharing off. Recheck consent before every outbound operation, including retries. Withdrawal cancels pending transfers, blocks further reads and recall, and offers removal of previously shared derivatives. Give explicit options for data already sent. Never silently backfill history after opt-in. After withdrawal, permit only separately authorized cleanup of existing copies, with no new health content sent.
 
-### 3.2 Box Connector Contract
+**Export and removal.** Provide an in-app export in readable and machine-readable formats with dates, units, source references and corrections. Separate confirmed removal of an entry, disconnection of a provider and closure of the account. Show affected devices, external copies and the limits of remote erasure before confirmation. A durable job reports per-destination progress, failures and retry options. Account closure immediately ends sessions, stops reminders and ordinary processing, and provides a separate verified way to check progress.
 
-- **Verified Capabilities:** OAuth `root_readwrite`; read/list folders, download files (`<= 64 MiB`
-  per response; Range supported for larger files), create folders, upload files/versions (`<= 50 MiB`
-  including multipart overhead; chunked uploads not supported).
-- **Native Gateway Safety Invariant:** Fly's Box Connector **natively refuses deletion, sharing
-  changes, and account administration**. HerSpace relies on and visibly surfaces this guarantee in
-  the `Inspect Sprite` drawer (including a live 1-click **"Verify Delete Protection"** probe showing
-  the gateway blocking a test `DELETE` call).
-- **Folder Layout in User's Box:**
-  - `/HerSpace/Records/` (incoming lab PDFs, prescriptions, ultrasound summaries)
-  - `/HerSpace/VisitBriefs/` (generated 1-page OB-GYN visit preparation briefs uploaded by HerSpace)
-  - `/HerSpace/CareExports/` (optional periodic cycle/pregnancy summaries)
-- **Box API Endpoints via Gateway:**
-  - List folder items: `GET /2.0/folders/:folder_id/items`
-  - Download file content: `GET /2.0/files/:file_id/content`
-  - Create folder: `POST /2.0/folders`
-  - Upload file (`multipart/form-data`, `<= 50 MiB`): `POST /api/2.0/files/content` (or upload host
-    path mapped by Fly Box Connector; to be verified during the live connector check and abstracted behind
-    `BoxConnectorAdapter`).
+**Pilot retention targets.** Delete active server-side HerSpace copies within 24 hours of confirmation and expire recovery copies within 30 days. Exports expire after 24 hours or first successful retrieval. Apply deletion records before restored data can be read. User-downloaded files and Box originals remain under the user's control. Provider-specific retention and deletion mechanisms must be verified and disclosed before enabling the corresponding feature. Report unresolved copies honestly. A removal receipt may contain status and dates only. Explain separately when an offline device can clear its local state (§7.2). Validate these targets with privacy and operations reviewers before a personal pilot.
 
-### 3.3 Deepgram Connector Contract
+## 3. Runtime and provider contracts
 
-- **Verified Capabilities:**
-  - Speech-to-Text (prerecorded): `POST /v1/listen?model=nova-3&smart_format=true&punctuate=true`
-    accepting recorded browser audio (`audio/webm`, `audio/mp4`, `audio/wav`, `< 10 MiB` enforced by
-    HerSpace, well under Deepgram's `32 MB` / `120 s` limit).
-  - Text-to-Speech (HTTP buffered): `POST /v1/speak?model=aura-2-thalia-en` (or configurable warm
-    voice model via `HERSPACE_DEEPGRAM_TTS_MODEL`), returning `audio/mpeg` streamed to the phone
-    audio player.
-  - Note: WebSocket realtime Voice Agent is NOT supported by the Deepgram Sprites Connector;
-    HerSpace uses a fast, crisp **Hold-to-Talk -> Prerecorded `/v1/listen` -> Companion Reply ->
-    HTTP `/v1/speak`** loop that works reliably on iOS Safari, Android Chrome, and desktop browsers.
+### 3.1 Sprite runtime
 
-### 3.4 Pinecone Connector Contract
+The persistent Node.js 24+ TypeScript service serves the API and server-sent events (SSE), runs the scheduler and parses documents locally. Use SQLite WAL at `/data/herspace.db` on the Sprite. Local development uses `./data/herspace.db` and `HERSPACE_BIND_HOST=127.0.0.1`. The Sprite listens on `0.0.0.0` at `PORT` or `8080` and registers with `sprite-env service register http --port 8080 --protocol http -- npm start`. Run the scheduler while awake and on an authorized wake trigger. Verify sleep, wake, restart and restore separately.
 
-- **Verified Capabilities:**
-  - Header `X-Pinecone-Api-Version: 2026-10` for document indexes (or `2025-10` for standard vector
-    indexes).
-  - Default `HERSPACE_PINECONE_INDEX_KIND=documents` uses an integrated embedding field `text`,
-    with `POST /indexes/<index>/namespaces/user:<profile_id>/documents/upsert` and
-    `POST /indexes/<index>/namespaces/user:<profile_id>/documents/search`.
-  - Set `HERSPACE_PINECONE_INDEX_KIND=vectors` for a compatible standard vector index.
-    `POST /embed` uses `llama-text-embed-v2`. Both `POST /indexes/<index>/vectors/upsert` and
-    `POST /indexes/<index>/query` carry `namespace: user:<profile_id>` in the request body.
-  - Note: Index deletion is blocked in the connector; HerSpace creates/uses a single dedicated
-    index (`herspace-memory`) and namespaces memories cleanly by profile and memory kind
-    (`symptom_episode`, `relief_outcome`, `lab_finding`, `pregnancy_note`, `conversation_summary`).
+All external provider calls from the Sprite flow through the injectable `SpritesConnectorClient`. The [Fly connector catalog](https://fly.io/sprites/ecosystem/) defines the supported operations. Provider keys and OAuth credentials stay outside the Sprite, app bundles, logs and source. Restrict each connection to its intended environment. An environment variable name check cannot certify all storage or previous configurations.
 
-### 3.5 LLM Provider Connector Contract
+- Gateway path `<gateway_base>/<provider>/<connection_id>/<provider_path>`. Use `http://sprite.internal/v1/gateway` for Sprites 2 and `https://api.sprites.dev/v1/gateway` for the legacy `HERSPACE_GATEWAY_BASE_URL` option.
+- Configure only non-secret settings such as `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` and optional `HERSPACE_WORKOS_CONN_ID`. Distinguish service mode (`preview` or `live`) from availability and consent for each provider. A missing optional provider disables its feature with an explanation. A personal deployment without owner enforcement must refuse startup.
+- Allow the configured web origin and the exact Capacitor origins used by the signed builds, normally `capacitor://localhost` and `https://localhost`. Allow `http://localhost` only for an explicitly configured development build. Handle preflight, authenticated fetch and event reconnection consistently. Preserve same-origin restrictions for other browser traffic.
 
-- Routed through Fly's built-in **OpenRouter**, **Anthropic**, **OpenAI**, or **Google Gemini**
-  Sprites Connector (`HERSPACE_LLM_PROVIDER`, `HERSPACE_LLM_CONN_ID`, `HERSPACE_LLM_MODEL`), so
-  model keys never enter the Sprite.
-- Structured JSON + warm conversational response generation with deterministic fallback synthesis
-  when running offline/in CI tests.
+### 3.2 Box
 
-### 3.6 WorkOS Integration (Optional Partner Track)
+The connector's `root_readwrite` grant extends beyond the folders HerSpace uses. Explain that scope on connection. Restrict the app to `/HerSpace/Records/` for source files, `/HerSpace/VisitBriefs/` for PDF and Markdown pairs and optional `/HerSpace/CareExports/` for requested exports. A reconnect must re-establish the same owner and Box account.
 
-- WorkOS is optional and can be integrated in two ways:
-  1. **Custom API Connector** (wrapping WorkOS Audit Logs / User Management HTTP API through the
-     Sprites gateway) when `HERSPACE_WORKOS_CONN_ID` is configured; and/or
-  2. **WorkOS AuthKit** sign-in gate for private personal vault access (with a clean 1-click
-     signed-out judge preview mode so evaluators can test every screen without creating an account).
+Uploads including multipart overhead must fit 50 MiB. No chunked upload. Downloads are limited to 64 MiB per response. Use bounded ranges when supported or explain the size limit. The connector blocks deletion, sharing changes and account administration. A verification request may target only the fixed non-file ID `0`. Show `blocked_by_gateway` only for a confirmed live gateway refusal of that operation. A generic failure proves nothing about the policy. Explain how to delete originals in Box and prevent removed references from reappearing on the next sync.
 
----
+### 3.3 Deepgram
 
-## 4. Core Domain Models & Deterministic Logic
+Use recorded voice turns under 10 MiB sent to `POST /v1/listen?model=nova-3&smart_format=true&punctuate=true`. Negotiate WebM, MP4 or WAV and test M4A container and MIME handling on iPhone before claiming support. The connector limit is 32 MB with a 120-second upstream timeout. Synthesize permitted replies through `POST /v1/speak?model=aura-2-thalia-en` or `HERSPACE_DEEPGRAM_TTS_MODEL` and play buffered MPEG audio. Use a short-lived recording in memory. Discard it on completion, cancel, interruption or failure. Explain provider processing before first use. The connector supports prerecorded HTTP turns. Any future hands-free experience requires explicit start, stop, visible listening state and a tested foreground-only turn boundary.
 
-### 4.1 Durable SQLite Schema (`/data/herspace.db`)
+### 3.4 Pinecone
 
-All state persists on the Sprite's durable root disk in SQLite (WAL mode enabled). Set
-`HERSPACE_DB_PATH=/data/herspace.db` on the Sprite. Local development defaults to
-`./data/herspace.db`. Tables use strict types, ISO dates and UTC timestamps.
+Use a dedicated per-owner index or a globally unique server-assigned owner namespace. `user:<profile_id>` is safe only when that identifier is unique within the index. A local `owner` ID can repeat across Sprites. Scope every upsert, query and removal to the verified owner and source revision. The `herspace-memory` index supports `symptom_episode`, `relief_outcome`, `lab_finding`, `pregnancy_note` and `conversation_summary`. Document indexes use `X-Pinecone-Api-Version: 2026-10` and vector indexes use `2025-10`. HerSpace never deletes an index. Filter removed, superseded or withdrawn records before displaying or using them, even while cleanup is pending.
 
-1. `profile`:
-   - `id`, `display_name`, `mode` (`'cycle' | 'pregnancy'`), `timezone`, `average_cycle_length`
-     (default `28`), `average_period_length` (default `5`), `last_period_start` (ISO date),
-     `lmp_date` (for pregnancy calculation), `due_date` (ISO date), `voice_enabled` (`0 | 1`),
-     `quiet_hours_start`, `quiet_hours_end`, `created_at`, `updated_at`.
-2. `cycle_periods`:
-   - `id`, `profile_id`, `start_date`, `end_date`, `flow_intensity` (`'spotting' | 'light' | 'medium' | 'heavy'`),
-     `notes`, `created_at`.
-3. `daily_logs`:
-   - `id`, `profile_id`, `log_date`, `mood` (`'calm' | 'happy' | 'sensitive' | 'anxious' | 'low' | 'exhausted'`),
-     `energy_level` (`1..5`), `pain_level` (`0..10`), `sleep_hours`, `hydration_glasses`,
-     `symptoms_json` (array of structured tags: `cramps`, `lower_back_pain`, `bloating`, `headache`,
-     `fatigue`, `nausea`, `tender_breasts`, `brain_fog`, `insomnia`, `heartburn`, `swelling`),
-     `fetal_kicks` (nullable int, Pregnancy Mode), `free_text`, `created_at`.
-4. `relief_sessions`:
-   - `id`, `profile_id`, `activity_id`, `activity_title`, `phase_or_trimester`, `started_at`,
-     `completed_at`, `pain_before`, `pain_after`, `helped` (`-1 | 0 | 1`), `notes`.
-5. `conversations`:
-   - `id`, `profile_id`, `role` (`'user' | 'companion'`), `input_mode` (`'text' | 'voice'`),
-     `transcript`, `reply_text`, `audio_available`, `safety_level` (`'normal' | 'caution' | 'urgent'`),
-     `cited_memory_ids_json`, `cited_record_ids_json`, `suggested_activities_json`, `created_at`.
-6. `medical_records`:
-   - `id`, `profile_id`, `box_file_id`, `filename`, `record_kind` (`'lab_panel' | 'ultrasound' | 'prescription' | 'visit_brief' | 'other'`),
-     `recorded_date`, `extracted_text`, `biomarkers_json` (array of `{ name, value, unit, flag }`),
-     `summary`, `pinecone_synced` (`0 | 1`), `created_at`.
-7. `reminders`:
-   - `id`, `profile_id`, `kind` (`'period_upcoming' | 'hydration' | 'relief_checkin' | 'prenatal_vitamin' | 'appointment_prep' | 'gentle_checkin'`),
-     `title`, `message`, `due_at`, `status` (`'scheduled' | 'delivered' | 'acknowledged' | 'snoozed'`),
-     `created_at`, `delivered_at`.
-8. `connector_traces`:
-   - `id`, `provider` (`'box' | 'deepgram' | 'pinecone' | 'llm' | 'workos'`), `method`,
-     `gateway_path` (redacted of any sensitive payloads), `status_code`, `latency_ms`,
-     `outcome` (`'ok' | 'blocked_by_gateway' | 'error' | 'preview_mock'`), `note`, `created_at`.
+### 3.5 Language model
 
-### 4.2 Cycle Phase & Prediction Engine (`src/domain/cycle.ts`)
+Use `HERSPACE_LLM_PROVIDER` and `HERSPACE_LLM_MODEL` with OpenRouter, Anthropic, OpenAI or Google Gemini through the gateway. Send minimum consented context. Constrain output to vetted responses and eligible activities. Validate the result locally and use safe deterministic wording on invalid or unavailable responses. Never forward raw files or a full health history.
 
-- Computes rolling personalized `cycleLength` from the last up to 6 logged `cycle_periods`
-  (clamped to `21..45` days; falls back to `profile.average_cycle_length`).
-- Computes current `cycleDay` (1-indexed), `phase`:
-  - `menstrual`: days `1 .. periodLength`
-  - `follicular`: days `periodLength + 1 .. ovulationDay - 3`
-  - `ovulatory`: days `ovulationDay - 2 .. ovulationDay + 1` (where `ovulationDay = cycleLength - 14`)
-  - `luteal`: days `ovulationDay + 2 .. cycleLength`
-- Outputs deterministic `nextPeriodDate`, `daysUntilNextPeriod`, `fertileWindow` (`start..end`),
-  and plain-English phase context (energy expectations, hydration/iron/magnesium focus, gentle
-  self-care cues).
+### 3.6 Identity and audit
 
-### 4.3 Pregnancy Mode Engine (`src/domain/pregnancy.ts`)
+A trusted sign-in front end can use WorkOS AuthKit with issuer, client, expiry, owner and organization validation. Optional WorkOS Audit Logs use a scoped custom API connector and metadata-only events. Authentication and account lifecycle must still work with an equivalent selected identity service when this integration is absent. Test the full sign-in and recovery path before describing personal access as available.
 
-- Computes `gestationalDays`, `gestationalWeeks` (`1..42`), `remainderDays` (`0..6`), `trimester`
-  (`1` = weeks 1..13, `2` = weeks 14..27, `3` = weeks 28..42), `estimatedDueDate` (from `due_date`
-  or `lmp_date + 280 days`), and curated weekly milestone metadata (size comparison, body changes,
-  trimester-safe comfort activities, OB-GYN visit checklist prompts).
-- Enforces **trimester safety filtering** on the Relief Activity Catalog: activities marked
-  `pregnancySafe: false` (for example, deep belly heat directly on the abdomen, prone belly
-  stretches, intense twisting poses) are **deterministically excluded** in Pregnancy Mode and
-  replaced with trimester-safe alternatives (warm foot soak, side-lying hip release, prenatal cat-cow,
-  guided paced breathing, elevated legs rest).
+## 4. Health records and deterministic behavior
 
-### 4.4 Clinical Safety Guardrail Classifier (`src/domain/safety.ts`)
+### 4.1 Durable SQLite schema
 
-Deterministic pre- and post-check running on every user message, voice transcript, and symptom log:
+The original eight tables form the migration baseline. Migrate existing databases in a transaction, keep stable identifiers and relationships, and test a restored copy before rollout.
 
-- **`urgent` triggers (non-exhaustive, deterministic regex + structured symptom rules):**
-  - During Pregnancy Mode: vaginal bleeding / spotting with cramping, severe one-sided abdominal
-    pain, sudden severe headache + vision blur/spots + sudden face/hand swelling (preeclampsia red
-    flags), fluid leaking / water breaking before 37 weeks, noticeably decreased fetal movement,
-    high fever (`>= 38 C / 100.4 F`), chest pain, shortness of breath, fainting.
-  - Any Mode: passing out / fainting, soaking through a pad/tampon every hour for 2+ hours,
-    suicidal/self-harm ideation, sudden severe chest or pelvic pain.
-  - **Mandatory Behavior on `urgent`:** Emit a high-clarity urgent care banner advising immediate
-    contact with an OB-GYN, midwife, or local emergency services, log the safety classification,
-    and suppress casual "just try tea/stretching" dismissal.
-- **`caution` triggers:** persistent pain `>= 8/10`, missed period + positive test mention, new
-  recurring dizziness, abnormal lab flags (`low ferritin`, `low hemoglobin`, `elevated TSH`).
-  Companion offers gentle comfort AND recommends raising the finding at her next doctor visit
-  (automatically offering to add it to her Box OB-GYN Visit Brief).
-- **Non-diagnostic invariant:** Never output medication dosages or medical diagnoses; always frame
-  patterns as personal observations to discuss with a clinician.
+1. `profile`: `id`, `display_name`, `mode` (`'cycle' | 'pregnancy'`), `timezone`,
+   `average_cycle_length` (default `28`), `average_period_length` (default `5`),
+   `last_period_start`, `lmp_date`, `due_date`, `voice_enabled`, `quiet_hours_start`,
+   `quiet_hours_end`, `created_at`, `updated_at`.
+2. `cycle_periods`: `id`, `profile_id`, `start_date`, `end_date`, `flow_intensity`
+   (`'spotting' | 'light' | 'medium' | 'heavy'`), `notes`, `created_at`.
+3. `daily_logs`: `id`, `profile_id`, `log_date`, `mood` (`'calm' | 'happy' | 'sensitive' | 'anxious'
+| 'low' | 'exhausted'`), `energy_level` (`1..5`), `pain_level` (`0..10`), `sleep_hours`,
+   `hydration_glasses`, `symptoms_json`, `fetal_kicks` (nullable int, Pregnancy Mode), `free_text`,
+   `created_at`.
+4. `relief_sessions`: `id`, `profile_id`, `activity_id`, `activity_title`, `phase_or_trimester`,
+   `started_at`, `completed_at`, `pain_before`, `pain_after`, `helped` (`-1 | 0 | 1`), `notes`.
+5. `conversations`: `id`, `profile_id`, `role` (`'user' | 'companion'`), `input_mode`
+   (`'text' | 'voice'`), `transcript`, `reply_text`, `audio_available`, `safety_level`
+   (`'normal' | 'caution' | 'urgent'`), `cited_memory_ids_json`, `cited_record_ids_json`,
+   `suggested_activities_json`, `created_at`.
+6. `medical_records`: `id`, `profile_id`, `box_file_id`, `filename`, `record_kind`
+   (`'lab_panel' | 'ultrasound' | 'prescription' | 'visit_brief' | 'other'`), `recorded_date`,
+   `extracted_text`, `biomarkers_json`, `summary`, `pinecone_synced`, `created_at`.
+7. `reminders`: `id`, `profile_id`, `kind` (`'period_upcoming' | 'hydration' | 'relief_checkin' |
+'prenatal_vitamin' | 'appointment_prep' | 'gentle_checkin'`), `title`, `message`, `due_at`,
+   `status` (`'scheduled' | 'delivered' | 'acknowledged' | 'snoozed'`), `created_at`, `delivered_at`.
+8. `connector_traces`: `id`, `provider` (`'box' | 'deepgram' | 'pinecone' | 'llm' | 'workos'`),
+   `method`, `gateway_path`, `status_code`, `latency_ms`, `outcome`
+   (`'ok' | 'blocked_by_gateway' | 'error' | 'preview_mock'`), `note`, `created_at`.
 
-### 4.5 Proactive Real-Time Scheduler & SSE Stream (`src/domain/scheduler.ts`)
+**Required extensions.** Keep identity routing metadata outside clinical tables. Add owner-scoped versions, capture time, source time zone and revision history for editable entries. Store pregnancy episodes with their own IDs and transitions. Preserve unknown dates. Link documents to reviewed values and source versions. Persist consent events, device revocations, mutation receipts, pending provider work, reminder revisions and removal jobs. Keep only minimal metadata for removed entries. Purge superseded sensitive payloads on erasure. Prove that a failed migration leaves the prior database usable.
 
-- Persistent background ticker inside the Sprite + HTTP wake endpoint (`POST /api/cron/tick`,
-  callable by Fly scheduled automation) that evaluates:
-  1. Upcoming period window (`2 days before` predicted start -> warm prep notification).
-  2. Logged high pain (`pain_level >= 6` -> schedules a gentle 2-hour check-in asking if the relief
-     activity helped and logging the outcome into SQLite + Pinecone).
-  3. Pregnancy weekly milestone transition (`Week N` welcome card + OB-GYN prep nudge).
-  4. Daily hydration / prenatal vitamin / rest check-ins respecting `quiet_hours`.
-- Pushes live updates immediately to connected phone browsers via **Server-Sent Events**
-  (`GET /api/events`) plus optional browser Notification API alerts when granted.
+### 4.2 Cycle and history
 
----
+Compute `cycleLength` from intervals between up to six recent valid period starts, with a 21–45 day estimate range and the profile average as a fallback. Keep original observations unchanged even when an estimate reaches a limit. Preserve the four phases (menstrual, follicular, ovulatory and luteal) and explain the inputs behind each estimate. Surface `cycleDay`, phase, `nextPeriodDate`, `daysUntilNextPeriod` and `fertileWindow` as estimates with uncertainty when dates vary. Never present estimates as contraception or confirmed ovulation. A missing start date hides the prediction and leaves check-ins available.
+
+Provide a calendar and chronological history with filtering by period, check-in, movement, care session, conversation and report. Distinguish measured, reported and estimated values. Show mood, energy, pain, sleep, hydration, cravings and symptoms with the local date. A user can backdate, correct or remove an entry and inspect what will change. Recompute affected totals, dates, summaries, memory references, active suggestions and future reminders. Mark existing briefs out of date and offer a new version. Never silently modify an exported file.
+
+### 4.3 Pregnancy, pause and recovery
+
+Keep cycle history and each pregnancy distinct. A supplied due date takes precedence over a last menstrual period (LMP) estimate of 280 days. Use gestational days, completed weeks and remaining days, trimester and curated weekly milestones. Clearly label estimates and permit updates from a clinician. Until a date is supplied, keep dates and milestones unknown and use conservative care eligibility.
+
+| User action or state                                       | Required behavior                                                                                                                                                                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start a pregnancy                                          | Create a new episode, suspend period predictions and offer optional movement logging and prenatal reminders. Apply pregnancy and trimester exclusions before ranking or starting any activity.                      |
+| Correct dates                                              | Recalculate the same episode and replace affected schedules. Distinguish reported movements from a check-in about reduced movement.                                                                                 |
+| Pause updates                                              | Immediately stop milestones, reminders, celebratory copy and proactive messages. Allow pause without disclosing a reason. Keep history, access to help and conservative activity restrictions.                      |
+| Record birth, loss or another end, or simply stop tracking | Let the user choose whether to give an outcome and date. Offer quiet recovery or postpartum support only by choice. Never assume a live birth, resume fertility predictions automatically or demand an explanation. |
+| Beyond the last supported week                             | After week 42, suspend the week display and dated prompts. Offer a neutral check of dates or preferences. Never display week 42 indefinitely or infer an outcome.                                                   |
+| Return to cycle tracking or start another pregnancy        | Ask before reactivating reminders. Use relevant cycle evidence and separate episode IDs. Never reassign queued events or prior movement counts to a new episode.                                                    |
+
+On a pause, change or end, cancel local notifications immediately on the acting phone. Propagate cancellation to connected devices and reconcile disconnected devices on next contact. Keep lock-screen content generic because disconnected devices may still have an older schedule. In recovery, offer optional check-ins, questions for a clinician and easy access to urgent help. Never recycle a pregnancy-only suggestion after the episode changes.
+
+### 4.4 Clinical safety
+
+HerSpace supports tracking, comfort and visit preparation. It cannot diagnose, prescribe doses, provide emergency monitoring or guarantee detection. Keep an accessible **Get urgent help** action available without a successful save. Clinical content, translations, severity thresholds and escalation wording require documented review by a qualified clinician before personal use.
+
+- **First response.** Run the same versioned, deterministic rules on available text and structured selections in the client and server. A selected red flag must show the warning immediately, before network, storage or provider calls. Assess typed input on submission and voice as soon as a transcript exists. Recheck the final reply. Preserve the higher severity when results disagree. If transcription fails, explain that the recording could not be assessed and offer the structured check-in and urgent help. Never play a reassuring stock response.
+- **Urgent.** Show a high-contrast, screen-reader-announced action to contact the maternity team, OB-GYN or local emergency services immediately as appropriate. Suppress routine care, timers, nudges, speech synthesis, model calls and external recall. Keep the warning across tabs within the app, retry and reload until acknowledged. Acknowledgement records that the person read it. It does not establish symptom resolution. A new report is evaluated independently.
+- **Independent triggers.** Preserve severe or sudden abdominal or pelvic pain, severe one-sided pain, heavy bleeding, rapidly soaking pads, fever with severe cramps, fainting, chest pain, breathing difficulty and self-harm crisis language. Never require a person to wait for a duration or combination of symptoms before presenting urgent help.
+- **Pregnancy and after birth.** Pregnancy bleeding or fluid leakage and reduced or changed fetal movement each trigger immediate guidance. Do not require pain alongside bleeding or a movement-count threshold. Assess severe or persistent headache, visual changes, extreme hand or face swelling, fever of 38°C or higher, inability to keep fluids down and other reviewed warning signs independently. Retain the relevant warning checks through the year after a reported delivery even if the display mode changes. A user can report a current or recent pregnancy without storing an outcome.
+- **Caution.** A pain score of 8/10 or higher, persistent severe pain, recurring dizziness and flagged lab results prompt appropriate clinician follow-up and an optional visit question when no urgent rule applies. Use the report's own flags or ranges. Missing data must never imply safety. If the rules cannot run, show clinician-reviewed help text and explain that the report has not been assessed. A normal result must never be described as an all-clear.
+
+Use [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html), [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/) and [NHS guidance on pregnancy bleeding](https://www.nhs.uk/pregnancy/common-symptoms/vaginal-bleeding/) as review inputs. Record source, version, applicable region, reviewer, decision and regression cases for each change.
+
+### 4.5 Scheduling and delivery
+
+Create one logical reminder per owner, purpose and source occurrence. Examples include an estimated period within two days, a follow-up two hours after an eligible non-urgent pain report of at least 6/10, weekly pregnancy milestones, hydration and opted-in prenatal routines. Use the original event time and the user's IANA time zone. Respect quiet hours, travel, daylight-saving changes, acknowledgement and snooze. Skip stale follow-ups after a late sync. Recalculate future occurrences when their inputs change.
+
+Return active reminders separately from an authoritative seven-day schedule including future items, snoozes and cancellations (§5.3). Emit changes after commit through SSE while connected. Refetch the schedule on launch, resume, reconnect, account or permission change. Reconcile by stable ID and revision, cancel obsolete local requests and avoid double delivery from the stream and device. A server dispatch timestamp cannot prove OS display.
+
+The initial phone release schedules known reminders on the device. A new server event created while the app is closed appears when the app next connects. Promising immediate delivery of those events requires a separately verified [remote push channel](https://capacitorjs.com/docs/apis/push-notifications). No reminder is an emergency service. Keep a visible in-app alternative when notifications are denied or delayed.
 
 ## 5. HTTP API Contract
 
-All API routes live under `/api/*`. The Sprite service defaults to `0.0.0.0:8080`. The development launcher sets `HERSPACE_BIND_HOST=127.0.0.1` to keep the unauthenticated preview on the local computer.
+The following is the target contract. The existing web client uses the routes in §5.1. Harden their access and extend them without silently changing the meaning of existing fields. New lifecycle operations in §5.2 require migration and matching client tests. The public website, sample, session service, operational endpoints and owner API have different access rules even where they share route names.
 
-| Method & Path                       | Purpose                                                                                                                                                                                                                                                                        |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/health`                   | Liveness check, Sprite hostname/ID, uptime, durable DB path, connector mode (`live` vs `preview`)                                                                                                                                                                              |
-| `GET /api/state`                    | Hydrates full dashboard: profile, computed cycle/pregnancy summary, today's log, active reminders, recent relief sessions, medical records, curated suggestions                                                                                                                |
-| `PATCH /api/profile`                | Update display name, mode (`cycle` <-> `pregnancy`), cycle dates, due date/LMP, quiet hours, voice preference                                                                                                                                                                  |
-| `POST /api/periods`                 | Log a period start/end and flow intensity; recalculates personalized cycle predictions                                                                                                                                                                                         |
-| `POST /api/logs`                    | Log daily mood, energy, pain, sleep, hydration, symptoms, fetal kicks, and notes; runs safety classifier + Pinecone memory upsert + schedules proactive check-in if needed                                                                                                     |
-| `POST /api/companion/chat`          | Text turn with HerSpace friend; retrieves Pinecone memories + Box lab summaries, runs clinical safety guardrails, generates warm reply + relief cards + optional Deepgram TTS audio bytes                                                                                      |
-| `POST /api/companion/voice`         | Accepts recorded audio (`multipart/form-data`, `< 10 MiB`), transcribes via Deepgram `/v1/listen`, runs companion turn, synthesizes spoken reply via Deepgram `/v1/speak`, returns `{ transcript, replyText, audioBase64, safetyLevel, suggestedActivities, memoryCitations }` |
-| `GET /api/relief/catalog`           | Returns phase-aware or pregnancy-safe relief activities ranked by past effectiveness from `relief_sessions` & Pinecone                                                                                                                                                         |
-| `POST /api/relief/sessions`         | Start or complete a relief activity session (recording `pain_before`, `pain_after`, `helped`) and sync outcome to Pinecone                                                                                                                                                     |
-| `GET /api/vault/records`            | List medical records and biomarkers. With `?id=<record-id>`, return the active profile's stored `{ text }` for that record                                                                                                                                                     |
-| `POST /api/vault/sync`              | Sync records and visit briefs from Box, parse records locally, store in SQLite, and upsert findings into Pinecone. Each visit brief pair appears once and is excluded from lab extraction and indexing                                                                         |
-| `POST /api/vault/upload`            | Uploads a user-provided lab PDF or note (`<= 50 MiB`) to Box via the Box Connector, parses immediately, and indexes into Pinecone                                                                                                                                              |
-| `POST /api/vault/visit-brief`       | Compiles a clean 1-page **"Next OB-GYN Visit Brief"** (Markdown + PDF) combining 60-day cycle/pregnancy trends, top symptoms, effective relief routines, and extracted lab flags, and uploads it to Box `/HerSpace/VisitBriefs/`                                               |
-| `GET /api/events`                   | Server-Sent Events (SSE) stream delivering real-time reminders, proactive nudges, and vault sync updates                                                                                                                                                                       |
-| `POST /api/reminders/:id/ack`       | Acknowledge or snooze a reminder                                                                                                                                                                                                                                               |
-| `POST /api/cron/tick`               | Idempotent scheduler tick invoked by Fly scheduled wake-up or manual demo trigger ("Simulate Real-Time Check-In")                                                                                                                                                              |
-| `POST /api/demo/load-persona`       | Loads a rich, realistic pre-built persona (`Amara — Cycle Mode` or `Nadia — Week 18 Pregnancy Mode`) with 3 months of cycle history, sample OB-GYN lab PDF biomarkers, and past relief memory so judges experience deep personalization in 10 seconds                          |
-| `GET /api/sprite/inspect`           | Powers the discreet **`Inspect Sprite`** judge drawer: Sprite hostname/region, SQLite durable disk stats, **runtime key-name audit** of `process.env`, active connector IDs, and the last 40 `connector_traces`                                                                |
-| `POST /api/sprite/verify-box-guard` | Executes a safe non-destructive verification probe against the Box Connector testing gateway refusal of `DELETE` on the fixed non-file ID 0                                                                                                                                    |
+### 5.1 Companion routes and preview behavior
 
----
+Use JSON unless multipart is specified. Check ownership on every resource including nested IDs and SSE subscriptions. Personal responses carry `Cache-Control: no-store`. Keep runtime metadata and raw connector details out of public responses.
 
-### 5.1 Request fields and preview behavior
+| Method and path                     | Request and result                                                                                                                                                                                                                    |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                   | Public minimal liveness and capability mode only. Move Sprite hostname, DB path and operational details to authorized inspection.                                                                                                     |
+| `GET /api/state`                    | Profile, local date, estimates, episode, latest log, movement total, care, recent sessions, record summaries, conversations, active reminders and the schedule in §5.3. Include consent, availability and sync state.                 |
+| `PATCH /api/profile`                | Update supplied profile fields only, including display name, time zone, quiet hours, tracking preferences and corrected dates. Return fresh state. A mode change follows §4.3 and cannot silently end an episode.                     |
+| `POST /api/periods`                 | `start_date`, optional `end_date`, `flow_intensity` and `notes`. Return `period` and recalculated `cycle`.                                                                                                                            |
+| `POST /api/logs`                    | Submit dated measurements, `symptoms` as an array, `free_text` and optional `fetal_kicks` increment. Return `log`, `safety`, `safetyLevel`, `memorySynced` and sync receipt. Movement-only entries preserve the day's other symptoms. |
+| `POST /api/companion/chat`          | `{ text }` of 1–4,000 characters. Return the structured turn below.                                                                                                                                                                   |
+| `POST /api/companion/voice`         | Multipart `audio` under 10 MiB. Accept `previewTranscript` only for a designated synthetic sample in preview. Return a structured turn or an explicit transcription failure.                                                          |
+| `GET /api/relief/catalog`           | Eligible `activities` ranked by symptoms and past outcome, after safety and episode filtering.                                                                                                                                        |
+| `POST /api/relief/sessions`         | Start with `{ action: "start", activity_id, pain_before }` or complete with `{ action: "complete", id, pain_after, helped, notes? }`. Return session and applicable memory status.                                                    |
+| `GET /api/vault/records`            | List summaries. With `?id=` return the owner's extracted text and review state.                                                                                                                                                       |
+| `POST /api/vault/sync`              | Sync approved Box folders, deduplicate file versions and return count and summaries. Index reviewed values only with consent.                                                                                                         |
+| `POST /api/vault/upload`            | Multipart `file` containing a searchable PDF or UTF-8 text or Markdown. Validate size including Box overhead. Return the record for review. Explain unsupported scans.                                                                |
+| `POST /api/vault/visit-brief`       | Prepare one page of PDF and Markdown from reviewed entries. Return `record`, `markdown`, `pdfBase64` and destination status. Explicit confirmation is required for a Box copy. Keep paired formats as one logical record.             |
+| `GET /api/events`                   | Authenticated SSE for reminder, schedule, log, safety, conversation and vault updates. Reconnect with backoff, refresh authoritative state after gaps and close on revocation.                                                        |
+| `POST /api/reminders/:id/ack`       | Empty body acknowledges. `{ snoozeMinutes }` reschedules. Return the revised occurrence and refresh the schedule.                                                                                                                     |
+| `POST /api/cron/tick`               | Authorized scheduler only. Repeat calls cannot create duplicates. `{ simulate: true }` is restricted to the synthetic demonstration environment.                                                                                      |
+| `POST /api/demo/load-persona`       | Sample only, accepts `{ persona: "amara" }` or `{ persona: "nadia" }`. Reset per visitor. Unavailable on a personal Sprite.                                                                                                           |
+| `GET /api/sprite/inspect`           | Authorized diagnostics include runtime identity, SQLite path, bytes and counts, mode, environment name audit and up to 40 redacted traces.                                                                                            |
+| `POST /api/sprite/verify-box-guard` | Authorized fixed sentinel probe in a dedicated test environment. No user-supplied file ID. Identify live refusal, unconfirmed result or simulation separately.                                                                        |
 
-- JSON profile and period bodies use the field names in the schema. Logs accept `symptoms` as a string array and a separate `free_text` field. Movement counts are increments. Movement-only logs preserve the most recent check-in for the day.
-- Send `{ text }` for chat or multipart field `audio` for voice. Optional `previewTranscript` is only used for an explicit sample in preview. Responses carry `audioType`, `audioBase64`, `safety`, `memoryCitations` and `recordCitations`. Urgent turns suppress audio generation, external recall and routine care suggestions.
-- Begin a relief session with `{ action: "start", activity_id, pain_before }`. Complete it with `{ action: "complete", id, pain_after, helped, notes? }`.
-- Upload documents as multipart field `file`. Only searchable PDFs and UTF-8 Markdown or text files are accepted. Generated briefs return `record`, `markdown` and `pdfBase64`.
-- The acknowledgement body is empty or contains `snoozeMinutes`. A normal tick is idempotent. Demo-only `{ simulate: true }` sends an explicit check-in immediately.
-- Demo mode selects `{ persona: "amara" | "nadia" }` with a same-site cookie. It defaults on for preview and off for live service. Keep public demos isolated from personal databases and provider accounts.
-- The optional WorkOS custom API connector targets the WorkOS API. Audit events omit medical details. Private access checks an AuthKit session supplied by a trusted sign-in front end against the configured client, owner and organization.
-- Preview traces always use `preview_mock`, even when a refusal is simulated. A preview cannot verify live Box policy.
+A turn includes `id`, `transcript`, `replyText`, `safetyLevel`, `safety`, `audioType`, `audioBase64`, `suggestedActivities`, `memoryCitations`, `recordCitations` and `memorySynced`. Audio may be null. Return citations only for evidence actually used and still authorized. An urgent turn has no audio, activities or external citations. Show spoken replies as text even if playback fails.
 
-## 6. Frontend Structure (`www/`)
+Local preview defaults to fictional profiles, a sample transcript, silent audio and fixture providers. Display **Local Preview Connectors**. All simulated traces, including a simulated Box refusal, stay `preview_mock`. Keep the live service setting independent of whether an environment is a synthetic demonstration. Never present sample output as a personal result.
 
-Mobile-first phone companion (works natively at `375px` to `430px` mobile viewports and centers cleanly
-in an optional tactile phone frame on desktop viewports, with a clean side context rail on wide
-screens):
+### 5.2 Account, history and data controls
 
-- **4 Bottom-Dock Tabs:**
-  1. **`Today`:** Hero Cycle Phase Ring (or Pregnancy Week Ring), real-time proactive nudge card,
-     1-tap symptom/mood/pain quick check-in, and personalized today's care activities.
-  2. **`Friend`:** Warm conversational thread with **Hold-to-Talk Voice (`Deepgram`)** + text input,
-     live audio waveform + spoken reply playback, inline relief cards, memory citation pills
-     (_"Remembered from October · Based on Nov Lab PDF"_), and urgent safety escalation card when
-     triggered.
-  3. **`Care`:** Curated phase-matched / trimester-safe pain-relief & lifestyle activity studio with
-     interactive countdown timers (e.g., 10-min heat wrap, 4-7-8 breathing pacer, 5-min lower-back
-     release) that capture `pain_before -> pain_after` feedback into Pinecone body memory.
-  4. **`Vault`:** Private Box Medical Vault (synced lab panels, extracted biomarker pills, 1-tap
-     PDF upload, 1-tap **"Generate OB-GYN Visit Brief to Box"**) + **Cycle / Pregnancy Mode Switch**.
-- **Header Utilities:** Subtle **Light / Evening Dark** theme toggle + discreet **`Inspect Sprite`**
-  judge button opening the zero-key & live Connector trace drawer.
+| Route                                                                          | Required behavior                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/account/start` · `GET /api/account/status`                          | After verified sign-in, start or resume provisioning for the authenticated subject. Return `pending`, `ready`, `retryable` or `unavailable` and a non-clinical support reference. Only a ready account may bind a device. |
+| `POST /api/devices/pair` · `GET /api/devices` · `DELETE /api/devices/:id`      | Confirm a short-lived, single-use pairing for this owner. Show recognizable device names and last activity. Revoke sessions, pending access and event streams on removal.                                                 |
+| `POST /api/session/logout`                                                     | Revoke the session, close streams, cancel local schedules and clear protected working data using the unsynced-draft rules in §7.                                                                                          |
+| `GET /api/consents` · `PUT /api/consents/:purpose`                             | Return recipient, version and decision. Persist an explicit grant or withdrawal with effective time. Changes affect pending work immediately.                                                                             |
+| `POST /api/pregnancies` · `PATCH /api/pregnancies/:id`                         | Start an episode or explicitly update dates, pause, resume or end it. Outcome and end date are optional. Return updated episode, care eligibility and schedule revision.                                                  |
+| `GET /api/history`                                                             | Cursor-paged `items` and `nextCursor` filtered by local date range, kind and episode. Include stable source IDs, revision, origin, occurrence time and review status.                                                     |
+| `PATCH /api/history/:kind/:id` · `DELETE /api/history/:kind/:id`               | Correct or remove an owner entry with the expected revision. Allow only editable fields. Preserve original report provenance. Return affected summaries and cleanup status.                                               |
+| `POST /api/vault/records/:id/review`                                           | Confirm, amend or exclude each extracted result with unit, source version and provenance. Never rewrite an original report.                                                                                               |
+| `POST /api/exports` · `GET /api/exports/:id` · `GET /api/exports/:id/download` | After reverification, prepare and retrieve a private export including human-readable and structured data. Recheck scope, availability and expiry at download.                                                             |
+| `POST /api/account/closure` · `GET /api/removals/:id`                          | Confirm scope and start closure. A status-only receipt with separate identity verification can report remaining actions after ordinary access ends.                                                                       |
 
----
+### 5.3 Repeat-safe writes and schedule reconciliation
 
-## 7. Testing, Verification & Quality Gates
+A check-in includes an opaque `clientEventId` generated once, `occurredAt` with offset, `timeZone` and `episodeId` when relevant. Send the same ID as `Idempotency-Key` on every retry. During migration, accept a legacy online submission without this envelope only from an explicitly supported older client. Never queue or automatically retry an unkeyed write. After migration require keys for all replayable mutations.
 
-- **Deterministic `make ci` (zero network, zero live API keys):**
-  - Unit tests covering cycle phase math, irregular cycles, pregnancy week/trimester math,
-    trimester-unsafe relief exclusion, clinical safety red-flag escalation, PDF biomarker extraction,
-    SQLite persistence across restarts, scheduler idempotency, and zero-key `env` auditor.
-  - Integration tests using injectable mock adapters for `Box`, `Deepgram`, `Pinecone`, `LLM`, and
-    `WorkOS` exercising the full `/api/*` surface including `/api/companion/voice`, `/api/vault/sync`,
-    `/api/vault/visit-brief`, and `/api/events` SSE delivery.
-  - Frontend typecheck, Prettier check, and Vite production build.
-- **Browser & Accessibility Verification (`scripts/check-browser.mjs`):**
-  - Headless Chrome verification at `375x812` (mobile) and `1440x900` (desktop) in both **Light**
-    and **Evening Dark** themes, checking zero console errors, zero horizontal overflow, Cycle <->
-    Pregnancy toggle, Voice Friend panel, Vault brief generation, and `Inspect Sprite` drawer.
-- **Live Sprite Verification (`make sprite-check`, requires explicit approval):**
-  - Verifies real deployed Fly Sprite URL, durable SQLite survival across Sprite sleep/wake, real
-    zero-key `process.env` audit, live Box read/upload + gateway-blocked `DELETE` trace, live
-    Deepgram `/v1/listen` + `/v1/speak`, and live Pinecone upsert/query.
+```http
+POST /api/logs
+Content-Type: application/json
+Idempotency-Key: event-example-001
+
+{"clientEventId":"event-example-001","occurredAt":"2026-12-28T10:15:00+01:00","timeZone":"Africa/Lagos","episodeId":"episode-example","fetal_kicks":1}
+```
+
+- Atomically persist the owner-scoped operation, entry, receipt and pending effects. The same ID and same normalized input return the original entry ID and current processing status. A different body with the same ID yields `409`. A second intentional tap has a new ID. Preserve deduplication through restart and removal without retaining deleted clinical text.
+- Use the captured local day for history and follow-ups. Store receipt time separately. Conflicting edits require the current revision via `If-Match`. Offer a review of the saved and pending versions on conflict. A closed episode, revoked consent or changed owner must never silently redirect an entry.
+- Queue optional provider work after the local transaction. Deduplicate by source ID, revision and destination. Reconcile an unknown remote result before retry. Update `memorySynced` and destination states truthfully. A failed index write does not erase a saved check-in.
+- `reminders` retains delivered, actionable items. `reminderSchedule` contains `revision`, `generatedAt`, `through`, `timeZone`, `items` and `cancelledIds`. Each item carries `id`, `revision`, `dueAt`, `kind`, `status` and a generic display string. Include scheduled and snoozed items before dispatch. Apply a snapshot only if its revision is newer than the last applied revision for this owner. Remove obsolete local IDs. A received event alone cannot confirm notification delivery.
+
+Errors include a stable code, a plain-language explanation, retry guidance and an opaque reference. Use `401` for reauthentication, `403` for unavailable permissions, `404` for absent resources, `409` for conflicting input, `412` for stale revisions, `413` for size and `422` for invalid content. Retry a lost response, timeout, `429` or temporary service failure with the original key and bounded backoff. Surface stalled work and a manual retry. Never replace a safety warning with a transport error.
+
+## 6. Website and companion
+
+### 6.1 Public website
+
+Use React, Vite, Tailwind and Framer Motion in `www/` with locally served fonts, a warm linen light theme and an evening theme.
+
+- **`/`** opens with “Her whole rhythm. Her own private computer.” Pair the headline with an interactive, explicitly fictional phone preview of Cycle, Friend, Care and Pregnancy. Provide **Open web app** and **Get mobile app**. Describe user benefits and verifiable limits without claims about competitors.
+- **`/how-it-works`** traces one check-in from phone to private Sprite to each optional provider. Supply a text equivalent of the architecture diagram, a clear explanation of sleep and sync, and clinical boundaries.
+- **`/privacy`** explains data recipients, consent, identity, availability, retention and deletion, device protection, Box scope, export and how to get help. Say which controls are available today. Do not imply that removing API keys from the Sprite keeps data from reaching providers.
+- **`/download`** identifies the current version, platforms, supported OS versions, update process and verified channels. Serve a signed APK at `GET /download/herspace.apk` with the correct media type, attachment filename, size and matching SHA-256. If absent, return `404` and hide the install action. Show a verified TestFlight invitation during beta and store links when actually available. Keep Xcode installation in developer documentation. Label a browser home-screen shortcut separately.
+
+### 6.2 Companion navigation
+
+| Tab        | Everyday use                                                                                                                                                                                                                                   |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Today**  | An urgent action when applicable, otherwise the cycle or pregnancy ring, check-in, reminder actions and a relevant activity. Open **History** here. An empty profile can track without dates.                                                  |
+| **Friend** | Text and tap-to-record or hold-to-talk voice messages. Provide recording status, cancel, review, mute, replay, dated citations, accessible text and failure recovery.                                                                          |
+| **Care**   | Filter eligibility before ranking. Offer guided breathing, rest, warmth, hydration and movement where appropriate. Resume an interrupted timer and record before/after pain and whether it helped. Distinguish a past report from a guarantee. |
+| **Vault**  | Review reports and source text, manage tracking and pregnancy transitions, and prepare a one-page OB-GYN visit brief. Preview, correct or exclude results and select a destination before sharing.                                             |
+
+Provide **Account & privacy** from the profile menu for devices, lock, reminders, consent, export, removal, sign-out and help. Place advanced connection settings and authorized **Inspect Sprite** details here. Sample controls never appear in a personal session. Show a clear status for offline, pending, saved, partially synced and failed operations.
+
+## 7. Native mobile apps
+
+### 7.1 Platform behavior
+
+Use `capacitor.config.ts`, `ios/`, `android/` and `www/src/native/`. Configure `appId` as `xyz.herspace.app`, `appName` as `HerSpace` and `webDir` as `www/dist`. Both native projects package the same verified bundle. `Capacitor.isNativePlatform()` selects the companion before rendering marketing elements. Match the cold-start window, splash, safe areas and status bar to `#f7f3ee` or `#161311`. Supply branded iOS and Android adaptive icon assets.
+
+- Use iOS `LocalAuthentication` and Android `BiometricPrompt` with device passcode fallback. Offer immediate, one-minute, five-minute and off settings. Mask private app-switcher snapshots even when optional biometric unlock is off. On cancellation keep private screens covered. Never reveal history through a notification or deep link before unlock.
+- Use `@capacitor/local-notifications` for known occurrences (§4.5). Ask on opt-in, show generic copy by default, handle permission changes, cancellation, restart and OS scheduling limits. See [local notification behavior](https://capacitorjs.com/docs/apis/local-notifications).
+- Use `@capacitor/haptics` for optional start, stop, save, warning and breathing cues. Always provide visible and accessible equivalents. Respect system motion and haptic settings.
+- Declare `NSMicrophoneUsageDescription`, `NSFaceIDUsageDescription`, `RECORD_AUDIO`, `POST_NOTIFICATIONS` and `USE_BIOMETRIC` where applicable. Handle unsupported formats, denied permission, incoming calls, audio interruption and route changes. A recording may never start in the background or resume without a user action.
+
+### 7.2 Offline work
+
+Support offline check-ins and movement entries after a successful private pairing. Bundle the safety rules with the app. On web, run the rules while the app is loaded and keep an unsent form in memory with explicit retry. Do not promise an offline web cold start. Never silently discard an entry or report a successful save after storage failure.
+
+1. Run safety checks immediately. Persist the minimal native draft before confirming **Saved on this phone**. Use encrypted device storage scoped to verified account, endpoint and episode, with keys protected by Keychain or Android Keystore. Exclude it from ordinary backups. [Capacitor Preferences](https://capacitorjs.com/docs/apis/preferences) is for lightweight settings. Never store plaintext clinical drafts or sessions in Preferences or browser local storage.
+2. Show pending count and event times. Resume the queue after unlock, connectivity and session validation. Send entries in original order with §5.3 keys. Move a conflict to an explicit review state. Purge only confirmed drafts. A delayed sync must not move an entry to another day.
+3. Before voluntary sign-out or switching destination, offer sync, cancel or explicit discard. On confirmed exit clear affected keys, drafts, cached data, media and notifications. Remote revocation stops server access immediately. A disconnected device can only clear its local state on next verified contact. Require local unlock and expire offline access after a configured, disclosed interval since the last verified session. With no approved interval, require reconnection. Keep urgent help accessible during reauthentication.
+4. On upgrade, migrate the encrypted queue and reconcile the schedule before enabling new writes. Preserve recoverable pending items on an interrupted migration. When credentials or storage are unavailable, keep urgent help reachable.
+
+### 7.3 Signing and distribution
+
+Follow the [Capacitor 9 toolchain requirements](https://capacitorjs.com/docs/updating/9-0), including Xcode 27+, iOS 16+ and Android minimum SDK 26. Keep signing keys, passwords, provisioning profiles and health data out of source and build logs.
+
+- `make mobile-sync` builds and synchronizes both platforms. `make android-apk` produces a signed release APK. Verify identity, version and [signing continuity](https://developer.android.com/studio/publish/app-signing) through an upgrade. Prepare a signed Android App Bundle for the Play channel.
+- Separate simulator compilation from `make ios-ipa`. The latter archives and exports a signed, provisioned device IPA. A missing identity must produce an actionable failure. Verify the archive and an actual [TestFlight installation](https://developer.apple.com/testflight/) before calling the iPhone beta available.
+- `make mobile-artifacts` copies verified packages and a release manifest with version, build, source revision, byte lengths and checksums to `artifacts/latest/`. Publish only approved artifacts. Document supported client versions, migration and rollback for each release.
+
+## 8. Release evidence
+
+Each row requires a recorded result against the candidate build. Use fictional profiles and isolated provider accounts until all personal-pilot prerequisites are met. An unavailable dependency must remain visible in the evidence.
+
+| Check                     | Required result                                                                                                                                                                                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Baseline                  | `make setup`, `make fmt && make ci` and `node --check` on changed scripts. Exercise migrations, health calculations, PDFs, provider errors, owner isolation, session revocation, consent, synchronization and bridge fallbacks offline.                                                                                                     |
+| Private start             | A first-time tester can provision, skip dates and optional permissions, save a first check-in, recover it on another phone and revoke the first. Sample data and grants stay separate through failure and retry.                                                                                                                            |
+| Offline urgent input      | With no connection select **Reduced fetal movement**. The urgent action appears before save, is announced and remains visible through a failed save. Reconnect and keep one event with its original time. Cover text, symptom chips, unavailable speech and a server disagreement.                                                          |
+| Interrupted write         | Drop the first successful response and replay twice across a restart. One movement is counted once. A distinct second event counts again. One eligible pain entry creates one follow-up and one authorized memory revision.                                                                                                                 |
+| Pregnancy and history     | Test date correction, pause, loss, birth, an unspecified end, recovery, 59 days past the estimated due date and a second pregnancy. No frozen week 42, unsolicited milestone or misplaced event. Correcting a source updates estimates, future reminders and the next brief.                                                                |
+| Closed phone              | A non-urgent 7/10 pain entry yields one future follow-up two hours later in the schedule before dispatch. With permission granted and no quiet hours, close the app and verify one generic notification. Verify none after cancellation or denial. Test snooze, quiet hours, daylight-saving changes, travel and two-device reconciliation. |
+| Data rights               | Decline optional sharing and track successfully. Withdraw mid-retry, export, remove a record and close an account. Verify provider state, local cleanup and restored backup behavior. A Box original remains user-managed.                                                                                                                  |
+| Browser and accessibility | `node scripts/check-browser.mjs` covers all public routes and app flows at 375×812 and 1440×900 in both themes. Check keyboard, focus, error messages, contrast, large text, reduced motion, layout, console and expected API statuses. Separately test VoiceOver and TalkBack with at least one physical phone per OS.                     |
+| Native builds and service | Verify both signed packages, download bytes, first install, upgrade, biometrics, audio, haptics, notification and offline relaunch on physical devices. Verify a real authenticated Sprite sleep/wake, restore and live connector round trips with `make sprite-check`. Distinguish preview traces from gateway proof.                      |
+
+**Pilot performance targets.** On identified reference phones measure at least 20 trials per scenario, reporting the 95th percentile and failures. Aim for a usable bundled screen within two seconds of cold launch, local safety feedback within 250 ms of selection, protected draft confirmation within one second, and a visible progress or retry action within two seconds of a slow network call. Measure wake and voice completion separately under normal and constrained networks. Never delay urgent help for a benchmark.
+
+**Personal pilot entry.** Require device and recovery evidence, a clinical review of the supported regions, privacy review of provider terms and retention, named support contacts, an incident response plan and a successful restore and rollback exercise. Publish service duration, cost and export options. If access ends, offer a documented recovery or export window and apply the reviewed deletion policy.
+
+**General release.** Verify real user installation and update channels, resolved critical pilot issues, monitored failures without clinical payloads, support capacity and a staged rollout with stop criteria. Check [Apple review and privacy rules](https://developer.apple.com/app-store/review/guidelines/#privacy) and the [Google Play health declaration](https://support.google.com/googleplay/android-developer/answer/14738291?hl=en) for the chosen channels. A demonstration, simulator build or successful submission alone cannot establish release readiness.
