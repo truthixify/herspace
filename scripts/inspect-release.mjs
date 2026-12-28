@@ -121,6 +121,9 @@ function inspect(surface) {
     ])
       assert.ok(routes.includes(path), path);
     assert.ok(modules.includes('src/managed/authkit.ts'));
+    assert.ok(modules.includes('src/managed/routing.ts'));
+    assert.ok(!modules.includes('src/personal/owner.ts'));
+    assert.ok(!modules.includes('src/provisioning/fly.ts'));
   } else {
     assert.doesNotMatch(source, /WORKOS_API_KEY|HERSPACE_ACCESS_SECRET|@workos-inc\/node/);
   }

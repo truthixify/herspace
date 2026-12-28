@@ -183,6 +183,7 @@ export class OwnerAuthority implements PersonalGate {
     return {
       environment: this.environment,
       device: { id: proof.device },
+      elevation: proof.elevation,
       check,
       watch: (response) => this.watch(proof.session, response, deadline),
     };

@@ -18,6 +18,8 @@ The [managed identity service](docs/managed.md) runs separately from the private
 
 [Managed provisioning](docs/managed.md#owner-provisioning) reserves one environment per verified subject and reconciles interrupted allocations. `make owner-image` builds a local Linux image. Only the separate provisioning worker can create a Sprite. The image and Fly integration require release qualification before enrollment.
 
+A configured [private router](docs/managed.md#private-routing) checks account and device authorization before accessing the assigned service. Personal records and export creation remain on that service. Qualification requires separate, live accounts.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

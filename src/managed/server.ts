@@ -1,3 +1,5 @@
+import { DeviceAccess } from './authorization.js';
+import { PersonalRoutes, personalRoute } from './routing.js';
 import { AllocationLedger } from '../provisioning/ledger.js';
 import { accountRoute } from './allocation.js';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -34,13 +36,16 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
   const db = openRegistry(c.HERSPACE_ACCESS_DB_PATH);
   let ledger: AllocationLedger;
   let attempts: Attempts;
+  let accounts: DeviceAccess;
   try {
     attempts = new Attempts(db, c, provider);
     ledger = new AllocationLedger(db, c.offer);
+    accounts = new DeviceAccess(ledger, attempts, provider, c.routes);
   } catch (error) {
     db.close();
     throw error;
   }
+  const routes = new PersonalRoutes(accounts);
   const expiry = setInterval(() => attempts.expire(), 60_000).unref();
   const server = createServer(async (req, res) => {
     setResponsePolicy(res);
@@ -105,8 +110,15 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
           req.headers['sec-fetch-site'] === 'cross-site')
       )
         throw new HTTPError(403, 'Open HerSpace and try again.');
-      if (path.startsWith('/api/identity/'))
-        return await identityRoute(c, attempts, req, res, url, client);
+      if (path.startsWith('/api/identity/')) {
+        const scoped =
+          req.method === 'POST' &&
+          (req.headers['x-herspace-device'] !== undefined ||
+            req.headers['x-herspace-scope'] !== undefined);
+        const current = scoped ? (await accounts.authorize(req, client)).current : undefined;
+        return await identityRoute(c, attempts, req, res, url, client, current);
+      }
+      if (personalRoute(req.method, path)) return await routes.forward(req, res, client, url);
       if (
         !url.search &&
         ['POST /api/account/start', 'GET /api/account/status'].includes(req.method + ' ' + path)
@@ -134,7 +146,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
     clearInterval(expiry);
     db.close();
   });
-  return server;
+  return Object.assign(server, { stopPersonalRequests: () => routes.close() });
 }
 if (import.meta.main) {
   try {
@@ -147,7 +159,11 @@ if (import.meta.main) {
     server.listen(settings.PORT, '127.0.0.1', () =>
       console.log('Managed access is listening behind the HTTPS proxy.'),
     );
-    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => server.close());
+    for (const signal of ['SIGTERM', 'SIGINT'])
+      process.once(signal, () => {
+        server.stopPersonalRequests();
+        server.close();
+      });
   } catch (error) {
     console.error(
       error instanceof Error && error.message.startsWith('Check managed access settings:')

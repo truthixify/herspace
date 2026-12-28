@@ -19,6 +19,7 @@ export const claims = z.discriminatedUnion('iss', [
     session: uuid,
     channel: z.enum(['web', 'native']),
     until: stamp,
+    elevation: z.strictObject({ purpose: z.literal('export'), operation: uuid }).optional(),
   }),
   scope.extend({ iss: z.literal('herspace:schedule') }),
   scope.extend({ iss: z.literal('herspace:control') }),
@@ -26,7 +27,7 @@ export const claims = z.discriminatedUnion('iss', [
 export type RequestClaims = z.infer<typeof claims>;
 export type Principal = Pick<
   Extract<RequestClaims, { iss: 'herspace:access' }>,
-  'device' | 'channel' | 'session' | 'until'
+  'device' | 'channel' | 'session' | 'until' | 'elevation'
 >;
 export const delegationHeader = Buffer.from(
   JSON.stringify({ alg: 'Ed25519', typ: 'herspace-request+jwt' }),

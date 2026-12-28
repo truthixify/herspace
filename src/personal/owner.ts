@@ -100,6 +100,11 @@ function startPersonal(env: NodeJS.ProcessEnv) {
     throw error;
   }
   return service(db, gate, config, env, async (req, res) => {
+    if (req.method === 'GET' && req.url === '/internal/binding') {
+      await gate.control(req);
+      const schema = db.prepare('PRAGMA user_version').get()?.user_version;
+      return sendJson(res, { ...binding, private: true, schema, ready: true });
+    }
     if (req.method === 'POST' && req.url === '/internal/revoke') {
       await gate.control(req);
       const { session } = z.strictObject({ session: z.uuid() }).parse(await jsonBody(req));

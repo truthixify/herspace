@@ -96,7 +96,13 @@ export async function harness(t, customize = () => ({})) {
   const server = managedServer(config, provider);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.stopPersonalRequests();
+        server.close(resolve);
+      }),
+  );
   function perform(
     path,
     { body, headers = {}, method = body ? 'POST' : 'GET', client = 'web', navigation = false } = {},

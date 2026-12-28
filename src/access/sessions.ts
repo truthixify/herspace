@@ -45,6 +45,7 @@ export type Device = z.infer<typeof device>;
 export type RequestAuthority = {
   environment: string;
   device: Pick<Device, 'id'>;
+  elevation?: import('../personal/delegation.js').Principal['elevation'];
   check: () => void;
   watch: (res: ServerResponse) => void;
 };

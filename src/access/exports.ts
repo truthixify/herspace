@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { z } from 'zod';
 import { repositories } from '../storage/repositories.js';
 import { HTTPError } from '../server/http.js';
-import { digest, type AccessRegistry, type Authority } from './sessions.js';
+import { digest, type AccessRegistry, type RequestAuthority } from './sessions.js';
 
 export const operation = z.string().regex(/^[A-Za-z0-9_-]{8,128}$/);
 const format = z.enum(['json', 'text']);
@@ -104,7 +104,7 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
 }
 
 export class ExportLedger {
-  constructor(readonly registry: AccessRegistry) {
+  constructor(readonly registry: Pick<AccessRegistry, 'db' | 'now'>) {
     registry.db.exec(`CREATE TABLE IF NOT EXISTS exports (
        id TEXT PRIMARY KEY,environment TEXT NOT NULL,device TEXT NOT NULL,operation TEXT NOT NULL,
        format TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL,
@@ -120,7 +120,7 @@ export class ExportLedger {
       )
       .run(this.registry.now);
   }
-  start(auth: Authority, body: unknown, key: string | undefined) {
+  start(auth: RequestAuthority, body: unknown, key: string | undefined) {
     const input = z
       .strictObject({ operationId: operation, format: format.default('json') })
       .parse(body);
@@ -145,7 +145,7 @@ export class ExportLedger {
       );
     return this.status(auth, id);
   }
-  private get(auth: Authority, id: string) {
+  private get(auth: RequestAuthority, id: string) {
     auth.check();
     this.expire();
     const row = this.registry.db
@@ -154,7 +154,7 @@ export class ExportLedger {
     if (!row) throw new HTTPError(404, 'Export unavailable on this device.');
     return exportRow.parse(row);
   }
-  copies(auth: Authority) {
+  copies(auth: RequestAuthority) {
     auth.check();
     this.expire();
     return this.registry.db
@@ -171,7 +171,7 @@ export class ExportLedger {
         };
       });
   }
-  status(auth: Authority, id: string) {
+  status(auth: RequestAuthority, id: string) {
     const row = this.get(auth, id);
     return {
       id,
@@ -182,7 +182,7 @@ export class ExportLedger {
     };
   }
   async download(
-    auth: Authority,
+    auth: RequestAuthority,
     id: string,
     res: ServerResponse,
     prepare: (format: ExportFormat) => Buffer,

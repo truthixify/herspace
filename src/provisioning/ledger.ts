@@ -116,7 +116,11 @@ export class AllocationLedger {
  PRIMARY KEY(job,period)
  ) STRICT;
  CREATE TRIGGER IF NOT EXISTS fixed_allocation BEFORE UPDATE OF subject,owner,environment,reference,job,name ON allocations
- BEGIN SELECT RAISE(ABORT,'Cannot reassign a private environment'); END;`);
+ BEGIN SELECT RAISE(ABORT,'Cannot reassign a private environment'); END;
+ CREATE TRIGGER IF NOT EXISTS fixed_destination BEFORE UPDATE OF sprite,url,image,organization,key_id ON allocations
+ WHEN OLD.sprite IS NOT NULL AND (NEW.sprite IS NOT OLD.sprite OR NEW.url IS NOT OLD.url OR NEW.image IS NOT OLD.image
+ OR NEW.organization IS NOT OLD.organization OR NEW.key_id IS NOT OLD.key_id)
+ BEGIN SELECT RAISE(ABORT,'Cannot redirect a private environment'); END;`);
   }
   lookup(subject: string) {
     const row = this.db.prepare('SELECT * FROM allocations WHERE subject=?').get(subject);

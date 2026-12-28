@@ -1,3 +1,5 @@
+import { ExportLedger, exportContents } from '../access/exports.js';
+import { delegationField, sha } from '../personal/delegation.js';
 import { nativeOrigin } from '../access/native.js';
 import { setUpProfile, setupFor } from './setup.js';
 import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
@@ -79,6 +81,14 @@ export function createApp(options: Options) {
   db.prepare("UPDATE brief_files SET destination='failed' WHERE destination='sending'").run();
   const { events, access, store, demo, clock, consent } = runtime;
   const streams = new Set<ServerResponse>();
+  const exports = globalThis.__HERSPACE_DEV__
+    ? undefined
+    : new ExportLedger({
+        db,
+        get now() {
+          return clock().getTime();
+        },
+      });
   const inspect = () => auditSpriteEnvironment(env, config);
   const mode = config.HERSPACE_CONNECTOR_MODE;
   function schedule(id: string, force = false) {
@@ -153,6 +163,8 @@ export function createApp(options: Options) {
     if (authority) {
       authority.check();
       guardResponse(res, authority.check);
+      const proof = req.headers[delegationField];
+      if (typeof proof === 'string') res.setHeader('x-herspace-response', sha(proof));
     }
     return consent.run(() => authorized(req, res, path, searchParams, authority), authority?.check);
   }
@@ -177,6 +189,27 @@ export function createApp(options: Options) {
       !(await access.authorized(cookie(req, '__Host-herspace_session'), clock()))
     )
       throw new HTTPError(401, 'Sign in with your private session to continue.');
+    if (exports && authority && path.startsWith('/api/exports')) {
+      if (key === 'GET /api/exports') return sendJson(res, { copies: exports.copies(authority) });
+      if (key === 'POST /api/exports') {
+        const operation = req.headers['idempotency-key'];
+        if (
+          typeof operation !== 'string' ||
+          authority.elevation?.purpose !== 'export' ||
+          authority.elevation.operation !== operation
+        )
+          throw new HTTPError(403, 'Verify your account to export.');
+        return sendJson(res, exports.start(authority, await readJson(), operation));
+      }
+      const exportPath = path.match(/^\/api\/exports\/([a-f0-9-]+)(\/download)?$/);
+      if (req.method === 'GET' && exportPath) {
+        const id = z.uuid().parse(exportPath[1]);
+        if (!exportPath[2]) return sendJson(res, exports.status(authority, id));
+        authority.watch(res);
+        return exports.download(authority, id, res, (kind) => exportContents(db, kind, clock()));
+      }
+      throw new HTTPError(404, 'Export unavailable.');
+    }
     if (key === 'GET /api/sprite/inspect') {
       const counts = Object.fromEntries(
         Object.keys(schemas).map((table) => [

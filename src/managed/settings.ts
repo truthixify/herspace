@@ -1,3 +1,5 @@
+import { signingKey } from './sign.js';
+import { authorityId, organization, pinnedImage } from '../provisioning/destination.js';
 import { readOffer, type Offer } from '../provisioning/ledger.js';
 
 import { z } from 'zod';
@@ -41,7 +43,29 @@ const settings = z.object({
   WORKOS_API_KEY: z.string().regex(/^sk_[A-Za-z0-9_-]+$/),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 });
-export type Settings = z.infer<typeof settings> & { offer?: Offer };
+const destination = z.object({
+  HERSPACE_SPRITES_ORG: organization,
+  HERSPACE_OWNER_IMAGE: pinnedImage,
+  SPRITES_ROUTE_TOKEN: z.string().regex(/^\S+$/),
+  HERSPACE_AUTHORITY_PRIVATE_KEY: z.string().regex(/^[\w-]{64}$/),
+  HERSPACE_SCHEDULER_PUBLIC_KEY: z.string().regex(/^[\w-]{59}$/),
+});
+export function routingSettings(env: NodeJS.ProcessEnv) {
+  if (!Object.keys(destination.shape).some((k) => env[k] !== undefined)) return;
+  const parsed = destination.safeParse(env);
+  if (!parsed.success) throw new Error('Check the private route settings.');
+  const v = parsed.data;
+  const { key, publicKey } = signingKey(v.HERSPACE_AUTHORITY_PRIVATE_KEY);
+  return {
+    key,
+    token: v.SPRITES_ROUTE_TOKEN,
+    organization: v.HERSPACE_SPRITES_ORG,
+    image: v.HERSPACE_OWNER_IMAGE,
+    keyId: authorityId(publicKey, v.HERSPACE_SCHEDULER_PUBLIC_KEY),
+  };
+}
+export type RoutingSettings = NonNullable<ReturnType<typeof routingSettings>>;
+export type Settings = z.infer<typeof settings> & { offer?: Offer; routes?: RoutingSettings };
 export function managedSettings(env: NodeJS.ProcessEnv): Settings {
   const parsed = settings.safeParse(env);
   if (!parsed.success)
@@ -50,7 +74,9 @@ export function managedSettings(env: NodeJS.ProcessEnv): Settings {
     );
   const c = parsed.data;
   if (
-    Object.keys(env).some((k) => /^SPRITES_PROVISION_|^HERSPACE_IMAGE_/.test(k)) ||
+    Object.keys(env).some((k) =>
+      /^SPRITES_PROVISION_|^HERSPACE_IMAGE_|^HERSPACE_SCHEDULER_PRIVATE/.test(k),
+    ) ||
     env.SPRITE_ID ||
     env.SPRITE_NAME ||
     env.HERSPACE_SURFACE ||
@@ -68,5 +94,8 @@ export function managedSettings(env: NodeJS.ProcessEnv): Settings {
     throw new Error(
       'Provide a separate HTTPS application link origin with a verified distribution identifier.',
     );
-  return { ...c, offer: readOffer(env) };
+  const offer = readOffer(env);
+  const routes = routingSettings(env);
+  if (offer && !routes) throw new Error('Configure private routing before opening enrollment.');
+  return { ...c, offer, routes };
 }

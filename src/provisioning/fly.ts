@@ -1,12 +1,11 @@
-import { readKey } from '../personal/delegation.js';
-import { createHash } from 'node:crypto';
+import { serviceOrigin, authorityId, organization, pinnedImage } from './destination.js';
 import { z } from 'zod';
 import type { Allocation } from './ledger.js';
 
 const settings = z.object({
   HERSPACE_ACCESS_DB_PATH: z.string().min(1),
-  HERSPACE_SPRITES_ORG: z.string().regex(/^[a-z0-9-]+$/),
-  HERSPACE_OWNER_IMAGE: z.string().regex(/^[a-z0-9.-]+\/[a-z0-9._\/-]+@sha256:[0-9a-f]{64}$/),
+  HERSPACE_SPRITES_ORG: organization,
+  HERSPACE_OWNER_IMAGE: pinnedImage,
   HERSPACE_AUTHORITY_PUBLIC_KEY: z.string().regex(/^[a-zA-Z0-9_-]{59}$/),
   HERSPACE_SCHEDULER_PUBLIC_KEY: z.string().regex(/^[a-zA-Z0-9_-]{59}$/),
   SPRITES_PROVISION_TOKEN: z.string().regex(/^\S+$/),
@@ -34,15 +33,7 @@ export function provisionSettings(env: NodeJS.ProcessEnv) {
   const input = result.data;
   const access = input.HERSPACE_AUTHORITY_PUBLIC_KEY;
   const scheduler = input.HERSPACE_SCHEDULER_PUBLIC_KEY;
-  if (access === scheduler) throw new Error('Use separate owner and scheduler authorities.');
-  readKey(access);
-  readKey(scheduler);
-  return {
-    ...input,
-    keyId: createHash('sha256')
-      .update(access + '.' + scheduler)
-      .digest('hex'),
-  };
+  return { ...input, keyId: authorityId(access, scheduler) };
 }
 export type ProvisionSettings = ReturnType<typeof provisionSettings>;
 export class ProvisionError extends Error {
@@ -145,10 +136,9 @@ const processFor = (a: Allocation, c: ProvisionSettings) => ({
   env: environment(a, c),
 });
 export function privateOrigin(address: string) {
-  const url = new URL(address);
-  if (!/^https:\/\/[a-z\d-]+\.sprites\.app\/?$/.test(address) || url.href !== url.origin + '/')
-    throw deny('private_url');
-  return url.origin;
+  const origin = serviceOrigin(address);
+  if (!origin) throw deny('private_url');
+  return origin;
 }
 async function bounded(res: Response) {
   if (!res.body) throw new ProvisionError('empty_response');

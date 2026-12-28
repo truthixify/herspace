@@ -14,6 +14,8 @@
 
 **Personal service authorization.** The [personal runtime](managed.md#personal-runtime) pins the verification authorities, assigned service and operating term in `service_authority`. The runtime records expiring single-use request identifiers in `used_requests` and revoked session identifiers in `invalidated_sessions`. Check owner, device, active session, target and request content before personal work. The scheduler has a separate signing authority. `GET /api/health` discloses only liveness and mode.
 
+**Private routing.** The [managed router](managed.md#private-routing) verifies each client against `managed_devices` and its existing assignment. A private binding probe precedes any personal request. The assigned service prepares device-scoped exports in its own `exports` ledger. No client may choose the routing URL. Terminate in-progress transfers when access ends.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace
