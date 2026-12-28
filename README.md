@@ -39,6 +39,8 @@ Live mode sends selected data to external providers. [Sprites Connectors](https:
 | Language model   | The message, relevant history, and allowed activities for a structured response choice. HerSpace assembles the wording locally. |
 | WorkOS, optional | Owner session validation and audit events without clinical text                                                                 |
 
+Paired accounts start with optional sharing off. Tracking, built-in replies and local visit briefs work without providers. The [sharing controls](docs/access.md#optional-sharing) separate Box storage, transcription and playback, pattern recall, model replies, use of reviewed results and activity auditing. The two editable development profiles use simulated grants for demonstrations.
+
 **Inspect Sprite** reports runtime identity, SQLite size and row counts, the environment variable name check, and the latest 40 redacted connector traces. The check cannot certify disk contents, past environments, or credentials under unexpected names. **Verify Box Delete Protection** targets the fixed non-file ID `0`. A simulated 403 stays labeled `preview_mock`. Only a live connector response can verify a live refusal.
 
 ![Inspect Sprite with the runtime identity collapsed and the simulated Box refusal labeled](docs/images/inspect.png)
@@ -78,7 +80,7 @@ Run `make setup && make ci` in the project directory. Configure these settings i
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `HERSPACE_CONNECTOR_MODE`, `HERSPACE_DEMO_MODE`                                                          | `live` and `false`                                                                              |
 | `HERSPACE_DB_PATH`                                                                                       | `/data/herspace.db`                                                                             |
-| `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` | Connection IDs granted to this Sprite                                                           |
+| `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` | Optional IDs, individually authorized for this Sprite                                           |
 | `HERSPACE_LLM_PROVIDER`, `HERSPACE_LLM_MODEL`                                                            | `openrouter`, `openai`, `anthropic`, or `google-gemini`, and a model supported by that provider |
 | `HERSPACE_PINECONE_INDEX`, `HERSPACE_PINECONE_INDEX_KIND`                                                | Defaults to `herspace-memory` and `documents` with integrated embeddings on the `text` field    |
 | `HERSPACE_GATEWAY_BASE_URL`                                                                              | Defaults to `http://sprite.internal/v1/gateway` for Sprites 2                                   |

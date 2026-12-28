@@ -1,3 +1,4 @@
+import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from '../config.js';
@@ -84,6 +85,7 @@ export class SpritesConnectorClient {
     readonly config: Config,
     private db: DatabaseSync,
     private fetchImpl: typeof fetch = fetch,
+    readonly consent?: ConsentLedger,
   ) {}
   get preview() {
     return this.config.HERSPACE_CONNECTOR_MODE === 'preview';
@@ -91,6 +93,7 @@ export class SpritesConnectorClient {
 
   async request(input: GatewayRequest): Promise<Response> {
     const { provider, method, body } = input;
+    this.consent?.authorize(provider);
     const gatewayProvider =
       provider === 'llm'
         ? this.config.HERSPACE_LLM_PROVIDER
@@ -134,11 +137,13 @@ export class SpritesConnectorClient {
           signal: AbortSignal.timeout(input.timeoutMs ?? 30000),
         });
       }
+      this.consent?.authorize(provider);
       return response;
     } catch {
       throw new GatewayError(provider, 0);
     } finally {
       const status = response?.status ?? 0;
+      this.consent?.report(provider, !!response?.ok);
       const refused = status === 403 || status === 405;
       recordTrace(this.db, {
         id: randomUUID(),

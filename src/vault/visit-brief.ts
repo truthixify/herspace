@@ -188,20 +188,36 @@ export async function buildVisitBrief(store: Store, profile: Profile, now: Date)
 
 export async function generateVisitBrief(
   store: Store,
-  box: BoxVaultClient,
+  box: BoxVaultClient | undefined,
   profile: Profile,
   now: Date,
 ) {
   const { today, markdown, pdf } = await buildVisitBrief(store, profile, now);
-  const { briefs } = await box.ensureFolderStructure();
   const id = randomUUID();
   const name = `Visit Brief ${today} ${id.slice(0, 8)}`;
-  const file = await box.uploadFile({
-    folderId: briefs,
-    filename: name + '.pdf',
-    contentType: 'application/pdf',
-    bytes: pdf,
-  });
+  let destination: 'local' | 'box' | 'partial' | 'failed' = 'local';
+  let file = { id: 'local-' + id, name: name + '.pdf' };
+  if (box) {
+    try {
+      const { briefs } = await box.ensureFolderStructure();
+      file = await box.uploadFile({
+        folderId: briefs,
+        filename: name + '.pdf',
+        contentType: 'application/pdf',
+        bytes: pdf,
+      });
+      destination = 'partial';
+      await box.uploadFile({
+        folderId: briefs,
+        filename: name + '.md',
+        contentType: 'text/markdown',
+        bytes: Buffer.from(markdown),
+      });
+      destination = 'box';
+    } catch {
+      if (destination !== 'partial') destination = 'failed';
+    }
+  }
   const record = store.records.create({
     id,
     profile_id: profile.id,
@@ -215,11 +231,5 @@ export async function generateVisitBrief(
     pinecone_synced: 0,
     created_at: now.toISOString(),
   });
-  await box.uploadFile({
-    folderId: briefs,
-    filename: name + '.md',
-    contentType: 'text/markdown',
-    bytes: Buffer.from(markdown),
-  });
-  return { record, markdown, pdf };
+  return { record, markdown, pdf, destination };
 }

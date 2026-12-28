@@ -49,7 +49,17 @@ export type Authority = {
   reverify: () => Promise<void>;
   watch: (res: ServerResponse) => void;
 };
+export interface ProviderTerms {
+  environment: string;
+  connection: string;
+  retention: string;
+  removal: string;
+  account?: string;
+  version: number;
+}
 export interface PersonalGate {
+  synthetic?: boolean;
+  providers?: Partial<Record<'box' | 'llm' | 'pinecone' | 'deepgram' | 'workos', ProviderTerms>>;
   environment: string;
   authorize: (req: IncomingMessage) => Authority;
   scheduler: (req: IncomingMessage) => boolean;

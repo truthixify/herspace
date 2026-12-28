@@ -1,3 +1,4 @@
+import { ConsentLedger } from '../domain/consent.js';
 import type { PersonalGate } from '../access/sessions.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from '../config.js';
@@ -24,7 +25,8 @@ export interface Options {
 }
 
 export function createRuntime({ db, config, fetchImpl, gate, clock = () => new Date() }: Options) {
-  const gateway = new SpritesConnectorClient(config, db, fetchImpl);
+  const consent = new ConsentLedger(db, config, gate, clock);
+  const gateway = new SpritesConnectorClient(config, db, fetchImpl, consent);
   const demo =
     !gate &&
     (config.HERSPACE_DEMO_MODE === undefined
@@ -38,6 +40,7 @@ export function createRuntime({ db, config, fetchImpl, gate, clock = () => new D
     db,
     store,
     events,
+    consent,
     access,
     memory,
     model: new CompanionModel(gateway),
@@ -50,7 +53,7 @@ export function createRuntime({ db, config, fetchImpl, gate, clock = () => new D
     const profile = ensureProfile(db, id, now);
     const scope = { profile_id: id };
     const box = new BoxVaultClient(gateway, id === 'nadia' ? 'ultrasound' : 'lab');
-    if (gateway.preview) {
+    if (gateway.preview && demo) {
       if (demo && !store.records.list(scope).length) await syncRecords(store, box, id, now);
       for (const session of store.sessions.list(scope)) {
         if (session.completed_at) await remember(memory, outcomeMemory(session));

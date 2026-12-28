@@ -112,6 +112,19 @@ CREATE TABLE connector_traces (
 ) STRICT;
 `;
 
+const consentSchema = `
+CREATE TABLE consent_events (
+ id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profile(id),
+ purpose TEXT NOT NULL, version INTEGER NOT NULL, granted INTEGER NOT NULL CHECK(granted IN (0,1)),
+ destination TEXT NOT NULL, effective_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX consent_events_by_purpose ON consent_events(profile_id,purpose,id DESC);
+CREATE TABLE memory_sources (
+ profile_id TEXT NOT NULL REFERENCES profile(id), source_id TEXT NOT NULL, grant_id INTEGER NOT NULL,
+ document_grant_id INTEGER, PRIMARY KEY(profile_id,source_id)
+) STRICT;
+`;
+
 export function transaction<T>(db: DatabaseSync, write: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -133,12 +146,15 @@ export function openDatabase(path: string): DatabaseSync {
     );
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (version === 0) {
-        db.exec(initialSchema);
-        db.exec('PRAGMA user_version = 1');
-      } else if (version !== 1) {
+      if (typeof version !== 'number' || version > 3)
         throw new Error('Unsupported database schema version');
-      }
+      if (version === 0) db.exec(initialSchema);
+      if (version < 2) db.exec(consentSchema);
+      if (version < 3)
+        db.exec(
+          'CREATE TABLE provider_accounts (provider TEXT PRIMARY KEY, account_digest TEXT NOT NULL) STRICT',
+        );
+      db.exec('PRAGMA user_version = 3');
     });
     return db;
   } catch (error) {

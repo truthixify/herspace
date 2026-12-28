@@ -1,0 +1,323 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
+import { digest, type PersonalGate } from '../access/sessions.js';
+import { connectorIds } from '../connectors/telemetry.js';
+import type { Config } from '../config.js';
+import type { Trace } from '../storage/repositories.js';
+import { transaction } from '../storage/db.js';
+
+export const consentPurpose = z.enum([
+  'box',
+  'voice',
+  'memory',
+  'model',
+  'document-memory',
+  'document-model',
+  'audit',
+]);
+export type Purpose = z.infer<typeof consentPurpose>;
+type Provider = Trace['provider'];
+const operation: Record<Provider, Purpose> = {
+  box: 'box',
+  deepgram: 'voice',
+  pinecone: 'memory',
+  llm: 'model',
+  workos: 'audit',
+};
+const policies: Record<
+  Purpose,
+  { provider: Provider; title: string; fields: string; decline: string; requires?: Purpose }
+> = {
+  box: {
+    provider: 'box',
+    title: 'Store and sync reports',
+    fields:
+      'Selected files, filenames and confirmed visit briefs. The Box root_readwrite grant covers more than the HerSpace folders used here.',
+    decline: 'Keep existing records here. New Box transfers stop.',
+  },
+  voice: {
+    provider: 'deepgram',
+    title: 'Use voice',
+    fields: 'Submitted audio for transcription and permitted reply text for playback.',
+    decline: 'Use text and structured check-ins.',
+  },
+  memory: {
+    provider: 'pinecone',
+    title: 'Recall past patterns',
+    fields: 'New symptoms, care outcomes, conversation excerpts and search text.',
+    decline: 'Continue with local history and activity suggestions.',
+  },
+  model: {
+    provider: 'llm',
+    title: 'Assist with replies',
+    fields:
+      'Current message, estimates, recent measurements and permitted context for choosing a vetted reply.',
+    decline: 'Use the built-in replies.',
+  },
+  'document-memory': {
+    provider: 'pinecone',
+    title: 'Remember reviewed results',
+    fields: 'Only reviewed report values, units and dates selected for memory.',
+    decline: 'Keep reviewed values out of memory.',
+    requires: 'memory',
+  },
+  'document-model': {
+    provider: 'llm',
+    title: 'Use reviewed results in replies',
+    fields: 'Reviewed result names, values, units and flags for your report questions.',
+    decline: 'Keep report data out of model requests.',
+    requires: 'model',
+  },
+  audit: {
+    provider: 'workos',
+    title: 'Keep an external activity audit',
+    fields: 'Action names and times without health content.',
+    decline: 'Sign-in and device control still work.',
+  },
+};
+const recipients: Record<Provider, string> = {
+  box: 'Box',
+  deepgram: 'Deepgram',
+  pinecone: 'Pinecone',
+  llm: 'Language model',
+  workos: 'WorkOS',
+};
+const decision = z.object({
+  id: z.number(),
+  version: z.number(),
+  granted: z.number(),
+  destination: z.string(),
+  effective_at: z.string(),
+});
+
+export class SharingError extends Error {
+  constructor(
+    readonly status: 403 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class ConsentLedger {
+  private operations = new AsyncLocalStorage<Map<Purpose, number>>();
+  private extra = new AsyncLocalStorage<Purpose>();
+  private failures = new Set<Provider>();
+  constructor(
+    private db: DatabaseSync,
+    private config: Config,
+    private gate: PersonalGate | undefined,
+    private clock: () => Date,
+  ) {}
+  get demonstration() {
+    return !this.gate && this.config.HERSPACE_CONNECTOR_MODE === 'preview';
+  }
+  private disclosure(purpose: Purpose) {
+    const policy = policies[purpose];
+    const provider = policy.provider;
+    const fixture = this.config.HERSPACE_CONNECTOR_MODE === 'preview';
+    const connection = connectorIds(this.config)[provider];
+    const terms = this.gate?.providers?.[provider];
+    const recipient = provider === 'llm' ? this.config.HERSPACE_LLM_PROVIDER : recipients[provider];
+    const pin =
+      provider === 'box'
+        ? this.db.prepare("SELECT account_digest FROM provider_accounts WHERE provider='box'").get()
+            ?.account_digest
+        : undefined;
+    const configured = fixture
+      ? (this.demonstration || (!!this.gate?.synthetic && provider !== 'deepgram')) &&
+        provider !== 'workos'
+      : !!(
+          connection &&
+          terms &&
+          terms.environment === this.gate?.environment &&
+          terms.connection === connection &&
+          terms.retention.trim() &&
+          terms.removal.trim() &&
+          terms.version > 0 &&
+          (provider !== 'workos' || !!this.config.HERSPACE_WORKOS_ORG_ID) &&
+          (provider !== 'box' || (terms.account && (!pin || pin === digest(terms.account)))) &&
+          (provider !== 'llm' || this.config.HERSPACE_LLM_MODEL)
+        );
+    const retention = fixture
+      ? 'Fictional examples only. No external delivery.'
+      : (terms?.retention ?? 'Retention has not been verified.');
+    const removal = fixture
+      ? 'Reset the example or remove your local entries.'
+      : (terms?.removal ?? 'Removal has not been verified.');
+    const version = fixture ? 1 : (terms?.version ?? 1);
+    const destination = digest(
+      JSON.stringify([
+        this.gate?.environment,
+        provider,
+        recipient,
+        connection,
+        terms?.account,
+        retention,
+        removal,
+        policy.fields,
+        version,
+      ]),
+    );
+    return { ...policy, configured, recipient, retention, removal, version, destination, fixture };
+  }
+  private latest(purpose: Purpose) {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM consent_events WHERE profile_id='owner' AND purpose=? ORDER BY id DESC LIMIT 1",
+      )
+      .get(purpose);
+    return row ? decision.parse(row) : null;
+  }
+  private current(purpose: Purpose) {
+    if (this.demonstration) return 1;
+    const record = this.latest(purpose);
+    if (!record?.granted) return 0;
+    const info = this.disclosure(purpose);
+    return info.configured &&
+      info.version === record.version &&
+      info.destination === record.destination
+      ? record.id
+      : 0;
+  }
+  grant(purpose: Purpose): number {
+    const current = this.current(purpose);
+    const snapshot = this.operations.getStore();
+    if (snapshot && snapshot.get(purpose) !== current) return 0;
+    const dependency = policies[purpose].requires;
+    return dependency && !this.grant(dependency) ? 0 : current;
+  }
+  allows(purpose: Purpose): boolean {
+    return !!this.grant(purpose);
+  }
+  require(purpose: Purpose) {
+    if (!this.allows(purpose))
+      throw new SharingError(
+        403,
+        this.disclosure(purpose).recipient +
+          ' is unavailable or sharing is off. Review Account & privacy.',
+      );
+  }
+  run<T>(work: () => T) {
+    if (this.demonstration) return work();
+    const snapshot = new Map(
+      consentPurpose.options.map((purpose) => [purpose, this.current(purpose)] as const),
+    );
+    return this.operations.run(snapshot, work);
+  }
+  withDocument<T>(purpose: 'document-memory' | 'document-model', work: () => T) {
+    this.require(purpose);
+    return this.extra.run(purpose, work);
+  }
+  authorize(provider: Provider) {
+    const extra = this.extra.getStore();
+    if (extra) this.require(extra);
+    this.require(operation[provider]);
+  }
+  report(provider: Provider, success: boolean) {
+    if (success) this.failures.delete(provider);
+    else this.failures.add(provider);
+  }
+  list() {
+    return consentPurpose.options.map((purpose) => {
+      const { destination, ...info } = this.disclosure(purpose);
+      const latest = this.latest(purpose);
+      const granted = !!this.current(purpose);
+      const enabled = granted && (!info.requires || !!this.current(info.requires));
+      const status = !info.configured
+        ? 'unavailable'
+        : this.demonstration
+          ? 'simulated'
+          : !granted
+            ? 'off'
+            : !enabled
+              ? 'waiting'
+              : this.failures.has(info.provider)
+                ? 'degraded'
+                : 'on';
+      const issued = this.db
+        .prepare(
+          "SELECT effective_at FROM consent_events WHERE profile_id='owner' AND purpose=? AND granted=1 ORDER BY id DESC LIMIT 1",
+        )
+        .get(purpose);
+      return {
+        ...info,
+        purpose,
+        granted: info.configured && granted,
+        enabled: info.configured && enabled,
+        status,
+        grantedAt: issued?.effective_at ?? null,
+        withdrawnAt: latest && !latest.granted ? latest.effective_at : null,
+        reviewRequired: !!latest?.granted && latest.destination !== destination,
+      };
+    });
+  }
+  decide(purpose: Purpose, granted: boolean, version: number) {
+    if (this.demonstration)
+      throw new SharingError(403, 'Fictional examples use simulated connectors.');
+    const info = this.disclosure(purpose);
+    if (version !== info.version)
+      throw new SharingError(409, 'The disclosure changed. Review it again.');
+    if (granted && !info.configured) throw new SharingError(403, 'This service is unavailable.');
+    transaction(this.db, () => {
+      const last = this.latest(purpose);
+      if (
+        last &&
+        last.granted === Number(granted) &&
+        last.destination === info.destination &&
+        last.version === version
+      )
+        return;
+      const record = (target: Purpose, allow: boolean) => {
+        const policy = this.disclosure(target);
+        this.db
+          .prepare(
+            "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at) VALUES('owner',?,?,?,?,?)",
+          )
+          .run(
+            target,
+            policy.version,
+            Number(allow),
+            policy.destination,
+            this.clock().toISOString(),
+          );
+      };
+      if (granted && purpose === 'box' && this.gate?.providers?.box?.account) {
+        this.db
+          .prepare("INSERT OR IGNORE INTO provider_accounts VALUES('box',?)")
+          .run(digest(this.gate.providers.box.account));
+      }
+      record(purpose, granted);
+      if (!granted) {
+        for (const child of consentPurpose.options)
+          if (policies[child].requires === purpose && this.latest(child)?.granted)
+            record(child, false);
+        this.failures.delete(info.provider);
+      }
+    });
+    return this.list();
+  }
+  remember(source: string, document = false) {
+    if (this.demonstration) return;
+    this.require('memory');
+    if (document) this.require('document-memory');
+    this.db
+      .prepare("INSERT OR REPLACE INTO memory_sources VALUES('owner',?,?,?)")
+      .run(source, this.grant('memory'), document ? this.grant('document-memory') : null);
+  }
+  canRecall(source: string, forModel = false) {
+    if (this.demonstration) return true;
+    const row = this.db
+      .prepare("SELECT * FROM memory_sources WHERE profile_id='owner' AND source_id=?")
+      .get(source);
+    return (
+      !!row &&
+      this.allows('memory') &&
+      row.grant_id === this.grant('memory') &&
+      (row.document_grant_id === null ||
+        (row.document_grant_id === this.grant('document-memory') &&
+          (!forModel || this.allows('document-model'))))
+    );
+  }
+}

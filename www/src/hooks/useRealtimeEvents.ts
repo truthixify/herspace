@@ -76,6 +76,7 @@ export function useRealtimeEvents(
       const events: CareEvent['type'][] = [
         'reminder_due',
         'log_saved',
+        'consents_changed',
         'conversation_saved',
         'safety_alert',
         'brief_ready',

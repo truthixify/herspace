@@ -12,6 +12,7 @@ type MemoryKind = z.infer<typeof memoryKind>;
 type Metadata = { recordedDate: string; [key: string]: string | number | boolean };
 export type Memory = {
   profileId: string;
+  document?: boolean;
   id: string;
   kind: MemoryKind;
   text: string;
@@ -107,6 +108,13 @@ export class PineconeMemoryClient {
       .parse(await reply.json()).data[0]!.values;
   }
   async upsertMemory(memory: Memory) {
+    if (memory.document && this.gateway.consent)
+      return this.gateway.consent.withDocument('document-memory', () => this.upsert(memory));
+    return this.upsert(memory);
+  }
+  private async upsert(memory: Memory) {
+    this.gateway.consent?.require('memory');
+    if (memory.document) this.gateway.consent?.require('document-memory');
     const namespace = namespaceFor(this.ownerNamespace ?? memory.profileId);
     const metadata = { ...memory.metadata, kind: memory.kind, text: memory.text };
     fields.parse(metadata);
@@ -132,6 +140,7 @@ export class PineconeMemoryClient {
         preview,
       );
     }
+    this.gateway.consent?.remember(memory.id, memory.document);
   }
   async recallMemories({
     profileId,
@@ -139,6 +148,7 @@ export class PineconeMemoryClient {
     topK = 5,
     filterKind,
   }: Recall): Promise<MemoryCitation[]> {
+    if (this.gateway.consent && !this.gateway.consent.allows('memory')) return [];
     const namespace = namespaceFor(this.ownerNamespace ?? profileId);
     z.int().min(1).max(50).parse(topK);
     const filter = filterKind ? { kind: { $eq: filterKind } } : undefined;
@@ -182,6 +192,7 @@ export class PineconeMemoryClient {
     if (result.namespace !== undefined && result.namespace !== namespace)
       throw new Error('Memory namespace mismatch');
     return result.matches
+      .filter((row) => !this.gateway.consent || this.gateway.consent.canRecall(row._id))
       .filter((row) => !filterKind || row.kind === filterKind)
       .sort((a, b) => b._score - a._score)
       .slice(0, topK)

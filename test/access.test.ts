@@ -210,6 +210,8 @@ it('uses distinct server-selected memory namespaces and blocks swapped owner sto
   app = await accessFixture();
   const a = await app.client().pair('Phone');
   const b = await app.client().pair('Laptop', 'june');
+  await a.request('consents/memory', { granted: true, version: 1 }, 200, 'PUT');
+  await b.request('consents/memory', { granted: true, version: 1 }, 200, 'PUT');
   const gateway = vi.spyOn(SpritesConnectorClient.prototype, 'request');
   await a.request('logs', { free_text: 'fixture A' });
   await b.request('logs', { free_text: 'fixture B' });

@@ -2,7 +2,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { z } from 'zod';
 import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
 
-type AuditAction = 'mode.switched' | 'vault.brief_generated' | 'safety.urgent_escalated';
+type AuditAction = 'mode.switched' | 'vault.brief_generated';
 const jwks = z.object({
   keys: z.array(
     z.object({
@@ -17,10 +17,7 @@ const jwks = z.object({
 
 export class WorkOSAccess {
   private keys?: { until: number; keys: z.infer<typeof jwks>['keys'] };
-  constructor(private gateway: SpritesConnectorClient) {
-    if (gateway.config.HERSPACE_WORKOS_CONN_ID && !gateway.config.HERSPACE_WORKOS_ORG_ID)
-      throw new Error('Set HERSPACE_WORKOS_ORG_ID for WorkOS audit logs.');
-  }
+  constructor(private gateway: SpritesConnectorClient) {}
   get privateAccess() {
     return !!this.gateway.config.HERSPACE_WORKOS_CLIENT_ID;
   }
@@ -87,7 +84,12 @@ export class WorkOSAccess {
 
   async audit(action: AuditAction, now: Date) {
     const config = this.gateway.config;
-    if (!config.HERSPACE_WORKOS_CONN_ID) return;
+    if (
+      !config.HERSPACE_WORKOS_ORG_ID ||
+      !config.HERSPACE_WORKOS_CONN_ID ||
+      (this.gateway.consent && !this.gateway.consent.allows('audit'))
+    )
+      return;
     const event = {
       action,
       occurred_at: now.toISOString(),

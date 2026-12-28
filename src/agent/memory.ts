@@ -53,6 +53,7 @@ export async function indexRecord(
 ) {
   const synced = await remember(memory, {
     id: record.id,
+    document: true,
     profileId: record.profile_id,
     kind: record.record_kind === 'ultrasound' ? 'pregnancy_note' : 'lab_finding',
     text: record.summary.slice(0, 1000),

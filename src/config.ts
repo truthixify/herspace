@@ -44,17 +44,16 @@ export type Config = z.infer<typeof settings>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = settings.parse(env);
-  if (config.HERSPACE_CONNECTOR_MODE === 'live') {
-    for (const key of [
-      'HERSPACE_BOX_CONN_ID',
-      'HERSPACE_DEEPGRAM_CONN_ID',
-      'HERSPACE_PINECONE_CONN_ID',
-      'HERSPACE_LLM_CONN_ID',
-      'HERSPACE_LLM_MODEL',
-    ] as const) {
-      if (!config[key]) throw new Error(`${key} is required in live mode`);
-    }
-  }
+  if (
+    config.HERSPACE_CONNECTOR_MODE === 'live' &&
+    config.HERSPACE_SURFACE !== 'personal' &&
+    !config.HERSPACE_BOX_CONN_ID &&
+    !config.HERSPACE_PINECONE_CONN_ID &&
+    !config.HERSPACE_LLM_CONN_ID &&
+    !config.HERSPACE_DEEPGRAM_CONN_ID &&
+    !config.HERSPACE_WORKOS_CONN_ID
+  )
+    throw new Error('Select the personal service for live tracking without connectors.');
   if (config.HERSPACE_WORKOS_CLIENT_ID || config.HERSPACE_WORKOS_USER_ID) {
     if (
       !config.HERSPACE_WORKOS_CLIENT_ID ||

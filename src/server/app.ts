@@ -1,3 +1,4 @@
+import { consentPurpose } from '../domain/consent.js';
 import { cookie } from '../access/sessions.js';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -44,10 +45,25 @@ export function createApp(options: Options) {
   )
     throw new Error('A dedicated owner environment is required.');
   const runtime = createRuntime(options);
-  const { events, access, store, demo, clock } = runtime;
+  const { events, access, store, demo, clock, consent } = runtime;
   const streams = new Set<ServerResponse>();
   const inspect = () => auditSpriteEnvironment(env, config);
   const mode = config.HERSPACE_CONNECTOR_MODE;
+  function state(profile: Parameters<typeof dashboard>[1], now: Date) {
+    const current = dashboard(store, profile, now);
+    const conversations = current.conversations.map((c) => ({
+      ...c,
+      cited_memory_ids_json: c.cited_memory_ids_json.filter((id) => consent.canRecall(id)),
+    }));
+    return {
+      ...current,
+      conversations,
+      mode,
+      demo,
+      consents: consent.list(),
+      syncedAt: now.toISOString(),
+    };
+  }
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     setResponsePolicy(res);
@@ -112,18 +128,29 @@ export function createApp(options: Options) {
         'Set-Cookie',
         `herspace_persona=${persona}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`,
       );
-      return sendJson(res, { ...dashboard(store, profile, now), mode, demo });
+      return sendJson(res, state(profile, now));
     }
     const id = demo ? (cookie(req, 'herspace_persona') === 'nadia' ? 'nadia' : 'amara') : 'owner';
     const scope = await runtime.forProfile(id);
     authority?.check();
     const { profile, now, box, memory } = scope;
+    const purpose = path.match(/^\/api\/consents\/([^/]+)$/)?.[1];
+    if (req.method === 'PUT' && purpose) {
+      const body = z
+        .strictObject({ granted: z.boolean(), version: z.number().int().positive() })
+        .parse(await readJson());
+      const consents = consent.decide(consentPurpose.parse(purpose), body.granted, body.version);
+      events.emit({ type: 'consents_changed', profileId: id });
+      return sendJson(res, { consents });
+    }
     switch (key) {
+      case 'GET /api/consents':
+        return sendJson(res, { consents: consent.list() });
       case 'GET /api/state':
-        return sendJson(res, { ...dashboard(store, profile, now), mode, demo });
+        return sendJson(res, state(profile, now));
       case 'PATCH /api/profile': {
         const updated = changeProfile(scope, await readJson());
-        return sendJson(res, { ...dashboard(store, updated, now), mode, demo });
+        return sendJson(res, state(updated, now));
       }
       case 'POST /api/periods':
         return sendJson(res, savePeriod(scope, await readJson()));
@@ -139,10 +166,11 @@ export function createApp(options: Options) {
         return sendJson(res, await companionTurn(scope, profile, input, now));
       }
       case 'POST /api/companion/voice': {
+        consent.require('voice');
         const { bytes, mimeType, form } = await multipart(req, 'audio', audioLimit - 1);
         authority?.check();
         const previewTranscript =
-          mode === 'preview'
+          mode === 'preview' && demo
             ? z
                 .string()
                 .trim()
@@ -161,9 +189,12 @@ export function createApp(options: Options) {
         const queryText =
           context.todayLog?.symptoms_json.join(' ').replaceAll('_', ' ') ||
           'pain relief that helped';
-        const matches = await memory
-          .recallMemories({ profileId: id, queryText, filterKind: 'relief_outcome' })
-          .catch(() => []);
+        const matches =
+          consent.allows('memory') && (!context.todayLog || consent.canRecall(context.todayLog.id))
+            ? await memory
+                .recallMemories({ profileId: id, queryText, filterKind: 'relief_outcome' })
+                .catch(() => [])
+            : [];
         const preferred = matches
           .filter((m) => m.score > 0)
           .flatMap((m) => context.recentSessions.filter((s) => s.id === m.id && s.helped === 1));
@@ -189,9 +220,14 @@ export function createApp(options: Options) {
         return sendJson(res, { records: contextFor(store, profile, now).records });
       }
       case 'POST /api/vault/sync': {
+        consent.require('box');
         const records = await syncRecords(store, box, id, now);
         for (const record of records)
-          if (record.record_kind !== 'visit_brief' && !record.pinecone_synced)
+          if (
+            consent.demonstration &&
+            record.record_kind !== 'visit_brief' &&
+            !record.pinecone_synced
+          )
             await indexRecord(store, memory, record);
         events.emit({ type: 'vault_synced', profileId: id, count: records.length });
         return sendJson(res, {
@@ -200,18 +236,28 @@ export function createApp(options: Options) {
         });
       }
       case 'POST /api/vault/upload': {
+        consent.require('box');
         const { filename, bytes } = await multipart(req, 'file', maxBoxUpload);
         authority?.check();
         const record = await uploadRecord(store, box, id, now, filename, bytes);
-        const indexed = await indexRecord(store, memory, record);
+        const indexed = consent.demonstration ? await indexRecord(store, memory, record) : record;
         events.emit({ type: 'vault_synced', profileId: id, count: 1 });
         return sendJson(res, { record: indexed });
       }
       case 'POST /api/vault/visit-brief': {
-        const { record, markdown, pdf } = await generateVisitBrief(store, box, profile, now);
+        const { saveToBox } = z
+          .strictObject({ saveToBox: z.boolean().default(consent.demonstration) })
+          .parse(await readJson());
+        if (saveToBox) consent.require('box');
+        const { record, markdown, pdf, destination } = await generateVisitBrief(
+          store,
+          saveToBox ? box : undefined,
+          profile,
+          now,
+        );
         events.emit({ type: 'brief_ready', profileId: id, id: record.id });
         await access.audit('vault.brief_generated', now).catch(() => undefined);
-        return sendJson(res, { record, markdown, pdfBase64: pdf.toString('base64') });
+        return sendJson(res, { record, markdown, destination, pdfBase64: pdf.toString('base64') });
       }
       case 'GET /api/events':
         authority?.watch(res);
@@ -253,7 +299,7 @@ export function createApp(options: Options) {
     }
   }
   const handle = (req: IncomingMessage, res: ServerResponse) =>
-    route(req, res).catch((error) => sendError(res, error));
+    consent.run(() => route(req, res)).catch((error) => sendError(res, error));
   const server = createServer(handle);
   const timer = setInterval(() => {
     for (const id of demo ? ['amara', 'nadia'] : ['owner'])

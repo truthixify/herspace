@@ -53,6 +53,7 @@ export class LocalEnvironments implements Environments {
         throw new Error('Owner storage unavailable.');
       if (initializing) ensureProfile(db, 'owner', this.clock());
       const gate: PersonalGate = {
+        synthetic: true,
         environment,
         authorize: (req) => {
           const grant = this.grants.get(req);
@@ -64,6 +65,7 @@ export class LocalEnvironments implements Environments {
       };
       const config = loadConfig({
         HERSPACE_SURFACE: 'personal',
+        HERSPACE_BOX_CONN_ID: 'example-' + environment,
         HERSPACE_DB_PATH: path,
         HERSPACE_BIND_HOST: '127.0.0.1',
         HERSPACE_DEMO_MODE: 'false',

@@ -128,7 +128,11 @@ Reply with JSON only. Use opening (pain, tired, worried, listen, plan, nausea), 
 
 export class CompanionModel {
   constructor(private gateway: SpritesConnectorClient) {}
+  local(input: Prompt) {
+    return compose(offline(input), input);
+  }
   async reply(input: Prompt) {
+    if (this.gateway.consent && !this.gateway.consent.allows('model')) return this.local(input);
     const fallback = offline(input);
     const { HERSPACE_LLM_PROVIDER: provider, HERSPACE_LLM_MODEL: model } = this.gateway.config;
     const message = prompt(input);
@@ -197,6 +201,7 @@ export class CompanionModel {
       // Provider prose never bypasses the local catalogue or safety classifier.
       return compose(choiceSchema.parse(JSON.parse(raw ?? '')), input);
     } catch {
+      this.gateway.consent?.report('llm', false);
       return compose(fallback, input);
     }
   }

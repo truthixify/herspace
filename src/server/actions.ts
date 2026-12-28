@@ -1,3 +1,4 @@
+import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -16,6 +17,7 @@ import { schemas, pain, type Store, type Profile } from '../storage/repositories
 import { HTTPError } from './http.js';
 
 interface Scope {
+  consent: ConsentLedger;
   store: Store;
   db: DatabaseSync;
   events: EventBus;
@@ -147,10 +149,11 @@ export async function saveLog(scope: Scope, body: unknown) {
       schedulePainCheck(store, profile.id, id, created_at);
     return entry;
   });
-  if (safety.level === 'urgent') alertUrgent(scope, profile.id, safety, now);
+  if (safety.level === 'urgent') alertUrgent(scope, profile.id, safety);
   events.emit({ type: 'log_saved', id, profileId: profile.id });
   const memorySynced =
     safety.level !== 'urgent' &&
+    scope.consent.allows('memory') &&
     (await remember(memory, logMemory(log, profile.mode === 'pregnancy')));
   return { log, safety, safetyLevel: safety.level, memorySynced };
 }
@@ -165,7 +168,10 @@ const sessionSchema = z.discriminatedUnion('action', [
     notes,
   }),
 ]);
-export async function reliefSession({ store, profile, now, memory }: Scope, body: unknown) {
+export async function reliefSession(
+  { store, profile, now, memory, consent }: Scope,
+  body: unknown,
+) {
   const data = sessionSchema.parse(body);
   const { care, pregnancy, cycle } = contextFor(store, profile, now);
   if (data.action === 'start') {
@@ -200,7 +206,10 @@ export async function reliefSession({ store, profile, now, memory }: Scope, body
     notes: data.notes,
     completed_at: now.toISOString(),
   });
-  return { session: complete, memorySynced: await remember(memory, outcomeMemory(complete)) };
+  return {
+    session: complete,
+    memorySynced: consent.allows('memory') && (await remember(memory, outcomeMemory(complete))),
+  };
 }
 
 export function acknowledge({ store, profile, now }: Scope, id: string, body: unknown) {

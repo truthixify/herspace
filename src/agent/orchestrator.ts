@@ -1,8 +1,8 @@
+import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import type { DeepgramVoiceClient } from '../connectors/deepgram.js';
 import type { CompanionModel } from '../connectors/llm.js';
 import type { MemoryCitation, PineconeMemoryClient } from '../connectors/pinecone.js';
-import type { WorkOSAccess } from '../connectors/workos.js';
 import type { EventBus } from '../domain/events.js';
 import {
   evaluateClinicalSafety,
@@ -16,12 +16,12 @@ import { contextFor } from './context.js';
 import { remember } from './memory.js';
 
 interface Services {
+  consent: ConsentLedger;
   store: Store;
   events: EventBus;
   voice: DeepgramVoiceClient;
   model: CompanionModel;
   memory: PineconeMemoryClient;
-  access: WorkOSAccess;
 }
 type Input =
   | { text: string; minimumLevel?: Safety['level'] }
@@ -41,23 +41,18 @@ function symptomTags(text: string) {
   return Object.keys(tags).filter((tag) => tags[tag]!.test(text));
 }
 
-export function alertUrgent(
-  services: Pick<Services, 'events' | 'access'>,
-  profileId: string,
-  safety: Safety,
-  now: Date,
-) {
+export function alertUrgent(services: Pick<Services, 'events'>, profileId: string, safety: Safety) {
   services.events.emit({ type: 'safety_alert', profileId, safety });
-  void services.access.audit('safety.urgent_escalated', now).catch(() => undefined);
 }
 
 export async function companionTurn(services: Services, profile: Profile, input: Input, now: Date) {
-  const { store, memory, voice, model, events } = services;
+  const { store, memory, voice, model, events, consent } = services;
   const isVoice = 'bytes' in input;
+  if (isVoice) consent.require('voice');
   const transcript = isVoice ? (await voice.transcribeAudio(input)).transcript : input.text;
   const painLevel = Number(transcript.match(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/i)?.[1] ?? 0);
   const context = contextFor(store, profile, now, symptomTags(transcript));
-  const recordCitations = context.records
+  const recordCitations = (consent.demonstration ? context.records : [])
     .filter((r) => r.record_kind !== 'visit_brief')
     .slice(0, 3);
   const labs = /lab|test |blood|ferritin|hemoglobin|tsh|iron/i.test(transcript)
@@ -72,7 +67,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   });
   const initialUrgent = initial.level === 'urgent';
   const memoryCitations: MemoryCitation[] = [];
-  if (!initialUrgent) {
+  if (!initialUrgent && consent.allows('memory')) {
     const query = { profileId: profile.id, queryText: transcript };
     const matches = await memory.recallMemories(query).catch(() => []);
     const eligible = (m: MemoryCitation) =>
@@ -100,22 +95,37 @@ export async function companionTurn(services: Services, profile: Profile, input:
       kinds.add(entry.kind);
     }
   }
+  const prompt = {
+    context: {
+      ...context,
+      todayLog: consent.demonstration ? context.todayLog : null,
+      records: consent.allows('document-model') ? recordCitations : [],
+    },
+    text: transcript,
+    memories: memoryCitations.filter((m) => consent.canRecall(m.id, true)),
+    safety: initial,
+  };
   const response = initialUrgent
     ? { text: initial.bannerBody!, activities: [] }
-    : await model.reply({ context, text: transcript, memories: memoryCitations, safety: initial });
+    : consent.allows('model')
+      ? prompt.context.records.length
+        ? await consent.withDocument('document-model', () => model.reply(prompt))
+        : await model.reply(prompt)
+      : model.local(prompt);
+  if (!consent.allows('memory')) memoryCitations.length = 0;
   const candidate = sanitizeCompanionReply(response.text, initial);
   const safety = initialUrgent
     ? initial
     : higherSafety(initial, evaluateClinicalSafety({ mode: profile.mode, text: candidate }));
   const urgent = safety.level === 'urgent';
   if (urgent) {
-    alertUrgent(services, profile.id, safety, now);
+    alertUrgent(services, profile.id, safety);
     memoryCitations.length = 0;
   }
   const activities = urgent ? [] : response.activities;
   const replyText = safety === initial ? candidate : sanitizeCompanionReply(response.text, safety);
   const speech =
-    profile.voice_enabled && !urgent
+    profile.voice_enabled && !urgent && consent.allows('voice')
       ? await voice.synthesizeSpeech({ text: replyText }).catch(() => null)
       : null;
   const id = randomUUID();
@@ -137,6 +147,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   if (!urgent && painLevel >= 6) schedulePainCheck(store, profile.id, id, turn.created_at);
   const memorySynced =
     !urgent &&
+    consent.allows('memory') &&
     (await remember(memory, {
       profileId: profile.id,
       id,

@@ -1,3 +1,4 @@
+import { SharingError } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -40,7 +41,7 @@ export function sendError(response: ServerResponse, error: unknown) {
     return;
   }
   const status =
-    error instanceof HTTPError
+    error instanceof HTTPError || error instanceof SharingError
       ? error.status
       : error instanceof z.ZodError
         ? 400
@@ -67,6 +68,7 @@ export function sendError(response: ServerResponse, error: unknown) {
   };
   const message =
     error instanceof HTTPError ||
+    error instanceof SharingError ||
     error instanceof FileLimitError ||
     error instanceof VoiceInputError ||
     error instanceof RecordFormatError ||
