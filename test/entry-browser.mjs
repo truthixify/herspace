@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { installAccessibilityChecks, auditScreen } from '../scripts/check-accessibility.mjs';
-import { privateServices } from './route-harness.mjs';
+import { provisionOwner } from './provision-harness.mjs';
+import { privateServices, verifiedClient, pairedClient } from './route-harness.mjs';
 import { browserService } from './browser-harness.mjs';
 
 async function launch(s, record = false) {
@@ -241,5 +242,96 @@ test('an interrupted owner read or an invalid state never reveals setup or previ
   await page.getByText(/Signed out on this device/).waitFor();
   await privacy();
   assert.equal(s.calls.includes('/api/profile/setup'), false);
+  await context.close();
+});
+
+test('decline every optional use, save a new observation, quit and recover after a cold start', async (t) => {
+  const s = await browserService(t, await privateServices(t));
+  const first = await launch(s);
+  const { page, button } = first;
+  await first.open();
+  await first.verify(true);
+  const user = s.fields.user;
+  s.trusted.set(s.fields.session, user);
+  await button('Create my private space').click();
+  await page.getByText(/Preparing your private space/).waitFor();
+  const { row, coldWake } = await provisionOwner(t, s, s.attempts.subject(user));
+  await button('Connect this device').click();
+  const decline = page.getByRole('checkbox', { name: /Decline all optional sharing/ });
+  assert.equal(await decline.isChecked(), false);
+  await decline.check();
+  const setup = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/profile/setup');
+  await button('Skip for now').click();
+  const state = await (await setup).json();
+  assert.equal(state.setup.goal, null);
+  assert.equal(state.consents.filter((c) => c.permission === 'declined' && !c.enabled).length, 7);
+  await button('Quick check-in').click();
+  const note = randomUUID();
+  const date = await page.getByLabel(/Check-in date/).inputValue();
+  await page.getByLabel('Pain right now', { exact: true }).press('ArrowRight');
+  await page.getByLabel('Notes', { exact: true }).pressSequentially(note);
+  const write = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/logs');
+  await button('Save check-in').click();
+  const { receipt, log } = await (await write).json();
+  assert.equal(receipt.entryId, log.id);
+  assert.equal(log.log_date, date);
+  assert.equal(receipt.replayed, false);
+  await button('Done').click();
+  assert.deepEqual(first.failures, []);
+  await first.context.close();
+  await coldWake();
+  const android = await verifiedClient(s, 'android', 'reconnect', user);
+  const found = await android.start();
+  const connected = pairedClient(s, android, await android.pair(found.body.pairingToken));
+  assert.equal(connected.headers['x-herspace-scope'], row.environment);
+  const original = (await connected.send('history/log/' + log.id)).body;
+  assert.deepEqual(
+    [
+      original.id,
+      original.origin,
+      original.localDate,
+      original.value.free_text,
+      original.receivedAt,
+    ],
+    [log.id, 'web', date, note, receipt.receivedAt],
+  );
+  s.fields.session = 'session_' + randomUUID().replaceAll('-', '');
+  const second = await launch(s);
+  await second.open();
+  await second.verify(false);
+  await second.button('Find my space').click();
+  await second.page.getByLabel('Device name').fill('Second browser');
+  await second.button('Connect this device').click();
+  await second.button('Remove This browser').waitFor();
+  await second.button('Close').click();
+  await second.button('History').click();
+  await second.page.getByText(note, { exact: false }).first().waitFor();
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM allocations').get().n, 1);
+  assert.deepEqual(second.failures, []);
+  await second.context.close();
+});
+
+test('conflicting setup from a second device never confirms declines that were not recorded', async (t) => {
+  const s = await browserService(t, await privateServices(t));
+  const a = await s.account(s.fields.user);
+  const { open, verify, page, button, context, failures } = await launch(s);
+  await open();
+  await verify(true);
+  await button('Create my private space').click();
+  await button('Connect this device').click();
+  const decline = page.getByRole('checkbox', { name: /Decline all optional sharing/ });
+  await decline.check();
+  assert.equal((await a.web.captured('profile/setup', {}, randomUUID(), 'PUT')).status, 200);
+  await button('Skip for now').click();
+  await page.getByText(/Sharing choices changed on another device/).waitFor();
+  assert.equal(await decline.isChecked(), false);
+  assert.equal(await button('Quick check-in').count(), 0);
+  await button('Skip for now').click();
+  await button('Quick check-in').waitFor();
+  assert.equal(
+    (await a.web.send('state')).body.consents.filter((c) => c.permission === 'undecided').length,
+    7,
+  );
+  assert.deepEqual(failures, []);
   await context.close();
 });

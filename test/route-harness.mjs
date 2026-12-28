@@ -218,6 +218,8 @@ export async function privateServices(t) {
   }
   return {
     ...suite,
+    access,
+    schedule,
     db,
     ledger,
     attempts,

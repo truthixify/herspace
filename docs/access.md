@@ -39,7 +39,7 @@ The default browser launch opens the public site. Follow **Open web app** to `/a
 
 Each paired request, including the streamed event connection, carries the expected scope and `X-HerSpace-Device` ID. An invalidated session clears the protected view at the next contact. The app tries to rotate a session five minutes before expiry. A disconnected device cannot rely on rotation. After seven days, verify again.
 
-Use `PUT /api/profile/setup` with the [capture envelope](spec.md#53-repeat-safe-writes-and-schedule-reconciliation) to finish first use. The selected `timeZone` applies to the profile. The optional fields are `displayName`, `goal` (cycle, wellbeing or pregnancy), a cycle `period` with `date` and reported `flow`, or pregnancy `dueDate` or `lmpDate`. Leaving dates blank produces no estimate. The database stores the profile, preferences, any initial record and replay receipt together. A second setup cannot overwrite an existing history. A returning device sees Today with the last successful sync.
+Use `PUT /api/profile/setup` with the [capture envelope](spec.md#53-repeat-safe-writes-and-schedule-reconciliation) to finish first use. The selected `timeZone` applies to the profile. The optional fields are `displayName`, `goal` (cycle, wellbeing or pregnancy), a cycle `period` with `date` and reported `flow`, or pregnancy `dueDate` or `lmpDate`. Leaving dates blank produces no estimate. To explicitly decline every optional transfer include `declineSharing: true`. Omission leaves existing choices alone. A conflicting grant requires separate review. The database stores the profile, preferences, any initial record and replay receipt together. A second setup cannot overwrite an existing history. A returning device sees Today with the last successful sync.
 
 ## Samples
 
@@ -49,7 +49,7 @@ The service emits non-clinical error references. Avoid request-body, header and 
 
 ## Optional sharing
 
-Read `GET /api/consents` or the `consents` array in the dashboard. Each decision names the recipient, purpose, fields, retention, removal options, effect of declining, version, dates and availability. To accept or withdraw, send `PUT /api/consents/:purpose` with the presented `version` and a boolean `granted`. Re-read after a conflict. A changed destination or disclosure requires review. The `consents_changed` event tells other connected clients to refresh.
+Read `GET /api/consents` or the `consents` array in the dashboard. Each decision names the recipient, purpose, fields, retention, removal options, effect of declining, version, dates and availability. To accept, decline or withdraw, send `PUT /api/consents/:purpose` with the presented `version` and a boolean `granted`. Personal grants must include the presented `approval` fingerprint. Re-read after a conflict. A changed destination or disclosure requires review. The `consents_changed` event tells other connected clients to refresh.
 
 | Purpose                                | Data and controls                                                                                                                                                                                                                 |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,7 +58,7 @@ Read `GET /api/consents` or the `consents` array in the dashboard. Each decision
 | `memory`                               | New entries and searches for Pinecone. Only authorized sources can be recalled. Withdrawal blocks access to prior derivatives.                                                                                                    |
 | `model`                                | Current request and permitted context for choosing a reply from approved options. The built-in response works without this grant.                                                                                                 |
 | `document-memory` and `document-model` | Separate permissions for reviewed results. Require the corresponding memory or model grant. Withdrawing that parent also withdraws its document permission.                                                                       |
-| `audit`                                | Optional metadata for mode changes and visit-brief generation through WorkOS. Urgent alerts stay inside the owner environment.                                                                                                    |
+| `audit`                                | Optional WorkOS metadata for visit-brief creation and approved saves. Urgent alerts stay inside the owner environment.                                                                                                            |
 
 `off` means declined or undecided. `waiting` means a related permission is missing. `unavailable` means configuration or reviewed terms are missing. `degraded` records a failed provider operation. `on` allows the corresponding feature. `simulated` identifies the development examples. Managed fixtures also report `fixture: true` and use no external delivery.
 

@@ -32,6 +32,8 @@
 
 **Optional audit.** SQLite schema 12 retains content-free event evidence. The [audit contract](managed.md#optional-activity-audit) separates creation, provider response and independent receipt through `POST /api/integrations/workos/audit`. An owner may decline or withdraw audit and still sign in.
 
+`PUT /api/profile/setup` accepts `declineSharing: true` to record seven declines alongside the first-use receipt. Omission leaves the decisions unchanged. An existing grant requires separate review.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

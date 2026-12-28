@@ -9,7 +9,8 @@ import { isolated, harness, secret } from './identity-harness.mjs';
 import { challenge } from '../src/managed/authkit.ts';
 import { openRegistry } from '../src/managed/registry.ts';
 import { readOffer, AllocationLedger, publicStatus } from '../src/provisioning/ledger.ts';
-import { provisionSettings, FlyProvisioner } from '../src/provisioning/fly.ts';
+import { provider } from './provision-harness.mjs';
+import { provisionSettings } from '../src/provisioning/fly.ts';
 import { advance, reconcileInventory, retireSchedule } from '../src/provisioning/coordinator.ts';
 
 const offer = (limit = 2, budget = 500) =>
@@ -45,121 +46,6 @@ function environment(t) {
     return new AllocationLedger(db, terms);
   }
   return { storage, root, config };
-}
-function provider(config, mode = {}) {
-  const resources = new Map();
-  const calls = [];
-  let posts = 0;
-  const fetch = async (value, init) => {
-    const u = new URL(value);
-    const method = init.method;
-    const path = u.pathname.slice(3);
-    assert.equal(init.redirect, 'error');
-    assert.equal(u.origin, 'https://api.sprites.dev');
-    assert.equal(init.headers['Sprites-Api-Version'], '2026-12-01');
-    assert.equal(init.headers.Authorization, 'Bearer ' + config.SPRITES_PROVISION_TOKEN);
-    const body = init.body && JSON.parse(init.body);
-    assert.ok(!JSON.stringify(body ?? {}).includes(config.SPRITES_PROVISION_TOKEN));
-    calls.push([method, path, body]);
-    if (path === '/sprites' && method === 'GET')
-      return Response.json({
-        org: { name: mode.org ?? config.HERSPACE_SPRITES_ORG },
-        sprites: [...resources.values()],
-        has_more: false,
-        next_continuation_token: null,
-      });
-    if (path === '/sprites' && method === 'POST') {
-      posts++;
-      if (mode.full) return new Response(null, { status: 429, headers: { 'retry-after': '60' } });
-      if (mode.lost) throw new TypeError('connection lost');
-      const { name } = body;
-      const item = {
-        name,
-        ref: 'default/' + name,
-        id: 'sprite-' + randomUUID(),
-        organization: config.HERSPACE_SPRITES_ORG,
-        url: 'https://' + name + '.sprites.app/',
-        backend: 'sprites_2',
-        labels: body.labels,
-        config: body.config,
-        status: 'cold',
-        services: {
-          http: { ...body.services.http, exposure: mode.exposure ?? 'authenticated', grants: [] },
-        },
-        url_settings: body.url_settings,
-        policy: { rules: [] },
-        spend_limit: { amount_cents: null, month_spend_cents: 0 },
-      };
-      if (resources.has(name)) return new Response(null, { status: 409 });
-      resources.set(name, item);
-      if (mode.interrupt) throw new TypeError('lost after create');
-      return Response.json(item, { status: 201 });
-    }
-    const [, kind, name, ...suffix] = path.split('/');
-    const item = resources.get(name);
-    if (!item) return new Response(null, { status: 404 });
-    if (kind === 'usage')
-      return Response.json({
-        start: u.searchParams.get('start'),
-        end: u.searchParams.get('end'),
-        partial: !!mode.partial,
-        usage: [],
-      });
-    if (suffix.join('/') === 'policy/network') {
-      if (method === 'POST') item.policy = body;
-      return Response.json(item.policy);
-    }
-    if (suffix.join('/') === 'services/http')
-      return Response.json({
-        data: { ...item.services.http, runtime: { running: true, ready: !mode.starting } },
-      });
-    if (suffix.join('/') === 'automations/herspace-prepare') {
-      if (method === 'PUT') {
-        item.automation = {
-          id: randomUUID(),
-          name: 'herspace-prepare',
-          ...item.automation,
-          ...body,
-          next_run_at: body.enabled === false ? null : new Date(Date.now() + 600000).toISOString(),
-        };
-        if (mode.lostWake) {
-          mode.lostWake = false;
-          throw new TypeError('Response interrupted');
-        }
-      }
-      if (!item.automation) return new Response(null, { status: 404 });
-      return Response.json({ data: item.automation });
-    }
-    if (suffix.join('/') === 'exec') {
-      const report = {
-        owner: body.env.HERSPACE_OWNER_ID,
-        environment: body.env.HERSPACE_ENVIRONMENT_ID,
-        schema: mode.schema ?? 12,
-        private: true,
-        empty: !mode.seed,
-        ready: body.argv.at(-1) === '--check-service',
-      };
-      return new Response(
-        JSON.stringify({ type: 'exec_status' }) +
-          '\n' +
-          JSON.stringify({ type: 'exec', exit_status: 0, stdout: JSON.stringify(report) }) +
-          '\n',
-      );
-    }
-    if (method === 'PUT') {
-      if (body.spend_limit) item.spend_limit.amount_cents = body.spend_limit.amount_cents;
-      if (body.services) item.services.http = { ...body.services.http, exposure: 'authenticated' };
-    }
-    return Response.json(item);
-  };
-  return {
-    fly: new FlyProvisioner(config, fetch),
-    resources,
-    calls,
-    get posts() {
-      return posts;
-    },
-  };
 }
 test('racing reservations on independent SQLite connections and simultaneous workers acquire one job', async (t) => {
   const { config, storage } = environment(t);

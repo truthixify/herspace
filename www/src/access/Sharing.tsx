@@ -45,7 +45,9 @@ export function Sharing({ data, reload, cleanup }: Props) {
       say(
         granted
           ? 'Sharing turned on for new activity.'
-          : 'Sharing turned off. Earlier copies may remain.',
+          : item.permission === 'undecided'
+            ? 'Declined. No permission granted.'
+            : 'Sharing turned off. Earlier copies may remain.',
       );
     } catch (e) {
       report(errorMessage(e));
@@ -142,6 +144,11 @@ export function Sharing({ data, reload, cleanup }: Props) {
                 {grant.requires ? 'Stop sharing reviewed results' : 'Disconnect ' + grant.recipient}
               </button>
             </>
+          )}
+          {grant.permission === 'undecided' && !grant.fixture && (
+            <button className="secondary" disabled={busy} onClick={() => decide(grant, false)}>
+              Decline this use
+            </button>
           )}
           {grant.configured && !grant.granted && (
             <button

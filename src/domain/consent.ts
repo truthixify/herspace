@@ -370,6 +370,25 @@ export class ConsentLedger {
       };
     });
   }
+  declineInitialChoices(at: string) {
+    if (!this.db.isTransaction || this.demonstration)
+      throw new SharingError(409, 'Review sharing in Account & privacy.');
+    for (const purpose of consentPurpose.options) {
+      const prior = this.latest(purpose);
+      if (prior?.granted)
+        throw new SharingError(
+          409,
+          'Sharing choices changed on another device. Review Account & privacy.',
+        );
+      if (prior) continue;
+      const { version, destination } = this.disclosure(purpose);
+      this.db
+        .prepare(
+          "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at) VALUES('owner',?,?,0,?,?)",
+        )
+        .run(purpose, version, destination, at);
+    }
+  }
   decide(purpose: Purpose, granted: boolean, version: number, approval?: string) {
     if (globalThis.__HERSPACE_DEV__ && this.demonstration)
       throw new SharingError(403, 'Fictional examples use simulated connectors.');

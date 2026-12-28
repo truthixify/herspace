@@ -18,6 +18,7 @@ export function FirstUse({
   const [busy, start] = useState(false);
   const [error, report] = useState('');
   const [goal, choose] = useState('');
+  const [declineSharing, setDeclineSharing] = useState(false);
   const [period, changePeriod] = useState('');
   const [dateKind, setDateKind] = useState('dueDate');
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -26,7 +27,24 @@ export function FirstUse({
     [zone],
   );
   const last = useRef<{ body: string; clientEventId: string; occurredAt: string } | null>(null);
-  async function save(input: object) {
+  function finish(state: State) {
+    const confirmed = validateSpace(state, true);
+    if (
+      declineSharing &&
+      confirmed.consents.some(
+        (c) => c.enabled || c.granted || !['declined', 'withdrawn'].includes(c.permission),
+      )
+    ) {
+      report(
+        'Sharing choices changed on another device. Open your space to review Account & privacy.',
+      );
+      setDeclineSharing(false);
+      return;
+    }
+    done(confirmed);
+  }
+  async function save(fields: object) {
+    const input = { ...fields, ...(declineSharing ? { declineSharing: true } : {}) };
     if (busy) return;
     report('');
     start(true);
@@ -44,13 +62,13 @@ export function FirstUse({
         'PUT',
         { 'Idempotency-Key': clientEventId },
       );
-      done(validateSpace(state, true));
+      finish(state);
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 409) {
         const state = await api<State>('state').catch(() => null);
         if (state?.setup) {
           try {
-            return done(validateSpace(state, true));
+            return finish(state);
           } catch (failure) {
             report(errorMessage(failure));
             return;
@@ -170,6 +188,19 @@ export function FirstUse({
               <small>Pregnancy reminders stay off until you choose them.</small>
             </>
           )}
+          <label className="agreement">
+            <input
+              type="checkbox"
+              checked={declineSharing}
+              onChange={(event) => setDeclineSharing(event.currentTarget.checked)}
+            />
+            <span>
+              Decline all optional sharing
+              <small>
+                All seven uses start off. You can review each one in Account &amp; privacy.
+              </small>
+            </span>
+          </label>
           {error && (
             <p role="alert" className="access-error">
               {error}

@@ -13,6 +13,7 @@ const goal = z.enum(['cycle', 'pregnancy', 'wellbeing']).nullable();
 const input = z.strictObject({
   displayName: z.string().trim().min(1).max(64).optional(),
   goal: goal.default(null),
+  declineSharing: z.boolean().optional(),
   period: z
     .strictObject({ date: z.iso.date(), flow: schemas.cycle_periods.shape.flow_intensity })
     .optional(),
@@ -53,6 +54,7 @@ export function setUpProfile(context: Scope, body: unknown, capture?: Capture) {
     () => {
       if (setupFor(db, owner))
         throw new HTTPError(409, 'Your space is already set up. Open it to review preferences.');
+      if (data.declineSharing) context.consent.declineInitialChoices(time);
       const pregnant = data.goal === 'pregnancy';
       const dates = pregnancyDates(
         { dueDate: data.dueDate ?? null, lmpDate: data.lmpDate ?? null },
@@ -83,6 +85,9 @@ export function setUpProfile(context: Scope, body: unknown, capture?: Capture) {
     },
     () => store.profiles.get(owner),
   );
-  if (!result.receipt.replayed) events.emit({ type: 'tracking_changed', profileId: owner });
+  if (!result.receipt.replayed) {
+    if (data.declineSharing) events.emit({ type: 'consents_changed', profileId: owner });
+    events.emit({ type: 'tracking_changed', profileId: owner });
+  }
   return result;
 }

@@ -123,3 +123,42 @@ it('keeps setup atomic and optional pregnancy dates separate from cycle history'
     episode: { reminders: 0, prenatal: 0 },
   });
 });
+
+it('distinguishes skipping from explicit refusal, with exactly seven decisions across restart and retry', async () => {
+  const client = await enroll();
+  const event = randomUUID();
+  const declined = z.object({
+    consents: z
+      .array(
+        z.object({
+          purpose: z.string(),
+          enabled: z.literal(false),
+          granted: z.literal(false),
+          permission: z.literal('declined'),
+          grantedAt: z.null(),
+        }),
+      )
+      .length(7),
+  });
+  const input = { declineSharing: true };
+  const recorded = declined.parse(await configure(client, input, event));
+  expect(new Set(recorded.consents.map((c) => c.purpose)).size).toBe(7);
+  await app.restart();
+  const replay = await configure(client, input, event);
+  expect(replay).toMatchObject({ setup: { goal: null }, receipt: { replayed: true } });
+  expect(declined.parse(replay)).toEqual(recorded);
+  await configure(client, {}, event, 409);
+  expect(declined.parse(await client.request('consents'))).toEqual(recorded);
+});
+it('an earlier device choice cannot silently be overwritten by first-use defaults or a partial refusal', async () => {
+  const client = await enroll();
+  await client.request('consents/memory', { version: 1, granted: true }, 200, 'PUT');
+  await configure(client, { declineSharing: true }, randomUUID(), 409);
+  const result = await client.request('state');
+  expect(result).toMatchObject({ setup: null });
+  const { consents } = z
+    .object({ consents: z.array(z.object({ purpose: z.string(), permission: z.string() })) })
+    .parse(result);
+  expect(consents.filter((c) => c.permission === 'undecided')).toHaveLength(6);
+  expect(consents.find((c) => c.purpose === 'memory')?.permission).toBe('allowed');
+});

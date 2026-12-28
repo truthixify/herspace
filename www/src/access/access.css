@@ -257,6 +257,9 @@
   cursor: pointer;
   min-height: 44px;
 }
+.agreement small {
+  display: block;
+}
 .agreement input[type='checkbox'] {
   appearance: none;
   display: grid;
