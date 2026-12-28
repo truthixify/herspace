@@ -91,6 +91,7 @@ export function resumePhone(recheck: boolean) {
   phone.suspended = false;
   if (!__HERSPACE_DEV__) window.dispatchEvent(new Event('herspace-signin'));
   if (recheck) window.dispatchEvent(new Event('herspace-resume'));
+  if (!__HERSPACE_DEV__) window.dispatchEvent(new Event('herspace-box'));
   if (queued && showTab && !document.querySelector('dialog[open]')) {
     showTab(queued);
     queued = undefined;

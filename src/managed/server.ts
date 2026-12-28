@@ -1,3 +1,4 @@
+import { boxRoute } from './box.js';
 import { receiveAudit } from './audit-stream.js';
 import { ManagedRights } from './rights.js';
 import { managedSession } from './capabilities.js';
@@ -125,7 +126,12 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         throw new HTTPError(403, 'Check this device from the app.');
       const browser =
         req.method === 'GET' &&
-        (path === '/api/identity/open' || path === '/api/identity/callback');
+        [
+          '/api/identity/open',
+          '/api/identity/callback',
+          '/api/box/open',
+          '/api/box/callback',
+        ].includes(path);
       if (
         !browser &&
         !native &&
@@ -136,6 +142,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
           req.headers['sec-fetch-site'] === 'cross-site')
       )
         throw new HTTPError(403, 'Open HerSpace and try again.');
+      if (path.startsWith('/api/box/')) return await boxRoute(c, accounts, req, res, url, client);
       if (path.startsWith('/api/identity/')) {
         const scoped =
           req.method === 'POST' &&

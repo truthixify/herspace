@@ -28,6 +28,7 @@ import { streamEvents } from '../domain/events.js';
 import { runSchedulerTick } from '../domain/scheduler.js';
 import { schemas } from '../storage/repositories.js';
 import { extractBiomarkers } from '../vault/pdf-extractor.js';
+import { browseBox, importBox, sourceInfo } from '../vault/import.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
 import { recordView, reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
@@ -675,14 +676,61 @@ export function createApp(options: Options) {
             decisions,
             reviewedAt,
             provenance,
+            boxSource: sourceInfo(store, record),
             extracted: record.biomarkers_json,
             sourceLines,
           });
         }
         return sendJson(res, { records: contextFor(store, profile, now).records });
       }
+      case 'POST /api/vault/pause-box': {
+        if (!authority || !box.space)
+          throw new HTTPError(403, 'Confirm your private account first.');
+        z.strictObject({}).parse(await readJson());
+        const current = consent.list().find((c) => c.purpose === 'box')!;
+        if (current.enabled || current.permission === 'review') {
+          consent.decide('box', false, current.version);
+          events.emit({ type: 'consents_changed', profileId: id });
+        }
+        return sendJson(res, { paused: !consent.allows('box') });
+      }
+      case 'GET /api/vault/box': {
+        consent.require('box');
+        if (!box.space) throw new HTTPError(403, 'A verified personal account is required.');
+        return sendJson(res, {
+          account: box.space.identity().account,
+          selected: box.space.location(),
+        });
+      }
+      case 'POST /api/vault/folders': {
+        consent.require('box');
+        if (!box.space) throw new HTTPError(403, 'A verified personal account is required.');
+        const chosen = await box.space.choose(await readJson());
+        events.emit({ type: 'vault_synced', profileId: id, count: 0 });
+        return sendJson(res, chosen);
+      }
+      case 'POST /api/vault/import': {
+        consent.require('box');
+        const changed = () => events.emit({ type: 'vault_synced', profileId: id, count: 0 });
+        const imported = await importBox(store, box, await readJson(), now, changed);
+        consent.require('box');
+        if (!imported.replayed) events.emit({ type: 'vault_synced', profileId: id, count: 1 });
+        return sendJson(res, {
+          replayed: imported.replayed,
+          record: recordView(store, imported.record),
+        });
+      }
       case 'POST /api/vault/sync': {
         consent.require('box');
+        if (!globalThis.__HERSPACE_DEV__) {
+          if (!box.space) throw new HTTPError(403, 'A verified personal account is required.');
+          z.strictObject({}).parse(await readJson());
+          const result = await browseBox(store, box.space, now);
+          consent.require('box');
+          if (result.invalidated)
+            events.emit({ type: 'vault_synced', profileId: id, count: result.invalidated });
+          return sendJson(res, { ...result, records: contextFor(store, profile, now).records });
+        }
         const records = await syncRecords(store, box, id, now);
         for (const record of records)
           if (

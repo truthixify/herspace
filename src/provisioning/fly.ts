@@ -271,6 +271,28 @@ export class FlyProvisioner {
         .map((line) => JSON.parse(line));
     return JSON.parse(raw) as unknown;
   }
+  async authorizeBox(state: string, redirect: string) {
+    return this.request('/oauth/box/authorize', 'POST', {
+      redirect_uri: redirect,
+      state,
+      scopes: 'root_readwrite',
+    });
+  }
+  async exchangeBox(state: string, redirect: string, code: string) {
+    return this.request('/oauth/box/callback', 'POST', {
+      redirect_uri: redirect,
+      state,
+      code,
+      access_policy: {},
+    });
+  }
+  async boxAccess(
+    id: string,
+    policy: { sprite_labels: string[]; allowed_endpoints: string[] } | Record<string, never>,
+  ) {
+    if (!/^[\w-]{1,128}$/.test(id)) throw deny('unverified_connector');
+    return this.request('/oauth/connections/' + id, 'PATCH', { access_policy: policy });
+  }
   async connections() {
     return await this.request('/oauth/connections');
   }

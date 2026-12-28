@@ -36,6 +36,28 @@ export async function browserService(t, service, standalone = false) {
   const calls = [];
   const front = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
     const url = new URL(req.url, config.HERSPACE_ACCESS_ORIGIN);
+    if (req.headers.host === 'account.box.com') {
+      if (
+        url.pathname !== '/api/oauth2/authorize' ||
+        url.searchParams.get('redirect_uri') !== config.HERSPACE_ACCESS_ORIGIN + '/api/box/callback'
+      ) {
+        res.writeHead(400).end();
+        return;
+      }
+      const target = new URL(url.searchParams.get('redirect_uri'));
+      target.searchParams.set('state', url.searchParams.get('state'));
+      const cancel = new URL(target);
+      target.searchParams.set('code', secret());
+      cancel.searchParams.set('error', 'access_denied');
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      return res.end(
+        '<!doctype html><a href="' +
+          cancel +
+          '">Cancel Box</a><a href="' +
+          target +
+          '">Approve Box</a>',
+      );
+    }
     if (url.host === 'api.workos.com' || req.headers.host === 'api.workos.com') {
       if (
         url.pathname !== '/user_management/authorize' ||
@@ -105,6 +127,8 @@ export async function browserService(t, service, standalone = false) {
       '--host-resolver-rules=MAP ' +
         host +
         ' ' +
+        local +
+        ', MAP account.box.com ' +
         local +
         ', MAP api.workos.com ' +
         local +

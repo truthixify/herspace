@@ -127,7 +127,8 @@ class HerSpaceDevice : Plugin() {
             val ticket = requireNotNull(call.getString("ticket"))
             check(guard.readable && !config.getString("linkOrigin", "").isNullOrBlank())
             require(origin in approved && origin.startsWith("https://") && Regex("[a-zA-Z0-9_-]{43}").matches(ticket))
-            val target = android.net.Uri.parse("$origin/api/identity/open?ticket=$ticket")
+            val endpoint = if (call.getBoolean("box") == true) "box" else "identity"
+            val target = android.net.Uri.parse("$origin/api/$endpoint/open?ticket=$ticket")
             activity.startActivity(Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE))
             call.resolve()
         } catch (_: Exception) { call.reject("Could not open your browser.") }

@@ -1,3 +1,4 @@
+import { boxPending } from '../access/boxReturn';
 import { CareClock } from '../careClock';
 import { useLayoutEffect } from 'react';
 import { PhoneControls } from '../native/PhoneControls';
@@ -163,6 +164,19 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
       ),
     [tab, api, active],
   );
+  useEffect(() => {
+    if (__HERSPACE_DEV__ || !api.owner || active) return;
+    const review = () => {
+      if (boxPending()) navigate('Vault');
+    };
+    review();
+    window.addEventListener('herspace-box', review);
+    window.addEventListener('herspace-resume', review);
+    return () => {
+      window.removeEventListener('herspace-box', review);
+      window.removeEventListener('herspace-resume', review);
+    };
+  }, [api, active]);
   const care = (selected?: Activity) => navigate('Care', selected);
   async function choose(persona: string) {
     if (switching || persona === data?.profile.id) return;

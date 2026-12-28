@@ -264,3 +264,37 @@
 .viewer .finding p {
   font-size: 14px;
 }
+
+.box-panel,
+.box-source,
+.box-file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.box-panel fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.box-panel legend {
+  font-weight: 600;
+  padding: 0 0 10px;
+}
+.box-source small {
+  display: block;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+.box-file {
+  border-top: 1px solid var(--border-strong);
+  padding-block: 14px 6px;
+}
+.box-panel .section-head {
+  flex-wrap: wrap;
+}
+.box-panel .text-btn,
+.box-panel .secondary {
+  white-space: normal;
+  min-height: 44px;
+}

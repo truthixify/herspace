@@ -73,6 +73,8 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
     pattern_sources: rows('pattern_sources'),
     conversations: rows('conversations'),
     reports: rows('medical_records'),
+    box_sources: rows('box_sources').map(({ grant_id, ...source }) => source),
+    box_locations: rows('box_locations').map(({ grant_id, revision, ...location }) => location),
     extractions: rows('report_extractions'),
     reviews: rows('report_reviews'),
     corrections: rows('entry_versions'),

@@ -1,4 +1,5 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { BoxAccess } from '../components/BoxAccess';
+import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { ChevronRight, FileText, FolderLock, RefreshCw, Settings2, Upload } from 'lucide-react';
 import { useApi, errorMessage, shortDate, type State } from '../api';
 import { Tracking } from '../components/Tracking';
@@ -19,6 +20,17 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
   const [open, setOpen] = useState<VaultRecord>();
+  const observed = useRef<string | undefined>(undefined);
+  const current = open && data.records.find((item) => item.id === open.id);
+  useLayoutEffect(() => {
+    if (!open) observed.current = undefined;
+    else if (current) observed.current = current.id;
+    else if (observed.current === open.id) {
+      setOpen(undefined);
+      setBrief(undefined);
+      setError('This record is no longer available in your Vault.');
+    }
+  }, [open, current]);
   const [brief, setBrief] = useState<Brief>();
   const picker = useRef<HTMLInputElement>(null);
   const preview = __HERSPACE_DEV__ && data.mode === 'preview';
@@ -137,34 +149,48 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
             Box medical vault
           </h2>
         </div>
-        <p className="muted">
-          {preview ? 'Local preview. Use sample files only.' : 'Your private records in Box.'}
-        </p>
-        {canSync ? (
-          <div className="action-pair">
-            <button className="secondary" disabled={!!pending} onClick={() => process('sync')}>
-              <RefreshCw size={17} />
-              {pending === 'sync' ? 'Syncing…' : 'Sync from Box'}
-            </button>
-            <button
-              className="secondary"
-              disabled={!!pending}
-              onClick={() => picker.current?.click()}
-            >
-              <Upload size={17} />
-              {pending === 'upload' ? 'Uploading…' : 'Upload Lab PDF'}
-            </button>
-            <input
-              aria-label="Choose a lab report"
-              ref={picker}
-              type="file"
-              accept=".pdf,.md,.txt"
-              hidden
-              onChange={upload}
-            />
-          </div>
+        {__HERSPACE_DEV__ ? (
+          <>
+            <p className="muted">
+              {preview ? 'Local preview. Use sample files only.' : 'Your private records in Box.'}
+            </p>
+            {canSync ? (
+              <div className="action-pair">
+                <button className="secondary" disabled={!!pending} onClick={() => process('sync')}>
+                  <RefreshCw size={17} />
+                  {pending === 'sync' ? 'Syncing…' : 'Sync from Box'}
+                </button>
+                <button
+                  className="secondary"
+                  disabled={!!pending}
+                  onClick={() => picker.current?.click()}
+                >
+                  <Upload size={17} />
+                  {pending === 'upload' ? 'Uploading…' : 'Upload Lab PDF'}
+                </button>
+              </div>
+            ) : (
+              <p>File sharing is off. You can still prepare a visit brief here.</p>
+            )}
+          </>
         ) : (
-          <p>File sharing is off. You can still prepare a visit brief here.</p>
+          <BoxAccess
+            data={data}
+            refresh={refresh}
+            open={setOpen}
+            pending={!!pending}
+            upload={() => picker.current?.click()}
+          />
+        )}
+        {canSync && (
+          <input
+            aria-label="Choose a lab report"
+            ref={picker}
+            type="file"
+            accept=".pdf,.md,.txt"
+            hidden
+            onChange={upload}
+          />
         )}
         <button className="primary" disabled={!!pending} onClick={() => process('brief')}>
           <FileText size={18} />
@@ -190,7 +216,7 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
         <RecordViewer
           data={data}
           refresh={refresh}
-          record={data.records.find((item) => item.id === open.id) ?? open}
+          record={current && current.revision >= open.revision ? current : open}
           brief={__HERSPACE_DEV__ && data.demo && brief?.record.id === open.id ? brief : undefined}
           close={() => setOpen(undefined)}
         />

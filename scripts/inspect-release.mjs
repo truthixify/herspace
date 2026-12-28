@@ -105,7 +105,7 @@ function inspect(surface) {
   );
   const strings = [
     ...source.matchAll(
-      /["'\x60]((?:\/api\/|(?:identity|session|devices|account|profile|history|reminders|companion|vault|relief|consents|inbox|pregnancies|operations|exports|removals|patterns|appointments|sprite)\/)[\w/-]*)/g,
+      /["'\x60]((?:\/api\/|(?:identity|session|devices|account|profile|history|reminders|companion|vault|relief|consents|inbox|pregnancies|operations|exports|removals|box|patterns|appointments|sprite)\/)[\w/-]*)/g,
     ),
   ].map((m) => m[1]);
   const routes = [...new Set([...direct, ...patterns, ...strings])].sort();

@@ -4,7 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { privateServices } from './route-harness.mjs';
 import { browserService } from './browser-harness.mjs';
 import { installAccessibilityChecks } from '../scripts/check-accessibility.mjs';
-export async function daily(t, setup = { goal: 'cycle' }, viewport = { width: 375, height: 812 }) {
+export async function daily(
+  t,
+  setup = { goal: 'cycle' },
+  viewport = { width: 375, height: 812 },
+  prepare,
+) {
   const s = await browserService(t, await privateServices(t));
   const a = await s.account();
   const result = await a.web.captured(
@@ -16,6 +21,7 @@ export async function daily(t, setup = { goal: 'cycle' }, viewport = { width: 37
   assert.equal(result.status, 200);
   const db = new DatabaseSync(a.service.env.HERSPACE_DB_PATH, { readOnly: true });
   t.after(() => db.close());
+  const prepared = await prepare?.({ s, a });
   const url = s.config.HERSPACE_ACCESS_ORIGIN;
   const open = async (web = a.web) => {
     const context = await s.browser.newContext({
@@ -56,5 +62,5 @@ export async function daily(t, setup = { goal: 'cycle' }, viewport = { width: 37
       },
     };
   };
-  return { s, a, db, open, setup: result.body, ...(await open()) };
+  return { s, a, db, open, prepared, setup: result.body, ...(await open()) };
 }

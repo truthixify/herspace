@@ -69,6 +69,7 @@ export function createRuntime(options: Options) {
     const box = new BoxVaultClient(
       gateway,
       globalThis.__HERSPACE_DEV__ && id === 'nadia' ? 'ultrasound' : 'lab',
+      db,
     );
     if (globalThis.__HERSPACE_DEV__ && gateway.preview && demo) {
       if (demo && !store.records.list(scope).length) await syncRecords(store, box, id, now);

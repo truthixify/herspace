@@ -27,6 +27,7 @@ const settings = z.object({
     .string()
     .regex(/^[\w-]{43}$/)
     .refine((v) => Buffer.from(v, 'base64url').toString('base64url') === v),
+  HERSPACE_BOX_LINK: z.literal('enabled').optional(),
   HERSPACE_LINK_ORIGIN: origin.optional(),
   HERSPACE_APPLE_APP_PREFIX: z
     .string()

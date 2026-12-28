@@ -11,18 +11,24 @@ type Extraction = Pick<
   MedicalRecord,
   'record_kind' | 'extracted_text' | 'biomarkers_json' | 'summary'
 >;
-function saveRecord(
+export function saveRecord(
   store: Store,
   profileId: string,
   file: { id: string; name: string; modified_at?: string },
   data: Extraction,
   now: Date,
+  replacement = false,
 ) {
   const db = store.records.connection();
   if (excludedBox(db, profileId, file.id))
     throw new HTTPError(409, 'This file has been removed from your space.');
   const current = store.records.list({ profile_id: profileId, box_file_id: file.id })[0];
-  if (current && current.extracted_text === data.extracted_text && current.filename === file.name)
+  if (
+    !replacement &&
+    current &&
+    current.extracted_text === data.extracted_text &&
+    current.filename === file.name
+  )
     return current;
   const documentDate = data.extracted_text.match(
     /(?:collected|recorded|date)[: ]+(\d{4}-\d\d-\d\d)/i,
@@ -32,8 +38,8 @@ function saveRecord(
     z.iso.date().safeParse(file.modified_at?.slice(0, 10)).data ??
     now.toISOString().slice(0, 10);
   const row = { ...data, filename: file.name, recorded_date, pinecone_synced: 0 as const };
-  if (current)
-    return transaction(db, () => {
+  if (current) {
+    const replace = () => {
       const source = findSource(db, profileId, current.id);
       if (!source) throw new HTTPError(409, 'The report has changed. Review the updated file.');
       retireRevision(db, source, now, current, recorded_date);
@@ -55,7 +61,9 @@ function saveRecord(
           current.id,
         );
       return updated;
-    });
+    };
+    return db.isTransaction ? replace() : transaction(db, replace);
+  }
   return store.records.create({
     ...row,
     id: randomUUID(),
@@ -130,7 +138,7 @@ export async function uploadRecord(
   bytes: Uint8Array,
 ) {
   const data = await extractRecord(filename, bytes);
-  const { records } = await box.ensureFolderStructure();
+  const records = await box.folderFor('records');
   const file = await box.uploadFile({
     folderId: records,
     filename,

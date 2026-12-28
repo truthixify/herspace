@@ -233,6 +233,21 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         );
       if (version < 16) createTimers(db);
       if (version < 17) createPatternChoices(db);
+      if (version < 18)
+        db.exec(`CREATE TABLE box_locations(
+        profile_id TEXT PRIMARY KEY REFERENCES profile(id) ON DELETE CASCADE,
+        account TEXT NOT NULL, grant_id INTEGER NOT NULL, revision TEXT UNIQUE NOT NULL, root TEXT NOT NULL,
+        records TEXT, briefs TEXT, checked_at TEXT NOT NULL, CHECK(records IS NOT NULL OR briefs IS NOT NULL)
+      ) STRICT;
+      CREATE TABLE box_sources(
+        profile_id TEXT NOT NULL,source_id TEXT NOT NULL,version INTEGER NOT NULL,account TEXT NOT NULL,
+        folder_id TEXT NOT NULL,file_id TEXT NOT NULL,file_version TEXT NOT NULL,filename TEXT NOT NULL,
+        modified_at TEXT NOT NULL,sha256 TEXT NOT NULL,bytes INTEGER NOT NULL,grant_id INTEGER NOT NULL,
+        captured_at TEXT NOT NULL,superseded_at TEXT,
+        PRIMARY KEY(profile_id,source_id,version),UNIQUE(profile_id,account,file_id,file_version),
+        FOREIGN KEY(profile_id,source_id) REFERENCES entry_sources(profile_id,source_id) ON DELETE CASCADE
+      ) STRICT;
+      CREATE INDEX latest_box_source ON box_sources(profile_id,account,folder_id,file_id,superseded_at);`);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

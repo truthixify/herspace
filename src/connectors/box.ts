@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { BoxSpace } from '../vault/box-space.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
@@ -66,10 +68,16 @@ function boxId(value: string) {
 
 export class BoxVaultClient {
   private local?: PreviewBox;
+  readonly space?: BoxSpace;
   constructor(
     private gateway: SpritesConnectorClient,
     sample: 'lab' | 'ultrasound' = 'lab',
+    db?: DatabaseSync,
   ) {
+    if (!globalThis.__HERSPACE_DEV__) {
+      if (!db) throw new Error('Private storage is required.');
+      this.space = new BoxSpace(gateway, db);
+    }
     if (globalThis.__HERSPACE_DEV__ && gateway.preview) this.local = new PreviewBox(sample);
   }
   private async items(folderId: string) {
@@ -116,7 +124,13 @@ export class BoxVaultClient {
     }
     return item.parse(await requireSuccess('box', response).json()).id;
   }
+  async folderFor(role: 'records' | 'briefs') {
+    if (this.space) return (await this.space.verify(role)).destination;
+    if (!globalThis.__HERSPACE_DEV__) throw new Error('Check the approved folder.');
+    return (await this.ensureFolderStructure())[role];
+  }
   async ensureFolderStructure() {
+    if (!globalThis.__HERSPACE_DEV__) throw new Error('Choose a private folder first.');
     const root = await this.folder('0', 'HerSpace');
     return {
       records: await this.folder(root, 'Records'),
@@ -128,13 +142,13 @@ export class BoxVaultClient {
       (row) => row.type === 'file' && /\.(pdf|md|txt)$/i.test(row.name),
     );
   }
-  async downloadFile(fileId: string) {
+  async downloadFile(fileId: string, version?: string) {
     const response = requireSuccess(
       'box',
       await this.gateway.request({
         provider: 'box',
         method: 'GET',
-        path: `/2.0/files/${boxId(fileId)}/content`,
+        path: `/2.0/files/${boxId(fileId)}/content` + (version ? '?version=' + boxId(version) : ''),
         ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.download(fileId) } : {}),
       }),
     );

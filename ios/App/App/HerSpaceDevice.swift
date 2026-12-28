@@ -165,11 +165,12 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let config = self.getConfig()
             let approved = ([config.getString("origin") ?? ""] + (config.getString("approved") ?? "").components(separatedBy: ","))
+            let endpoint = call.getBool("box") == true ? "/api/box/open?ticket=" : "/api/identity/open?ticket="
             guard self.guardScreen.readable, !(config.getString("linkOrigin") ?? "").isEmpty,
                   let origin = call.getString("origin"), approved.contains(origin),
                   let ticket = call.getString("ticket"), ticket.utf8.count == 43,
                   ticket.range(of: "^[a-zA-Z0-9_-]{43}$", options: .regularExpression) != nil,
-                  let url = URL(string: origin + "/api/identity/open?ticket=" + ticket), url.scheme == "https"
+                  let url = URL(string: origin + endpoint + ticket), url.scheme == "https"
             else { return call.reject("Check your sign-in service.") }
             UIApplication.shared.open(url, options: [:]) { opened in
                 if opened { call.resolve() } else { call.reject("Could not open your browser.") }

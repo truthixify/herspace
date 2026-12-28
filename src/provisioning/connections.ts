@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { transaction } from '../storage/db.js';
 import {
   assignment,
+  boxTerms,
+  reviewedRoute,
   connectorKey,
   endpoints,
   inventoryLife,
@@ -15,7 +17,11 @@ import type { AllocationLedger, Allocation } from './ledger.js';
 import type { FlyProvisioner } from './fly.js';
 
 export const manifest = z
-  .strictObject({ organization: z.string().min(1), assignments: z.array(assignment) })
+  .strictObject({
+    organization: z.string().min(1),
+    box: boxTerms.optional(),
+    assignments: z.array(assignment),
+  })
   .refine((input) => {
     const roles = input.assignments.flatMap((a) => a.roles);
     return (
@@ -23,7 +29,7 @@ export const manifest = z
       new Set(roles.map((r) => r.connection)).size === roles.length
     );
   });
-type Manifest = z.infer<typeof manifest>;
+export type Manifest = z.infer<typeof manifest>;
 export function readManifest(path: string): Manifest {
   if (!isAbsolute(path)) throw new Error('Use an absolute review path.');
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -62,9 +68,9 @@ const connection = z.object({
     blocked_endpoints: z.array(z.string()).optional(),
   }),
 });
-const directory = z.object({ connections: z.array(connection) });
-type Connection = z.infer<typeof connection>;
-function scoped(c: Connection, r: ReviewedRoute, row: Allocation) {
+export const directory = z.object({ connections: z.array(connection) });
+export type Connection = z.infer<typeof connection>;
+export function scoped(c: Connection, r: ReviewedRoute, row: Allocation) {
   const p = c.access_policy;
   if (
     c.id !== r.connection ||
@@ -102,6 +108,34 @@ function applicable(c: Connection, labels: string[], name: string) {
     (!!p.sprite_labels?.length && p.sprite_labels.every((label) => labels.includes(label)))
   );
 }
+export function boxOwner(ledger: AllocationLedger, job: string, account: string, save = false) {
+  const hash = stamp(['box', account]);
+  if (save)
+    ledger.db
+      .prepare('INSERT OR IGNORE INTO box_accounts(job,account_digest) VALUES(?,?)')
+      .run(job, hash);
+  const rows = ledger.db
+    .prepare('SELECT job,account_digest FROM box_accounts WHERE job=? OR account_digest=?')
+    .all(job, hash);
+  return (
+    (!save || rows.length === 1) && rows.every((r) => r.job === job && r.account_digest === hash)
+  );
+}
+export function linkedBox(ledger: AllocationLedger, job: string) {
+  const value = ledger.db.prepare('SELECT * FROM box_links WHERE job=?').get(job);
+  return value
+    ? z
+        .object({
+          connection: z.string(),
+          terms: z.string(),
+          version: z.int(),
+          status: z.enum(['activating', 'active', 'disconnecting', 'off']),
+          route: z.string().nullable(),
+          changed: z.int(),
+        })
+        .parse(value)
+    : undefined;
+}
 function accept(ledger: AllocationLedger, row: Allocation, r: ReviewedRoute) {
   const db = ledger.db;
   const previous = db
@@ -119,6 +153,7 @@ function accept(ledger: AllocationLedger, row: Allocation, r: ReviewedRoute) {
     .prepare('SELECT job,role FROM reserved_connections WHERE digest=?')
     .get(external);
   if (binding && (binding.job !== row.job || binding.role !== r.role)) return false;
+  if (r.role === 'box' && !boxOwner(ledger, row.job, r.account, true)) return false;
   db.prepare('INSERT OR IGNORE INTO reserved_connections VALUES(?,?,?)').run(
     external,
     row.job,
@@ -144,7 +179,33 @@ export async function checkConnections(
   if (unique.size !== connections.length) throw new Error('Ambiguous connector inventory.');
   const reports = [];
   for (const row of rows) {
-    const record = review.assignments.find((a) => a.job === row.job);
+    const assigned = review.assignments.find((a) => a.job === row.job);
+    const link = linkedBox(ledger, row.job);
+    let record = assigned;
+    if (link) {
+      const roles: ReviewedRoute[] = (assigned?.roles ?? []).filter((r) => r.role !== 'box');
+      if (
+        link.status === 'active' &&
+        link.route &&
+        review.box &&
+        link.terms === stamp(review.box)
+      ) {
+        const route = reviewedRoute.parse(JSON.parse(link.route));
+        if (
+          route.role === 'box' &&
+          route.connection === link.connection &&
+          route.version === link.version
+        )
+          roles.push(route);
+      }
+      record = {
+        job: row.job,
+        owner: assigned?.owner ?? row.owner,
+        environment: assigned?.environment ?? row.environment,
+        sprite: assigned?.sprite ?? row.sprite ?? '',
+        roles,
+      };
+    }
     let selected: ReviewedRoute[] = [];
     let issue = false;
     try {
@@ -188,7 +249,15 @@ export async function checkConnections(
         .prepare('SELECT sequence,observed FROM processor_inventory WHERE job=?')
         .get(row.job);
       if (prev && Number(prev.observed) > observed) throw new Error('Superseded inventory.');
-      const roles = selected.filter((r) => accept(ledger, row, r));
+      const nowLink = linkedBox(ledger, row.job);
+      const stable =
+        (!nowLink && !link) ||
+        (nowLink &&
+          link &&
+          nowLink.status === link.status &&
+          nowLink.version === link.version &&
+          nowLink.connection === link.connection);
+      const roles = selected.filter((r) => (r.role !== 'box' || stable) && accept(ledger, row, r));
       const receipt = scopeReceipt.parse({
         assignment: {
           job: row.job,

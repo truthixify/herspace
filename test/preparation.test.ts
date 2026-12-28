@@ -118,7 +118,7 @@ it('migrates an occupied prior store and preserves the original version if a wak
     store.profiles.create(profile);
     store.logs.create(log);
     db.exec(
-      'DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE audit_events;DROP TABLE wake_policy;DROP TABLE preparations;DROP TABLE wake_runs;PRAGMA user_version=10;CREATE TABLE wake_runs(block INTEGER)',
+      'DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_locations;DROP TABLE audit_events;DROP TABLE wake_policy;DROP TABLE preparations;DROP TABLE wake_runs;PRAGMA user_version=10;CREATE TABLE wake_runs(block INTEGER)',
     );
     db.close();
     expect(() => openDatabase(path)).toThrow(/already exists/);

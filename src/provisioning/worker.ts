@@ -1,3 +1,5 @@
+import { BoxLink } from './box-link.js';
+import { serveLinks } from './box-worker.js';
 import { readManifest, checkConnections } from './connections.js';
 import { setTimeout as pause } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
@@ -11,7 +13,8 @@ async function run() {
   if (
     args.length > 1 ||
     args.some(
-      (arg) => !['--once', '--inventory', '--connections', '--watch-connections'].includes(arg),
+      (arg) =>
+        !['--once', '--inventory', '--box', '--connections', '--watch-connections'].includes(arg),
     )
   )
     throw new Error('Choose a supported provisioning command.');
@@ -40,6 +43,20 @@ async function run() {
     const stop = new AbortController();
     process.once('SIGTERM', () => stop.abort());
     process.once('SIGINT', () => stop.abort());
+    if (args[0] === '--box') {
+      const path = settings.HERSPACE_PROCESSOR_MANIFEST;
+      if (!path || !readManifest(path).box) throw new Error('Use a reviewed Box registration.');
+      const server = await serveLinks(
+        settings.HERSPACE_ACCESS_DB_PATH,
+        new BoxLink(ledger, fly, () => readManifest(path)),
+      );
+      await new Promise<void>((resolve) => {
+        const exit = () => server.close(() => resolve());
+        if (stop.signal.aborted) exit();
+        else stop.signal.addEventListener('abort', exit, { once: true });
+      });
+      return;
+    }
     if (args[0] === '--connections' || args[0] === '--watch-connections') {
       if (!settings.HERSPACE_PROCESSOR_MANIFEST) throw new Error('Use an approved manifest.');
       do {

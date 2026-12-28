@@ -1,3 +1,4 @@
+import { receiveBox } from './boxReturn';
 import { api } from '../api';
 import { nativeDevice, phone } from '../native/runtime';
 import { choice, choiceBytes, choicePurpose, type Choice } from '../../../src/managed/choice';
@@ -37,6 +38,7 @@ let exchanging: Promise<Return | undefined> | undefined;
 
 export function identityLink(value: string) {
   if (__HERSPACE_DEV__) return;
+  if (receiveBox(value)) return;
   if (value === recent || !/^https:\/\/[a-z0-9.-]+\/identity\/return#[\w-]{43}$/.test(value))
     return;
   incoming = value;
@@ -46,6 +48,7 @@ export function captureWebReturn() {
   if (__HERSPACE_DEV__ || phone.installed || location.pathname !== '/app/return') return;
   const url = location.href;
   history.replaceState(null, '', '/app');
+  if (receiveBox(url)) return;
   if (url.startsWith(location.origin + '/app/return#') && opaque.test(new URL(url).hash.slice(1)))
     incoming = url;
 }

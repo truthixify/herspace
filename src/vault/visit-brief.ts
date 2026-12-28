@@ -279,7 +279,7 @@ export async function confirmBrief(store: Store, box: BoxVaultClient, owner: str
     original.destination === 'partial' ? 'partial' : 'failed';
   let markdownId: string | null = null;
   try {
-    const { briefs } = await box.ensureFolderStructure();
+    const briefs = await box.folderFor('briefs');
     const assertCurrent = () => {
       const current = snapshot();
       if (current?.outdated !== 0 || current.destination !== 'sending')

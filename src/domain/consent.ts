@@ -228,6 +228,12 @@ export class ConsentLedger {
     const dependency = policies[purpose].requires;
     return dependency && !this.grant(dependency) ? 0 : current;
   }
+  boxAccount() {
+    this.require('box');
+    const account = this.gate?.providers?.box?.account;
+    if (!account) throw new SharingError(403, 'Reconnect your own Box account to continue.');
+    return { account, grant: this.grant('box') };
+  }
   atCapture(purpose: Purpose, occurredAt: string) {
     const grant = this.grant(purpose);
     if (globalThis.__HERSPACE_DEV__ && this.demonstration) return grant;
@@ -421,6 +427,8 @@ export class ConsentLedger {
             "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at) VALUES('owner',?,?,?,?,?)",
           )
           .run(target, policy.version, Number(allow), policy.destination, at);
+        if (!allow && target === 'box')
+          this.db.prepare("DELETE FROM box_locations WHERE profile_id='owner'").run();
         if (!allow && target === 'memory') invalidatePatterns(this.db, 'owner');
         if (!allow) this.gate?.withdrawn?.(target, Number(write.lastInsertRowid), at);
       };

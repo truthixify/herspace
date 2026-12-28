@@ -134,6 +134,15 @@ export class AllocationLedger {
  CREATE TABLE IF NOT EXISTS reserved_connections(
  digest TEXT PRIMARY KEY,job TEXT NOT NULL REFERENCES allocations(job),role TEXT NOT NULL
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS box_accounts(
+ job TEXT PRIMARY KEY REFERENCES allocations(job),account_digest TEXT UNIQUE NOT NULL
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS box_links(
+ job TEXT PRIMARY KEY REFERENCES allocations(job), connection TEXT UNIQUE NOT NULL,
+ terms TEXT NOT NULL, version INTEGER NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('activating','active','disconnecting','off')),
+ route TEXT CHECK(json_valid(route)), changed INTEGER NOT NULL
+ ) STRICT;
  CREATE TABLE IF NOT EXISTS wake_schedules(
    job TEXT PRIMARY KEY REFERENCES allocations(job),remote_id TEXT,enabled INTEGER NOT NULL,
    checked INTEGER NOT NULL,observation TEXT CHECK(json_valid(observation)),check_after INTEGER NOT NULL DEFAULT 0

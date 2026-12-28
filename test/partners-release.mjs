@@ -1,3 +1,4 @@
+import { library } from './box-harness.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -159,32 +160,38 @@ test('a fresh, scoped review permits the approved path and parallel reads withou
   assert.equal((await decide(box)).status, 200);
   const route = roles.find((r) => r.role === 'box');
   const path = '/v1/gateway/box/' + route.connection + '/2.0/folders/';
-  const items = (id, items) => [
-    path + id + '/items',
-    { status: 200, body: { entries: items, total_count: items.length } },
-  ];
-  const folder = (id, name) => ({ id, name, type: 'folder' });
-  write(
-    roles,
-    Object.fromEntries([
-      items('0', [folder('21', 'HerSpace')]),
-      items('21', [folder('22', 'Records'), folder('23', 'VisitBriefs')]),
-      items('22', []),
-      items('23', []),
-    ]),
-  );
+  const { raw } = library(route);
+  write(roles, raw);
+  const firstView = await a.web.send('vault/sync', { body: {} });
+  assert.equal(firstView.status, 200);
+  assert.equal(firstView.body.selected, null);
+  const approve = await a.web.send('vault/folders', {
+    body: { action: 'use', ...firstView.body.folders, revision: firstView.body.revision },
+  });
+  assert.equal(approve.status, 200);
+  const offset = requests().length;
   const sync = await a.web.send('vault/sync', { method: 'POST', body: {} });
   assert.equal(sync.status, 200);
   assert.equal(sync.body.count, 0);
   assert.deepEqual(
-    requests().map((r) => r.path),
+    requests()
+      .slice(offset)
+      .filter((r) => r.path.endsWith('/items'))
+      .map((r) => r.path),
     ['0', '21', '21', '22', '23'].map((id) => path + id + '/items'),
   );
   assert.ok(requests().every((r) => r.method === 'GET' && !r.body));
   assert.equal((await a.web.send('sprite/inspect')).body.configuredConnectors.length, 5);
   await decide(box, false);
   assert.equal((await a.web.send('vault/sync', { method: 'POST', body: {} })).status, 403);
-  assert.equal(requests().length, 5);
+  const lookup = ['0/items', '21', '21/items', '22', '21/items', '23'];
+  assert.deepEqual(
+    requests().map((r) => r.path),
+    [...lookup, ...lookup, ...lookup, '21', '22', '22/items', '21', '23', '23/items'].map(
+      (id) => path + id,
+    ),
+  );
+  assert.equal(requests().length - offset, 12);
 });
 
 test('connection manifests check privacy, reviewed scopes, downstream pinning and status without accepting secrets', async (t) => {

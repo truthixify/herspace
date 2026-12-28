@@ -97,7 +97,7 @@ export function RecordViewer({
     return () => {
       active = false;
     };
-  }, [record.id, isBrief, brief, version, api]);
+  }, [record.id, record.sourceVersion, record.boxSource?.superseded, isBrief, brief, version, api]);
   async function deliver() {
     if (!enabled || !approve || sending || outdated) return;
     report('');
@@ -212,7 +212,26 @@ export function RecordViewer({
           </>
         ) : (
           <>
-            {source && !data.demo && (
+            {record.boxSource && (
+              <div className="flow box-source">
+                <h3>Original in Box</h3>
+                <p>
+                  Account ending {record.boxSource.account.slice(-4)} · Records folder{' '}
+                  {record.boxSource.folder}
+                </p>
+                <small>
+                  File {record.boxSource.file} · Version {record.boxSource.version} ·{' '}
+                  {record.boxSource.bytes.toLocaleString()} bytes
+                </small>
+                {record.boxSource.superseded && (
+                  <p role="alert">
+                    This original changed or became unavailable. Open the current version in Vault
+                    to review its values.
+                  </p>
+                )}
+              </div>
+            )}
+            {source && !record.boxSource?.superseded && !data.demo && (
               <ReportReview
                 data={data}
                 source={source}

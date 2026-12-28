@@ -16,6 +16,18 @@ const reviewedCopy = z
   .regex(/^[^\x00-\x1f\x7f]+$/);
 const instant = z.iso.datetime({ offset: true });
 const connection = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
+export const boxTerms = z.strictObject({
+  origin: z
+    .url()
+    .refine((value) => /^https:\/\/[a-z0-9.-]+$/.test(value) && new URL(value).origin === value),
+  clientId: z.string().regex(/^[A-Za-z0-9_-]{8,160}$/),
+  review: z.uuid(),
+  approvedAt: instant,
+  expiresAt: instant,
+  retention: reviewedCopy,
+  removal: reviewedCopy,
+});
+export type BoxTerms = z.infer<typeof boxTerms>;
 const common = {
   connection,
   connectionUpdated: instant,
@@ -139,7 +151,7 @@ export function routeDetails(r: ReviewedRoute) {
     case 'deepgram':
       return 'nova-3 · ' + r.speech;
     case 'box':
-      return 'Personal account · root_readwrite';
+      return 'Personal account ending ' + r.account.slice(-4) + ' · root_readwrite';
     case 'pinecone':
       return r.kind === 'vectors'
         ? 'Private namespace · llama-text-embed-v2'

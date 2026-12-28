@@ -1,3 +1,4 @@
+import { sourceInfo } from './import.js';
 import { sampleRecordPdf } from './pdf.js';
 import { extractRecord } from './pdf-extractor.js';
 import { z } from 'zod';
@@ -85,6 +86,7 @@ export function reviewFor(store: Store, record: MedicalRecord) {
 export function recordView(store: Store, record: MedicalRecord) {
   const { id, profile_id, filename, record_kind, recorded_date, pinecone_synced } = record;
   const review = reviewFor(store, record);
+  const boxSource = sourceInfo(store, record);
   const brief =
     record_kind === 'visit_brief'
       ? store.records
@@ -101,8 +103,10 @@ export function recordView(store: Store, record: MedicalRecord) {
     recorded_date,
     pinecone_synced,
     biomarkers_json: review.approved,
-    summary:
-      review.reviewStatus === 'pending'
+    boxSource,
+    summary: boxSource?.superseded
+      ? 'This Box source changed or is no longer available. Select the current version to review it.'
+      : review.reviewStatus === 'pending'
         ? 'Review extracted results before using them.'
         : review.reviewStatus === 'excluded'
           ? 'Results excluded.'
@@ -145,6 +149,11 @@ export function reviewEvidence(
     throw new HTTPError(404, 'Report unavailable.');
   checkRevision(source.revision, expected);
   const previous = reviewFor(store, record);
+  if (sourceInfo(store, record)?.superseded)
+    throw new HTTPError(
+      409,
+      'This source changed. Import the current version before reviewing it.',
+    );
   if (previous.sourceVersion !== input.sourceVersion)
     throw new HTTPError(412, 'The original report changed. Review the latest extraction.');
   const indexes = new Set(input.decisions.map((d) => d.index));

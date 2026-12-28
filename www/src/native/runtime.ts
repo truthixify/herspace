@@ -26,7 +26,7 @@ interface NativeDevice {
   uncover(options: { generation: number; privateView: boolean }): Promise<{ shown: boolean }>;
   authorization(): Promise<{ value?: string }>;
   saveAuthorization(options: { value?: string }): Promise<void>;
-  openIdentity(options: { origin: string; ticket: string }): Promise<void>;
+  openIdentity(options: { origin: string; ticket: string; box?: boolean }): Promise<void>;
   drafts(): Promise<{ value?: string }>;
   saveDrafts(options: { value?: string }): Promise<void>;
   open(): Promise<Installation>;
