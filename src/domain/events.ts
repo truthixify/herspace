@@ -28,7 +28,12 @@ export class EventBus {
   }
 }
 
-export function streamEvents(bus: EventBus, profileId: string, response: ServerResponse) {
+export function streamEvents(
+  bus: EventBus,
+  profileId: string,
+  response: ServerResponse,
+  authorize?: () => void,
+) {
   response.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-store, no-transform',
@@ -37,6 +42,12 @@ export function streamEvents(bus: EventBus, profileId: string, response: ServerR
   });
   response.write(': connected\n\n');
   const write = (message: string) => {
+    try {
+      authorize?.();
+    } catch {
+      response.end();
+      return;
+    }
     if (!response.destroyed && !response.writableEnded && !response.write(message)) response.end();
   };
   const unsubscribe = bus.subscribe(profileId, (event) =>

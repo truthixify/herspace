@@ -57,7 +57,10 @@ function similarity(a: string, b: string) {
 
 export class PineconeMemoryClient {
   private local = new Map<string, Map<string, Memory>>();
-  constructor(private gateway: SpritesConnectorClient) {}
+  constructor(
+    private gateway: SpritesConnectorClient,
+    private readonly ownerNamespace?: string,
+  ) {}
   private get prefix() {
     return '/indexes/' + this.gateway.config.HERSPACE_PINECONE_INDEX;
   }
@@ -104,7 +107,7 @@ export class PineconeMemoryClient {
       .parse(await reply.json()).data[0]!.values;
   }
   async upsertMemory(memory: Memory) {
-    const namespace = namespaceFor(memory.profileId);
+    const namespace = namespaceFor(this.ownerNamespace ?? memory.profileId);
     const metadata = { ...memory.metadata, kind: memory.kind, text: memory.text };
     fields.parse(metadata);
     const preview = () => {
@@ -136,7 +139,7 @@ export class PineconeMemoryClient {
     topK = 5,
     filterKind,
   }: Recall): Promise<MemoryCitation[]> {
-    const namespace = namespaceFor(profileId);
+    const namespace = namespaceFor(this.ownerNamespace ?? profileId);
     z.int().min(1).max(50).parse(topK);
     const filter = filterKind ? { kind: { $eq: filterKind } } : undefined;
     const preview = () => {

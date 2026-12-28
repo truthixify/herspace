@@ -2,7 +2,7 @@
 
 HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. Ask what helped the last time you had cramps, try a timed activity, and record how you feel afterward. When a visit is coming up, turn your recent history and lab reports into a one-page brief for your clinician.
 
-**Local preview** runs with fictional profiles and simulated connectors. Live providers, private access, and deployment require separate configuration. Use sample information only in the preview.
+**Local preview** runs with fictional profiles and simulated connectors. Account setup and recovery can be exercised with isolated fictional identities. Real sign-in, live provisioning and deployment remain unavailable. Use sample information only in the preview.
 
 | Today                                                                       | Voice and memory                                                                              | Pregnancy                                                                          | Box records                                                                              |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -66,9 +66,11 @@ A web check-in remains in memory when you close the sheet. Resume and retry it b
 
 The browser checks use Playwright Core and axe-core. Automated checks cover common accessibility issues. Manual assistive technology testing remains important. [Newsreader](https://fontsource.org/fonts/newsreader) and [Inter](https://fontsource.org/fonts/inter) are bundled locally with their licenses.
 
-## Private deployment on Fly.io
+## Access and deployment boundaries
 
-Start with a private Sprite, Node.js 24+, a writable durable data directory, and an isolated provider account or namespace per person. Set the main service’s URL authentication to private and restrict access to the intended owner. [Fly’s service guide](https://docs.fly.io/sprites/concepts/services) covers registration and URL access. The app has no built-in sign-in page. Demo personas share data with anyone who can reach that demo. Keep all demo databases and provider connections separate from personal ones.
+Run `make test TEST=test/access.test.ts` to exercise the [local account and sample service](docs/access.md) with two fictional owners. The default developer companion still opens directly into editable fixtures. The access service uses a separate database and a fresh private destination per test owner. Keep local examples fictional.
+
+Start with a private Sprite, Node.js 24+, a writable durable data directory, and an isolated provider account or namespace per person. Set the main service’s URL authentication to private and restrict access to the intended owner. [Fly’s service guide](https://docs.fly.io/sprites/concepts/services) covers registration and URL access. The local process binds to loopback. It refuses live or personal startup without a separate service enforcing the verified owner and device. A deployment adapter and identity configuration must be reviewed and tested before registration. The protected service rejects seeded demo databases.
 
 Run `make setup && make ci` in the project directory. Configure these settings in the service environment before registration. Provider credentials belong in the organization’s connector configuration.
 
@@ -83,14 +85,8 @@ Run `make setup && make ci` in the project directory. Configure these settings i
 
 For Pinecone, see [document upsert](https://docs.pinecone.io/reference/api/2026-10/data-plane/upsert_documents) and [semantic search](https://docs.pinecone.io/reference/api/2026-10/data-plane/search_documents). With a compatible vector index, set the kind to `vectors` to use [Pinecone inference](https://docs.pinecone.io/reference/api/2025-10/inference/generate-embeddings) through the gateway.
 
-Optional WorkOS audits require a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID`, and `HERSPACE_WORKOS_ORG_ID`. For owner-only API access, add `HERSPACE_WORKOS_CLIENT_ID` and `HERSPACE_WORKOS_USER_ID`. A trusted AuthKit front end supplies a signed access token in the Secure, HttpOnly, same-site `__Host-herspace_session` cookie. HerSpace checks the [session signature, issuer, and claims](https://workos.com/docs/reference/authkit/session-tokens/access-token) and sends [audit events](https://workos.com/docs/reference/audit-logs/event/create). The health endpoint bypasses the app session check.
+Optional WorkOS audits require a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID`, and `HERSPACE_WORKOS_ORG_ID`. WorkOS can support [identity verification](https://workos.com/docs/reference/authkit/session-tokens/access-token) and [audit events](https://workos.com/docs/reference/audit-logs/event/create). Configuring WorkOS alone does not bind a device. Public health returns only liveness and provider mode.
 
-Register the built app from the project directory inside the Sprite.
-
-```sh
-sprite-env service register http --port 8080 --protocol http -- npm start
-```
-
-The production process listens on `0.0.0.0:8080` by default. Check `GET /api/health` and inspect the live service. The current `make sprite-check` target reads health only using `HERSPACE_SPRITE_URL`. Verify storage across sleep and wake, scheduled check-ins, actual gateway policies, and provider round trips separately before relying on live behavior. The in-process scheduler runs while the service is awake.
+The [deployment target](docs/spec.md#31-sprite-runtime) is a private service listening on the Sprite’s assigned port. Check `GET /api/health` and inspect the live service. The current `make sprite-check` target reads health only using `HERSPACE_SPRITE_URL`. Verify storage across sleep and wake, scheduled check-ins, actual gateway policies, and provider round trips separately before relying on live behavior. The in-process scheduler runs while the service is awake.
 
 See the [implementation specification and API contract](docs/spec.md#5-http-api-contract) for request bodies, return fields, and safety rules.

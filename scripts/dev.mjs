@@ -1,7 +1,17 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 
-const names = ['PATH', 'HOME', 'LANG', 'TZ', 'PORT', 'HERSPACE_DB_PATH', 'HERSPACE_DEMO_MODE'];
+const names = [
+  'PATH',
+  'HOME',
+  'LANG',
+  'TZ',
+  'PORT',
+  'HERSPACE_DB_PATH',
+  'HERSPACE_DEMO_MODE',
+  'HERSPACE_SURFACE',
+  'HERSPACE_LOCAL_CAPACITY',
+];
 const env = Object.fromEntries(
   names.filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
 );

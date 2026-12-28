@@ -1,3 +1,4 @@
+import type { PersonalGate } from '../access/sessions.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from '../config.js';
 import { indexRecord, logMemory, outcomeMemory, remember } from '../agent/memory.js';
@@ -14,6 +15,7 @@ import { syncRecords } from '../vault/records.js';
 
 export interface Options {
   db: DatabaseSync;
+  gate?: PersonalGate;
   config: Config;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
@@ -21,13 +23,14 @@ export interface Options {
   webRoot?: string;
 }
 
-export function createRuntime({ db, config, fetchImpl, clock = () => new Date() }: Options) {
+export function createRuntime({ db, config, fetchImpl, gate, clock = () => new Date() }: Options) {
   const gateway = new SpritesConnectorClient(config, db, fetchImpl);
   const demo =
-    config.HERSPACE_DEMO_MODE === undefined
+    !gate &&
+    (config.HERSPACE_DEMO_MODE === undefined
       ? gateway.preview
-      : config.HERSPACE_DEMO_MODE === 'true';
-  const memory = new PineconeMemoryClient(gateway);
+      : config.HERSPACE_DEMO_MODE === 'true');
+  const memory = new PineconeMemoryClient(gateway, gate?.environment);
   const store = repositories(db);
   const events = new EventBus();
   const access = new WorkOSAccess(gateway);

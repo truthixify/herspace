@@ -1,3 +1,4 @@
+import { cookie } from '../access/sessions.js';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
@@ -14,19 +15,34 @@ import { schemas } from '../storage/repositories.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
 import { generateVisitBrief } from '../vault/visit-brief.js';
 import { changeProfile, saveLog, savePeriod, reliefSession, acknowledge } from './actions.js';
-import { HTTPError, jsonBody, multipart, sendError, sendJson, serveWeb } from './http.js';
+import {
+  HTTPError,
+  jsonBody,
+  multipart,
+  sendError,
+  sendJson,
+  serveWeb,
+  setResponsePolicy,
+} from './http.js';
 import { createRuntime, type Options } from './runtime.js';
-
-function cookie(req: IncomingMessage, name: string) {
-  return req.headers.cookie
-    ?.split(';')
-    .map((c) => c.trim())
-    .find((c) => c.startsWith(name + '='))
-    ?.slice(name.length + 1);
-}
 
 export function createApp(options: Options) {
   const { db, config, env = process.env, webRoot = resolve('www/dist') } = options;
+  const gate = options.gate;
+  if (
+    (config.HERSPACE_CONNECTOR_MODE === 'live' || config.HERSPACE_SURFACE === 'personal') &&
+    !gate
+  )
+    throw new Error('Personal access requires an owner and device authorization service.');
+  if (config.HERSPACE_SURFACE === 'sample' || config.HERSPACE_SURFACE === 'managed')
+    throw new Error('Use the isolated access service for this surface.');
+  if (
+    gate &&
+    (config.HERSPACE_DEMO_MODE === 'true' ||
+      !gate.environment ||
+      db.prepare("SELECT 1 FROM profile WHERE id<>'owner' LIMIT 1").get())
+  )
+    throw new Error('A dedicated owner environment is required.');
   const runtime = createRuntime(options);
   const { events, access, store, demo, clock } = runtime;
   const streams = new Set<ServerResponse>();
@@ -34,12 +50,7 @@ export function createApp(options: Options) {
   const mode = config.HERSPACE_CONNECTOR_MODE;
 
   async function route(req: IncomingMessage, res: ServerResponse) {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
-    );
+    setResponsePolicy(res);
     const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://localhost');
     const key = req.method + ' ' + path;
     if (!path.startsWith('/api/')) {
@@ -52,18 +63,25 @@ export function createApp(options: Options) {
       (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)
     )
       throw new HTTPError(403, 'Same-origin requests only.');
-    if (key === 'GET /api/health') {
-      const { spriteHost, spriteId, dbPath } = inspect();
-      return sendJson(res, {
-        ok: true,
-        spriteHost,
-        spriteId,
-        dbPath,
-        mode,
-        uptime: process.uptime(),
-      });
+    if (key === 'GET /api/health') return sendJson(res, { ok: true, mode });
+    if (!gate && key === 'GET /api/session')
+      return sendJson(res, { surface: 'development', synthetic: true, authenticated: false });
+    if (gate && key === 'POST /api/cron/tick') {
+      if (!gate.scheduler(req)) throw new HTTPError(403, 'Scheduler authorization required.');
+      z.strictObject({}).parse(await jsonBody(req));
+      return sendJson(res, { delivered: runSchedulerTick(clock(), db, events, 'owner').length });
     }
+    const authority = gate?.authorize(req);
+    const readJson = async () => {
+      const body = await jsonBody(req);
+      authority?.check();
+      return body;
+    };
+    if (gate && (!authority || authority.environment !== gate.environment))
+      throw new HTTPError(403, 'This space is unavailable.');
+    authority?.check();
     if (
+      !gate &&
       access.privateAccess &&
       !(await access.authorized(cookie(req, '__Host-herspace_session'), clock()))
     )
@@ -88,7 +106,7 @@ export function createApp(options: Options) {
       if (!demo) throw new HTTPError(403, 'Demo profiles are disabled.');
       const { persona } = z
         .strictObject({ persona: z.enum(['amara', 'nadia']) })
-        .parse(await jsonBody(req));
+        .parse(await readJson());
       const { profile, now } = await runtime.forProfile(persona);
       res.setHeader(
         'Set-Cookie',
@@ -98,29 +116,31 @@ export function createApp(options: Options) {
     }
     const id = demo ? (cookie(req, 'herspace_persona') === 'nadia' ? 'nadia' : 'amara') : 'owner';
     const scope = await runtime.forProfile(id);
+    authority?.check();
     const { profile, now, box, memory } = scope;
     switch (key) {
       case 'GET /api/state':
         return sendJson(res, { ...dashboard(store, profile, now), mode, demo });
       case 'PATCH /api/profile': {
-        const updated = changeProfile(scope, await jsonBody(req));
+        const updated = changeProfile(scope, await readJson());
         return sendJson(res, { ...dashboard(store, updated, now), mode, demo });
       }
       case 'POST /api/periods':
-        return sendJson(res, savePeriod(scope, await jsonBody(req)));
+        return sendJson(res, savePeriod(scope, await readJson()));
       case 'POST /api/logs':
-        return sendJson(res, await saveLog(scope, await jsonBody(req)));
+        return sendJson(res, await saveLog(scope, await readJson()));
       case 'POST /api/companion/chat': {
         const input = z
           .strictObject({
             text: z.string().trim().min(1).max(4000),
             minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
           })
-          .parse(await jsonBody(req));
+          .parse(await readJson());
         return sendJson(res, await companionTurn(scope, profile, input, now));
       }
       case 'POST /api/companion/voice': {
         const { bytes, mimeType, form } = await multipart(req, 'audio', audioLimit - 1);
+        authority?.check();
         const previewTranscript =
           mode === 'preview'
             ? z
@@ -158,7 +178,7 @@ export function createApp(options: Options) {
         return sendJson(res, { activities });
       }
       case 'POST /api/relief/sessions':
-        return sendJson(res, await reliefSession(scope, await jsonBody(req)));
+        return sendJson(res, await reliefSession(scope, await readJson()));
       case 'GET /api/vault/records': {
         const recordId = searchParams.get('id');
         if (recordId !== null) {
@@ -181,6 +201,7 @@ export function createApp(options: Options) {
       }
       case 'POST /api/vault/upload': {
         const { filename, bytes } = await multipart(req, 'file', maxBoxUpload);
+        authority?.check();
         const record = await uploadRecord(store, box, id, now, filename, bytes);
         const indexed = await indexRecord(store, memory, record);
         events.emit({ type: 'vault_synced', profileId: id, count: 1 });
@@ -193,13 +214,14 @@ export function createApp(options: Options) {
         return sendJson(res, { record, markdown, pdfBase64: pdf.toString('base64') });
       }
       case 'GET /api/events':
+        authority?.watch(res);
         streams.add(res);
         res.once('close', () => streams.delete(res));
-        return streamEvents(events, id, res);
+        return streamEvents(events, id, res, authority?.check);
       case 'POST /api/cron/tick': {
         const { simulate } = z
           .strictObject({ simulate: z.boolean().optional() })
-          .parse(await jsonBody(req));
+          .parse(await readJson());
         if (simulate) {
           if (!demo) throw new HTTPError(403, 'Demo check-ins are disabled.');
           const timestamp = now.toISOString();
@@ -220,21 +242,19 @@ export function createApp(options: Options) {
         return sendJson(res, { delivered: runSchedulerTick(now, db, events, id) });
       }
       case 'POST /api/sprite/verify-box-guard':
+        if (gate) throw new HTTPError(403, 'This check requires a dedicated test environment.');
         return sendJson(res, await box.verifyDeleteProtection());
       default: {
         const match = path.match(/^\/api\/reminders\/([^/]+)\/ack$/);
         if (req.method === 'POST' && match)
-          return sendJson(
-            res,
-            acknowledge(scope, decodeURIComponent(match[1]!), await jsonBody(req)),
-          );
+          return sendJson(res, acknowledge(scope, decodeURIComponent(match[1]!), await readJson()));
         throw new HTTPError(404, 'Unknown route.');
       }
     }
   }
-  const server = createServer((req, res) => {
-    void route(req, res).catch((error) => sendError(res, error));
-  });
+  const handle = (req: IncomingMessage, res: ServerResponse) =>
+    route(req, res).catch((error) => sendError(res, error));
+  const server = createServer(handle);
   const timer = setInterval(() => {
     for (const id of demo ? ['amara', 'nadia'] : ['owner'])
       runSchedulerTick(clock(), db, events, id);
@@ -248,5 +268,5 @@ export function createApp(options: Options) {
         server.close((error) => (error ? reject(error) : resolve())),
       );
   }
-  return { server, close, events };
+  return { server, close, events, handle };
 }

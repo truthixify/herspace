@@ -2,7 +2,7 @@
 
 **Product goal.** A woman can start a private check-in on her own phone, learn what has helped her before and take a concise, accurate history to her next appointment. She controls what she records, what she shares and when reminders stop.
 
-**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The browser companion and Node service run with preview data. The current local build serves the companion at the root, uses same-origin requests and has no managed enrollment. Managed signup, the public site, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
+**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The browser companion and Node service run with preview data. The local build serves the companion at the root and uses same-origin requests. The [access service](access.md) exercises enrollment and recovery with fictional identities on loopback. Managed signup, the public site, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
 
 [First use](#1-product-experience) · [Access](#2-architecture-and-access) · [Providers](#3-runtime-and-provider-contracts) · [Clinical safety](#44-clinical-safety) · [API](#5-http-api-contract) · [Web](#6-website-and-companion) · [Mobile](#7-native-mobile-apps) · [Release checks](#8-release-evidence)
 
@@ -229,6 +229,8 @@ Local preview defaults to fictional profiles, a sample transcript, silent audio 
 | `POST /api/vault/records/:id/review`                                           | Confirm, amend or exclude each extracted result with unit, source version and provenance. Never rewrite an original report.                                                                                               |
 | `POST /api/exports` · `GET /api/exports/:id` · `GET /api/exports/:id/download` | After reverification, prepare and retrieve a private export including human-readable and structured data. Recheck scope, availability and expiry at download.                                                             |
 | `POST /api/account/closure` · `GET /api/removals/:id`                          | Confirm scope and start closure. A status-only receipt with separate identity verification can report remaining actions after ordinary access ends.                                                                       |
+
+The [access contract](access.md) also defines `GET /api/session`, `POST /api/session/refresh`, the separate sample routes, the verification header, scope checks and the synthetic identity adapter. Owner sessions and provider grants have independent lifetimes.
 
 ### 5.3 Repeat-safe writes and schedule reconciliation
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
@@ -6,6 +7,15 @@ import { VoiceInputError } from '../connectors/deepgram.js';
 import { FileLimitError } from '../connectors/box.js';
 import { GatewayError } from '../connectors/gateway.js';
 import { RecordFormatError } from '../vault/pdf-extractor.js';
+
+export function setResponsePolicy(res: ServerResponse) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
+  );
+}
 
 export class HTTPError extends Error {
   constructor(
@@ -29,14 +39,58 @@ export function sendError(response: ServerResponse, error: unknown) {
     response.end();
     return;
   }
-  if (error instanceof HTTPError) return sendJson(response, { error: error.message }, error.status);
-  if (error instanceof z.ZodError)
-    return sendJson(response, { error: 'Please check the submitted values.' }, 400);
-  if (error instanceof FileLimitError) return sendJson(response, { error: error.message }, 413);
-  if (error instanceof VoiceInputError || error instanceof RecordFormatError)
-    return sendJson(response, { error: error.message }, 422);
-  if (error instanceof GatewayError) return sendJson(response, { error: error.message }, 502);
-  sendJson(response, { error: 'The request could not be completed.' }, 500);
+  const status =
+    error instanceof HTTPError
+      ? error.status
+      : error instanceof z.ZodError
+        ? 400
+        : error instanceof FileLimitError
+          ? 413
+          : error instanceof VoiceInputError || error instanceof RecordFormatError
+            ? 422
+            : error instanceof GatewayError
+              ? 502
+              : 500;
+  const codes: Record<number, string> = {
+    400: 'invalid_request',
+    401: 'verification_required',
+    403: 'forbidden',
+    404: 'not_found',
+    409: 'conflict',
+    412: 'stale_revision',
+    413: 'file_too_large',
+    415: 'unsupported_format',
+    422: 'invalid_content',
+    429: 'busy',
+    502: 'provider_unavailable',
+    503: 'temporarily_unavailable',
+  };
+  const message =
+    error instanceof HTTPError ||
+    error instanceof FileLimitError ||
+    error instanceof VoiceInputError ||
+    error instanceof RecordFormatError ||
+    error instanceof GatewayError
+      ? error.message
+      : error instanceof z.ZodError
+        ? 'Please check the submitted values.'
+        : 'The request could not be completed.';
+  const retryable = status === 429 || status >= 500;
+  return sendJson(
+    response,
+    {
+      error: message,
+      code: codes[status] ?? 'request_failed',
+      reference: randomUUID(),
+      retryable,
+      guidance: retryable
+        ? 'Please try again later.'
+        : status === 401
+          ? 'Verify your identity again.'
+          : 'Check this action before trying again.',
+    },
+    status,
+  );
 }
 
 async function readBody(request: IncomingMessage, max: number) {

@@ -9,6 +9,8 @@ const connection = z
   .optional();
 
 const settings = z.object({
+  HERSPACE_SURFACE: z.enum(['development', 'managed', 'sample', 'personal']).optional(),
+  HERSPACE_LOCAL_CAPACITY: z.coerce.number().int().min(0).max(1000).default(16),
   HERSPACE_BIND_HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   HERSPACE_DB_PATH: z.string().trim().min(1).default('./data/herspace.db'),

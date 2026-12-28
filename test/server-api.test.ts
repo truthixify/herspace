@@ -164,12 +164,7 @@ describe('HTTP service', () => {
     writeFileSync(join(dir, 'index.html'), '<main>Home</main>');
     expect(await (await fetch(origin + '/friend')).text()).toContain('Home');
     expect((await fetch(origin + '/private.db')).status).toBe(404);
-    expect(await request('health')).toMatchObject({
-      ok: true,
-      mode: 'preview',
-      dbPath: env.HERSPACE_DB_PATH,
-      spriteHost: expect.any(String),
-    });
+    expect(await request('health')).toEqual({ ok: true, mode: 'preview' });
     const initial = await state();
     expect(initial.profile.display_name).toBe('Amara');
     expect(initial.cycle).toMatchObject({ cycleDay: 2, phase: 'menstrual' });
@@ -177,6 +172,8 @@ describe('HTTP service', () => {
     expect(initial.reminders[0]?.kind).toBe('hydration');
     expect(await request('sprite/inspect')).toMatchObject({
       zeroKeysVerified: true,
+      dbPath: env.HERSPACE_DB_PATH,
+      spriteHost: expect.any(String),
       mode: 'preview',
       counts: { cycle_periods: 4 },
       connector_traces: expect.arrayContaining([
