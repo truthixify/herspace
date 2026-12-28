@@ -1,3 +1,4 @@
+import { suspendCare } from '../storage/care.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { localTime, daysBetween } from '../domain/dates.js';
@@ -74,7 +75,8 @@ export function pregnancyDates(
   return { lmp_date: input.lmpDate, due_date: input.dueDate };
 }
 
-function invalidate({ db, profile }: Context) {
+function invalidate({ db, profile, now }: Context) {
+  suspendCare(db, profile.id, now);
   db.prepare(
     "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND status!='acknowledged'",
   ).run(profile.id);

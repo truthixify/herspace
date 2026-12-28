@@ -30,7 +30,8 @@ import { extractBiomarkers } from '../vault/pdf-extractor.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
 import { recordView, reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
-import { changeProfile, saveLog, savePeriod, reliefSession, acknowledge } from './actions.js';
+import { reliefSession } from './care.js';
+import { changeProfile, saveLog, savePeriod, acknowledge } from './actions.js';
 import {
   HTTPError,
   guardResponse,
@@ -130,9 +131,9 @@ export function createApp(options: Options) {
     schedule(id);
     return delivered;
   }
-  function state(profile: Parameters<typeof dashboard>[1], now: Date) {
+  function state(profile: Parameters<typeof dashboard>[1], now: Date, device?: string) {
     const reminderSchedule = scheduleFor(store, profile, now, events);
-    const current = dashboard(store, profile, now);
+    const current = dashboard(store, profile, now, device);
     const conversations = current.conversations.map((c) => ({
       ...c,
       cited_memory_ids_json: c.cited_memory_ids_json.filter((id) => consent.canRecall(id)),
@@ -354,7 +355,7 @@ export function createApp(options: Options) {
         'Set-Cookie',
         `herspace_persona=${persona}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`,
       );
-      return sendJson(res, state(profile, now));
+      return sendJson(res, state(profile, now, authority?.device.id));
     }
     const id =
       globalThis.__HERSPACE_DEV__ && demo
@@ -453,7 +454,7 @@ export function createApp(options: Options) {
           return sendJson(res, {
             removed: true,
             removal: prior,
-            state: state(store.profiles.get(id)!, now),
+            state: state(store.profiles.get(id)!, now, authority?.device.id),
           });
       }
       const result = await changeHistory(
@@ -469,7 +470,10 @@ export function createApp(options: Options) {
             ? { environment: gate.environment, ledger: options.removalLedger }
             : undefined,
       );
-      return sendJson(res, { ...result, state: state(store.profiles.get(id)!, now) });
+      return sendJson(res, {
+        ...result,
+        state: state(store.profiles.get(id)!, now, authority?.device.id),
+      });
     }
     const reviewId = path.match(/^\/api\/vault\/records\/([^/]+)\/review$/)?.[1];
     if (req.method === 'POST' && reviewId) {
@@ -480,7 +484,7 @@ export function createApp(options: Options) {
     const episodeId = path.match(/^\/api\/pregnancies\/([^/]+)$/)?.[1];
     if (req.method === 'PATCH' && episodeId) {
       const updated = modifyPregnancy(scope, episodeId, await readJson(), req.headers['if-match']);
-      return sendJson(res, state(updated, now));
+      return sendJson(res, state(updated, now, authority?.device.id));
     }
     const purpose = path.match(/^\/api\/consents\/([^/]+)$/)?.[1];
     if (req.method === 'PUT' && purpose) {
@@ -508,20 +512,20 @@ export function createApp(options: Options) {
       case 'GET /api/consents':
         return sendJson(res, { consents: consent.list() });
       case 'GET /api/state':
-        return sendJson(res, state(profile, now));
+        return sendJson(res, state(profile, now, authority?.device.id));
       case 'PUT /api/profile/setup': {
         if (!authority) throw new HTTPError(403, 'Pair this device before setting up.');
         const { value, receipt } = await write(setUpProfile);
-        return sendJson(res, { ...state(value, now), receipt });
+        return sendJson(res, { ...state(value, now, authority?.device.id), receipt });
       }
       case 'PATCH /api/profile': {
         const body = await readJson();
         const updated = changeProfile({ ...scope, profile: store.profiles.get(id)! }, body);
-        return sendJson(res, state(updated, now));
+        return sendJson(res, state(updated, now, authority?.device.id));
       }
       case 'POST /api/pregnancies': {
         const { value, receipt } = await write(startPregnancy);
-        return sendJson(res, { ...state(value, now), receipt });
+        return sendJson(res, { ...state(value, now, authority?.device.id), receipt });
       }
       case 'POST /api/periods':
         return sendJson(res, await write(savePeriod));
@@ -584,7 +588,8 @@ export function createApp(options: Options) {
           .flatMap((m) => context.recentSessions.filter((s) => s.id === m.id && s.helped === 1));
         const eligible = context.care.find(
           (a) =>
-            preferred.some((s) => s.activity_id === a.id) &&
+            a.feedback === 1 &&
+            preferred.some((s) => s.activity_id === a.id && s.id === a.outcomeId) &&
             a.targetSymptoms.some((t) => context.todayLog?.symptoms_json.includes(t)),
         );
         const activities = eligible
@@ -593,7 +598,18 @@ export function createApp(options: Options) {
         return sendJson(res, { activities });
       }
       case 'POST /api/relief/sessions':
-        return sendJson(res, await write(reliefSession));
+        return sendJson(
+          res,
+          await write((context, data, capture) => {
+            authority?.check();
+            return reliefSession(
+              { ...context, now: clock() },
+              data,
+              capture,
+              authority?.device.id ?? '',
+            );
+          }),
+        );
       case 'GET /api/vault/records': {
         const recordId = searchParams.get('id');
         if (recordId !== null) {

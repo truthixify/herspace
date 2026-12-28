@@ -75,7 +75,11 @@ export function TodayScreen({
         .filter(Boolean)
         .join(' · ')
     : '';
-  const activity = data.suggestions[0];
+  const ongoing =
+    data.activeCare?.eligible && data.suggestions.length
+      ? data.care.find((a) => a.id === data.activeCare?.session.activity_id)
+      : null;
+  const activity = ongoing || data.suggestions[0];
   const hour = Number(data.time.slice(0, 2));
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const date = new Date(data.date + 'T12:00:00Z').toLocaleDateString('en-US', {
@@ -276,6 +280,7 @@ export function TodayScreen({
               <span className="care-title">{activity.title}</span>
               <span className="care-meta">
                 <Timer size={15} />
+                {ongoing ? 'Continue · ' : ''}
                 {activity.durationMinutes} min · {activity.category}
               </span>
             </span>

@@ -1,3 +1,4 @@
+import { careRecord } from '../storage/care.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -62,7 +63,10 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
     pregnancies: rows('pregnancies'),
     periods: rows('cycle_periods'),
     check_ins: rows('daily_logs'),
-    care: rows('relief_sessions'),
+    care: rows('relief_sessions').map((row) => ({
+      ...row,
+      timer: careRecord(db, 'owner', String(row.id)),
+    })),
     conversations: rows('conversations'),
     reports: rows('medical_records'),
     extractions: rows('report_extractions'),

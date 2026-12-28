@@ -1,3 +1,5 @@
+import { CareClock } from '../careClock';
+import { useLayoutEffect } from 'react';
 import { PhoneControls } from '../native/PhoneControls';
 import { phone } from '../native/runtime';
 import { phoneNavigation } from '../native/lifecycle';
@@ -69,6 +71,11 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   );
   const [tab, setTab] = useState<Tab>('Today');
   const [activity, setActivity] = useState<Activity>();
+  const [careClock] = useState(() => new CareClock());
+  useLayoutEffect(
+    () => careClock.observe(data?.activeCare?.timer),
+    [data?.activeCare?.timer, careClock],
+  );
   const { dark, setDark } = useTheme();
   const [inspecting, setInspecting] = useState(false);
   const [error, setError] = useState('');
@@ -298,6 +305,8 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                         data.trackingStatus,
                       ].join('-')}
                       data={data}
+                      warn={warn}
+                      clock={careClock}
                       selected={activity}
                       refresh={refresh}
                     />

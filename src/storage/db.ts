@@ -1,3 +1,4 @@
+import { createTimers } from './care.js';
 import { createNotices } from './notices.js';
 import { createPreparation } from './preparation.js';
 import { ownerSchema } from './version.js';
@@ -229,6 +230,7 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         db.exec(
           'ALTER TABLE pregnancies ADD COLUMN content_locale TEXT CHECK(content_locale IS NULL OR length(content_locale)=5)',
         );
+      if (version < 16) createTimers(db);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

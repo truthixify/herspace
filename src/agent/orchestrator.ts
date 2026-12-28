@@ -103,7 +103,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     try {
       checkTracking();
       transaction(services.db, () => {
-        if (!consent.demonstration) requireReading(services.db, profile.id, safety);
+        if (!consent.demonstration) requireReading(services.db, profile.id, safety, now);
         store.conversations.create({
           id,
           profile_id: profile.id,
@@ -187,7 +187,12 @@ export async function companionTurn(services: Services, profile: Profile, input:
           (s) =>
             s.id === m.id &&
             s.helped === 1 &&
-            context.care.some((activity) => activity.id === s.activity_id),
+            context.care.some(
+              (activity) =>
+                activity.id === s.activity_id &&
+                activity.feedback === 1 &&
+                activity.outcomeId === s.id,
+            ),
         ));
     const useful = matches.filter((m) => m.score > 0 && eligible(m));
     if (

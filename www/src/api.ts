@@ -9,7 +9,7 @@ import type { companionTurn } from '../../src/agent/orchestrator';
 import type { auditSpriteEnvironment } from '../../src/connectors/telemetry';
 import type { Trace } from '../../src/storage/repositories';
 export type { CareEvent } from '../../src/domain/events';
-export type { Activity } from '../../src/domain/relief-catalog';
+export type { CareChoice as Activity } from '../../src/domain/relief-catalog';
 export type { Safety } from '../../src/domain/safety';
 export type { Profile, DailyLog, Reminder, ReliefSession } from '../../src/storage/repositories';
 export type State = ReturnType<typeof dashboard> & {

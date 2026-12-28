@@ -56,7 +56,7 @@ export function oncePerEvent<T>(
   operation: string,
   data: unknown,
   capture: Capture | undefined,
-  write: () => { id: string; value: T },
+  write: () => { id: string; value: T; existing?: boolean },
   recover: (id: string) => T | undefined,
 ) {
   return transaction(db, () => {
@@ -98,9 +98,9 @@ export function oncePerEvent<T>(
         },
       };
     }
-    const { id, value } = write();
+    const { id, value, existing } = write();
     const receivedAt = now.toISOString();
-    if (capture && ['log', 'period', 'start', 'setup'].includes(operation)) {
+    if (!existing && capture && ['log', 'period', 'start', 'setup'].includes(operation)) {
       db.prepare(
         "UPDATE entry_sources SET occurred_at=?,received_at=?,time_zone=?,origin=?,local_date=CASE WHEN kind='care' THEN herspace_day(?,?) ELSE local_date END WHERE profile_id=? AND source_id=?",
       ).run(

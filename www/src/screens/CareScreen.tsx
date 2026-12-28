@@ -1,8 +1,9 @@
+import type { CareClock } from '../careClock';
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronRight, CupSoda, Flame, Footprints, Moon, Timer, Wind } from 'lucide-react';
-import { useApi, type Activity, type State } from '../api';
-import { ActivityTimer } from '../components/ActivityTimer';
+import { useApi, type Activity, type State, type Safety } from '../api';
+import { ActivityTimer, outcome } from '../components/ActivityTimer';
 import { Sprig } from '../components/Botanical';
 import { STAGGER_STEP, useCalmMotion } from '../motion';
 import '../styles/care.css';
@@ -15,13 +16,20 @@ const icons = {
   Nourishment: CupSoda,
 };
 interface Props {
+  clock: CareClock;
   data: State;
   selected?: Activity;
+  warn: (safety: Safety) => void;
   refresh: () => Promise<void>;
 }
-export function CareScreen({ data, selected, refresh }: Props) {
+export function CareScreen({ data, selected, refresh, warn, clock }: Props) {
   const api = useApi();
   const [activity, setActivity] = useState(selected);
+  const [review, showReview] = useState(false);
+  const ongoing = data.activeCare;
+  const activeChoice = ongoing?.eligible
+    ? data.care.find((a) => a.id === ongoing.session.activity_id)
+    : undefined;
   const [ranked, setRanked] = useState(data.care);
   const [ranking, setRanking] = useState(true);
   const { fade, reduced } = useCalmMotion();
@@ -37,7 +45,7 @@ export function CareScreen({ data, selected, refresh }: Props) {
       data.care.some((a) => a.id === s.activity_id),
   );
   const current = activity && data.care.find((a) => a.id === activity.id);
-  const feedback = data.recentSessions.map((s) => s.id + ':' + s.completed_at).join(',');
+  const feedback = JSON.stringify(data.care.map((a) => [a.id, a.reason, a.outcomeId, a.lastId]));
   useEffect(() => {
     let active = true;
     setRanking(true);
@@ -63,7 +71,9 @@ export function CareScreen({ data, selected, refresh }: Props) {
     data.todayLog?.id,
     feedback,
   ]);
-  const activities = ranked.filter((a) => data.care.some((allowed) => allowed.id === a.id));
+  const activities = (ranking ? data.care : ranked).flatMap((a) =>
+    data.care.filter((allowed) => allowed.id === a.id),
+  );
   return (
     <div className="screen care-screen">
       <div className="flow">
@@ -75,16 +85,45 @@ export function CareScreen({ data, selected, refresh }: Props) {
             : 'Start with what feels comfortable today.'}
         </p>
       </div>
+      {ongoing && (
+        <section className="last-care">
+          <Sprig />
+          <div>
+            <p className="eyebrow">Unfinished session</p>
+            <h2>
+              {ongoing.eligible ? ongoing.session.activity_title : 'Your tracking settings changed'}
+            </h2>
+            <p>
+              {!ongoing.eligible
+                ? 'Review your earlier session before choosing another activity.'
+                : !ongoing.timer.here
+                  ? 'Open on another device'
+                  : ongoing.timer.state === 'stopped'
+                    ? 'Ready for feedback'
+                    : ongoing.timer.state === 'paused'
+                      ? 'Paused'
+                      : 'Timer started'}
+            </p>
+            <button
+              className="text-btn"
+              onClick={() => {
+                setActivity(activeChoice);
+                showReview(true);
+              }}
+            >
+              Review session
+            </button>
+          </div>
+        </section>
+      )}
       {latest && (
         <div className="last-care">
           <Sprig />
           <div>
             <p className="eyebrow">Last session</p>
             <h2>{latest.activity_title}</h2>
-            <p>
-              Pain {latest.pain_before}/10 → {latest.pain_after}/10 ·{' '}
-              {latest.helped === 1 ? 'Helped' : latest.helped === -1 ? 'Didn’t help' : 'Unsure'}
-            </p>
+            <p>{outcome(latest)}</p>
+            <p>{data.care.find((a) => a.id === latest.activity_id)?.reason}</p>
           </div>
         </div>
       )}
@@ -93,12 +132,7 @@ export function CareScreen({ data, selected, refresh }: Props) {
         <div className="activities" aria-busy={ranking}>
           {activities.map((item, i) => {
             const Icon = icons[item.category];
-            const active = data.recentSessions.some(
-              (s) =>
-                data.currentSessionIds.includes(s.id) &&
-                s.activity_id === item.id &&
-                !s.completed_at,
-            );
+            const active = activeChoice?.id === item.id;
             return (
               <motion.button
                 key={item.id}
@@ -124,12 +158,17 @@ export function CareScreen({ data, selected, refresh }: Props) {
           })}
         </div>
       </section>
-      {current && (
+      {(current || review) && (
         <ActivityTimer
-          key={current.id}
+          key={current?.id ?? 'review'}
+          clock={clock}
+          warn={warn}
           data={data}
           activity={current}
-          close={() => setActivity(undefined)}
+          close={() => {
+            setActivity(undefined);
+            showReview(false);
+          }}
           refresh={refresh}
         />
       )}

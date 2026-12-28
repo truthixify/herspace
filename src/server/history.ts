@@ -1,3 +1,4 @@
+import { careRecord } from '../storage/care.js';
 import {
   declinedAnswers,
   checkAnswers,
@@ -99,6 +100,10 @@ function item(store: Store, source: Source, row = readSource(store, source)) {
     origin: source.origin,
     episodeId: source.episode_id,
     evidence: report ? 'document' : 'reported',
+    timer:
+      source.kind === 'care'
+        ? careRecord(store.profiles.connection(), source.profile_id, source.source_id)
+        : null,
     reviewStatus: report?.reviewStatus ?? 'none',
     units,
     recordUrl: report ? '/api/vault/records?id=' + encodeURIComponent(row.id) : null,
@@ -304,7 +309,7 @@ function reassess(scope: Scope, source: Source, entry: DailyLog) {
     painLevel: entry.pain_level,
     text: observationText(entry),
   });
-  if (!scope.consent.demonstration) requireReading(db, profile.id, safety);
+  if (!scope.consent.demonstration) requireReading(db, profile.id, safety, now);
   removeSafetyNote(scope, entry.id);
   if (safety.level !== 'normal') {
     const id = 'checkin-' + entry.id;
@@ -457,7 +462,7 @@ export async function changeHistory(
         updated.notes,
         trackingFor(store, profile, localTime(now, profile.timezone).date).currentOrRecentPregnancy,
       );
-      if (!scope.consent.demonstration) requireReading(db, profile.id, safety);
+      if (!scope.consent.demonstration) requireReading(db, profile.id, safety, now);
       store.periods.update(id, updated);
       refreshLastPeriod(scope, existing.start_date);
     } else if ('log_date' in existing) {
@@ -483,7 +488,20 @@ export async function changeHistory(
       const updates = care.parse(data);
       if (!existing.completed_at && ('pain_after' in updates || 'helped' in updates))
         throw new HTTPError(409, 'Finish the session first.');
-      store.sessions.update(id, updates);
+      const revised = store.sessions.update(id, updates);
+      safety = evaluateClinicalSafety({
+        mode: profile.mode,
+        currentOrRecentPregnancy:
+          !!source.episode_id ||
+          trackingFor(store, profile, localTime(now, profile.timezone).date)
+            .currentOrRecentPregnancy,
+        painLevel: Math.max(revised.pain_before ?? -1, revised.pain_after ?? -1),
+        text: revised.notes,
+      });
+      if (!scope.consent.demonstration) requireReading(db, profile.id, safety, now);
+      db.prepare(
+        "UPDATE care_timers SET revision=revision+1 WHERE profile_id=? AND session_id=? AND state IN ('running','paused','stopped')",
+      ).run(profile.id, id);
     } else
       throw new HTTPError(
         422,

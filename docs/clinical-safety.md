@@ -25,3 +25,9 @@ Run `make test TEST='test/safety-and-scheduler.test.ts test/server-api.test.ts t
 No region has a recorded approval. The production service keeps week-specific comparisons, body changes, comfort text, questions and weekly prompts off in that state. Dates and gestational arithmetic remain labeled estimates. The development catalog is available for review only.
 
 Each decision in `src/domain/weekly-decisions.json` covers the full English catalog for one region. Record the locale, catalog version, evidence reference, reviewer, qualification, source, regression cases, decision, effective date and exclusive expiry after independent review. The exact material and safety version are identified by `weeklyDigest` in `src/domain/weekly-review.ts`. Catalog version 2026-12-28.1 with safety rules 2026-12-28.2 has SHA-256 `7a47dec8a7dfa26e182fef5203d3ff9e7cd8de416d8d63c24892ddeb15c8d2d1`. A changed digest, expired decision or withdrawal blocks release of the affected material. Clinical, privacy and deployment decisions remain separate.
+
+## Care activities
+
+The [activity catalog](../src/domain/relief-catalog.ts) defines trimester exclusions, activity steps and accessible alternatives. The timer pauses on a new urgent notice or tracking change. Activities involving warmth do not offer extensions. The timer never certifies that an activity is safe or was performed. An outcome records the person's answer. Pain changes alone cannot imply that something helped.
+
+Review inputs include [NHS breathing exercises](https://www.nhs.uk/mental-health/self-help/guides-tools-and-activities/breathing-exercises-for-stress/) and [NHS exercise in pregnancy](https://www.nhs.uk/pregnancy/keeping-well/exercise/). Clinical review of eligibility, durations, extensions, wording and alternatives is outstanding. Keep enrollment closed pending that decision.

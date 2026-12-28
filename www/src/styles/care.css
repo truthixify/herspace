@@ -104,3 +104,16 @@
 .timer-clock p {
   font-size: 13px;
 }
+
+.timer-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 10px;
+}
+.timer-controls button {
+  white-space: normal;
+  min-height: 44px;
+}
+.last-care .text-btn {
+  margin-top: 6px;
+}

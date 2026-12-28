@@ -1,4 +1,4 @@
-import { confirmedLog, confirmedPeriod } from '../logReceipt';
+import { confirmedCare, confirmedLog, confirmedPeriod } from '../logReceipt';
 import { delivery } from '../native/phoneEffects';
 import { phone } from '../native/runtime';
 import { createContext, useContext } from 'react';
@@ -28,15 +28,20 @@ export function useWrite(data: State) {
         'Idempotency-Key': capture.clientEventId,
       });
       if (
+        (path === 'relief/sessions' && !confirmedCare(result, capture, payload)) ||
         (path === 'periods' && !confirmedPeriod(result, capture, payload)) ||
         (path === 'logs' && !confirmedLog(result, capture, payload))
       )
         throw new Error('We couldn’t verify the receipt. Retry the same save to check it.');
       outstanding.delete(key);
-      delivery.cue('save');
+      if (path !== 'relief/sessions') delivery.cue('save');
       return result;
     } catch (error) {
-      if (error instanceof ApiFailure && [400, 403, 413, 415, 422].includes(error.status))
+      if (
+        error instanceof ApiFailure &&
+        ([400, 403, 413, 415, 422].includes(error.status) ||
+          (path === 'relief/sessions' && [409, 412].includes(error.status)))
+      )
         outstanding.delete(key);
       throw error;
     }

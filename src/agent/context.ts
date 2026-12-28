@@ -1,10 +1,11 @@
+import { clockView, readTimer } from '../storage/care.js';
 import { hasObservation } from '../domain/check-in.js';
 import { openNotice } from '../storage/notices.js';
 import { findSource } from '../storage/history.js';
 import { recordView } from '../vault/review.js';
 import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
 import { localTime } from '../domain/dates.js';
-import { recommendReliefActivities } from '../domain/relief-catalog.js';
+import { recommendReliefActivities, mayRecommend } from '../domain/relief-catalog.js';
 import type { Profile, Store } from '../storage/repositories.js';
 
 export function contextFor(
@@ -73,12 +74,12 @@ export function contextFor(
     care,
     suggestions: ['paused', 'quiet', 'beyond-range'].includes(tracking.status)
       ? []
-      : care.slice(0, 3),
+      : care.filter(mayRecommend).slice(0, 3),
   };
 }
 export type CompanionContext = ReturnType<typeof contextFor>;
 
-export function dashboard(store: Store, profile: Profile, now: Date) {
+export function dashboard(store: Store, profile: Profile, now: Date, device = '') {
   const scope = { profile_id: profile.id };
   const context = contextFor(store, profile, now);
   const reminders = store.reminders
@@ -110,5 +111,17 @@ export function dashboard(store: Store, profile: Profile, now: Date) {
       const source = findSource(store.profiles.connection(), profile.id, id);
       if (source) sourceDates[id] = source.local_date;
     }
-  return { ...context, reminders, conversations, sourceDates };
+  const timer = context.safetyNotice ? null : readTimer(store.profiles.connection(), profile.id);
+  const session = timer ? store.sessions.get(timer.session_id) : undefined;
+  const activeCare =
+    timer && session?.profile_id === profile.id
+      ? {
+          session,
+          timer: clockView(timer, now, device),
+          eligible:
+            sourceMatches(store, profile.id, session.id, context, true) &&
+            context.care.some((a) => a.id === session.activity_id),
+        }
+      : null;
+  return { ...context, activeCare, reminders, conversations, sourceDates };
 }

@@ -12,7 +12,7 @@ export function outcomeMemory(s: ReliefSession): Memory {
     metadata: {
       recordedDate,
       activity: s.activity_id,
-      helped: s.helped ?? 0,
+      ...(s.helped !== null ? { helped: s.helped } : {}),
       ...(s.pain_before !== null ? { pain_before: s.pain_before } : {}),
       ...(s.pain_after !== null ? { pain_after: s.pain_after } : {}),
     },

@@ -8,7 +8,7 @@ import {
 import { periodSafety } from '../domain/period.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { transaction } from '../storage/db.js';
-import { trackingFor, sourceMatches, reconcilePeriodReminders } from '../storage/episodes.js';
+import { trackingFor, reconcilePeriodReminders } from '../storage/episodes.js';
 import { updatePreviewTracking, verifyEpisode, originalMovement } from './pregnancies.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +26,7 @@ import { calculatePregnancy } from '../domain/pregnancy.js';
 import { evaluateClinicalSafety } from '../domain/safety.js';
 import { horizon } from '../domain/schedule.js';
 import { candidates, schedulePainCheck } from '../domain/scheduler.js';
-import { schemas, pain, type Store, type Profile } from '../storage/repositories.js';
+import { schemas, type Store, type Profile } from '../storage/repositories.js';
 import { HTTPError } from './http.js';
 
 export interface Scope {
@@ -124,7 +124,8 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
           last_period_start: data.start_date,
           updated_at: now.toISOString(),
         });
-      if (!context.consent.demonstration) requireReading(context.db, profile.id, safety);
+      if (!context.consent.demonstration)
+        requireReading(context.db, profile.id, safety, context.now);
       reconcilePeriodReminders(store, profile.id, now);
       return { id: period.id, value: period };
     },
@@ -230,7 +231,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
           cited_record_ids_json: [],
           suggested_activities_json: [],
         });
-      if (!scope.consent.demonstration) requireReading(scope.db, profile.id, safety);
+      if (!scope.consent.demonstration) requireReading(scope.db, profile.id, safety, now);
       if (safety.level !== 'urgent' && !openNotice(scope.db, profile.id)) {
         if (
           tracking.remindersEnabled &&
@@ -274,78 +275,6 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     memoryStatus,
     receipt,
   };
-}
-
-const sessionSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('start'), activity_id: z.string(), pain_before: pain }),
-  z.strictObject({
-    action: z.literal('complete'),
-    id: z.string(),
-    pain_after: pain,
-    helped: schemas.relief_sessions.shape.helped.unwrap(),
-    notes,
-  }),
-]);
-export async function reliefSession(scope: Scope, body: unknown, capture?: Capture) {
-  const { store, profile, now } = scope;
-  const data = sessionSchema.parse(body);
-  const tracking = contextFor(store, profile, now);
-  const { care, pregnancy, cycle } = tracking;
-  const { value: session, receipt } = oncePerEvent(
-    scope,
-    data.action,
-    data,
-    capture,
-    () => {
-      verifyEpisode(scope, capture);
-      if (openNotice(scope.db, profile.id))
-        throw new HTTPError(409, 'Read the urgent guidance before continuing with care.');
-      if (data.action === 'start') {
-        const activity = care.find((a) => a.id === data.activity_id);
-        if (!activity)
-          throw new HTTPError(400, 'This activity is unavailable in your current mode.');
-        const session = store.sessions.create({
-          id: randomUUID(),
-          profile_id: profile.id,
-          activity_id: activity.id,
-          activity_title: activity.title,
-          phase_or_trimester: pregnancy
-            ? 'Trimester ' + pregnancy.trimester
-            : (cycle?.phase ?? tracking.status),
-          started_at: capture?.occurredAt ?? now.toISOString(),
-          completed_at: null,
-          pain_before: data.pain_before,
-          pain_after: null,
-          helped: null,
-          notes: '',
-        });
-        return { id: session.id, value: session };
-      }
-      const session = store.sessions.get(data.id);
-      if (!session || session.profile_id !== profile.id)
-        throw new HTTPError(404, 'Session unavailable.');
-      if (!sourceMatches(store, profile.id, session.id, tracking, true))
-        throw new HTTPError(409, 'Tracking has changed since this session started.');
-      if (session.completed_at) throw new HTTPError(409, 'This session is already complete.');
-      if (!care.some((a) => a.id === session.activity_id))
-        throw new HTTPError(400, 'The activity is no longer available in this mode.');
-      const completedAt = capture?.occurredAt ?? now.toISOString();
-      if (completedAt < session.started_at)
-        throw new HTTPError(422, 'Check when you finished this session.');
-      const complete = store.sessions.update(data.id, {
-        pain_after: data.pain_after,
-        helped: data.helped,
-        notes: data.notes,
-        completed_at: completedAt,
-      });
-      scope.db.prepare('UPDATE brief_files SET outdated=1 WHERE profile_id=?').run(profile.id);
-      enqueueMemory(scope, complete.id, complete.completed_at!);
-      return { id: complete.id, value: complete };
-    },
-    (id) => store.sessions.get(id),
-  );
-  const memoryStatus = data.action === 'complete' ? await processMemory(scope, session.id) : 'off';
-  return { session, receipt, memoryStatus, memorySynced: memoryStatus === 'complete' };
 }
 
 export function acknowledge(scope: Scope, id: string, body: unknown, capture?: Capture) {

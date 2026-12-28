@@ -1,3 +1,4 @@
+import { suspendCare } from './care.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -34,8 +35,14 @@ export function openNotice(db: DatabaseSync, profile: string) {
   const { id, rules_version, action } = pending.parse(row);
   return { id, action, rulesVersion: rules_version, message: guidance[action] };
 }
-export function requireReading(db: DatabaseSync, profile: string, safety: Safety) {
+export function requireReading(
+  db: DatabaseSync,
+  profile: string,
+  safety: Safety,
+  now = new Date(),
+) {
   if (safety.level !== 'urgent') return;
+  suspendCare(db, profile, now);
   const previous = openNotice(db, profile);
   const action = strongerGuidance(previous?.action ?? 'general', safety.guidance ?? 'general');
   db.prepare(

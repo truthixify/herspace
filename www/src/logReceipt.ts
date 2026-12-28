@@ -75,6 +75,87 @@ export function confirmedLog(result: unknown, capture: Capture, payload: object)
   )
     return checked.data;
 }
+const clock = z.object({
+  receipt: receiptSchema,
+  accepted: z.boolean(),
+  existing: z.boolean(),
+  memoryStatus: ack.shape.memoryStatus,
+  safety: ack.shape.safety,
+  session: z.object({
+    id: z.string(),
+    activity_id: z.string(),
+    completed_at: z.iso.datetime().nullable(),
+    pain_before: z.int().nullable(),
+    pain_after: z.int().nullable(),
+    helped: z.int().nullable(),
+    notes: z.string(),
+  }),
+  timer: z.object({
+    id: z.string(),
+    revision: z.int().positive(),
+    measuredAt: z.iso.datetime(),
+    state: z.enum(['running', 'paused', 'stopped', 'cancelled', 'completed']),
+    here: z.boolean(),
+    durationMs: z.int().positive(),
+    elapsedMs: z.int().nonnegative(),
+  }),
+});
+export function confirmedCare(result: unknown, capture: Capture, payload: object) {
+  const parsed = clock.safeParse(result);
+  if (!parsed.success || !('action' in payload)) return false;
+  const { receipt, session, timer, accepted, existing } = parsed.data;
+  if (
+    receipt.clientEventId !== capture.clientEventId ||
+    receipt.entryId !== session.id ||
+    session.id !== timer.id ||
+    timer.elapsedMs > timer.durationMs
+  )
+    return false;
+  if (existing) return !accepted && payload.action === 'start';
+  if (!accepted || !timer.here) return false;
+  if (payload.action === 'start')
+    return (
+      'activity_id' in payload &&
+      payload.activity_id === session.activity_id &&
+      timer.revision === 1 &&
+      timer.state === 'running' &&
+      ('pain_before' in payload ? payload.pain_before : null) === session.pain_before
+    );
+  if (
+    !('id' in payload) ||
+    payload.id !== timer.id ||
+    !('revision' in payload) ||
+    payload.revision !== timer.revision - 1
+  )
+    return false;
+  switch (payload.action) {
+    case 'complete':
+      return (
+        timer.state === 'completed' &&
+        !!session.completed_at &&
+        'pain_after' in payload &&
+        payload.pain_after === session.pain_after &&
+        'helped' in payload &&
+        payload.helped === session.helped &&
+        'notes' in payload &&
+        payload.notes === session.notes
+      );
+    case 'cancel':
+      return timer.state === 'cancelled' && !session.completed_at;
+    case 'handoff':
+      return ['paused', 'stopped'].includes(timer.state);
+    case 'pause':
+      return timer.state === 'paused';
+    case 'resume':
+      return timer.state === 'running';
+    case 'stop':
+      return timer.state === 'stopped';
+    case 'extend':
+      return ['running', 'paused'].includes(timer.state);
+    default:
+      return false;
+  }
+}
 export function processing(status: SavedLog['memoryStatus']) {
   switch (status) {
     case 'pending':

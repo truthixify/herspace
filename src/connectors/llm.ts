@@ -52,7 +52,9 @@ function offline({ text, context }: Prompt): Choice {
 
 function compose(choice: Choice, { context, memories, text, example }: Prompt) {
   const { cycle, pregnancy, profile } = context;
-  const activity = context.care.find((a) => a.id === choice.activityId) ?? context.suggestions[0];
+  const activity =
+    context.care.find((a) => a.id === choice.activityId && a.feedback !== -1) ??
+    context.suggestions[0];
   const suggestion = activity
     ? activity.id === 'heat-wrap'
       ? `Would you like to try a warm wrap for ${activity.durationMinutes} minutes?`
@@ -65,7 +67,11 @@ function compose(choice: Choice, { context, memories, text, example }: Prompt) {
       : (context.trackingPrompt ?? 'Let’s add your dates in Vault so I can work that out.');
   const previous = memories.find((m) => m.kind === 'relief_outcome' && m.score > 0);
   const session = context.recentSessions.find((s) => s.id === previous?.id && s.helped === 1);
-  const familiar = session && context.care.find((a) => a.id === session.activity_id);
+  const familiar =
+    session &&
+    context.care.find(
+      (a) => a.id === session.activity_id && a.feedback === 1 && a.outcomeId === session.id,
+    );
   const history =
     familiar && session.pain_before !== null && session.pain_after !== null
       ? `Your pain score went from ${session.pain_before} to ${session.pain_after} out of 10 after ${familiar.title.toLowerCase()}.`
@@ -145,11 +151,13 @@ function prompt(input: Prompt) {
     },
     memories: memories.slice(0, 4),
     labs: context.records.flatMap((r) => r.biomarkers_json).slice(0, 8),
-    allowedActivities: context.care.map((a) => ({
-      id: a.id,
-      title: a.title,
-      symptoms: a.targetSymptoms,
-    })),
+    allowedActivities: context.care
+      .filter((a) => a.feedback !== -1)
+      .map((a) => ({
+        id: a.id,
+        title: a.title,
+        symptoms: a.targetSymptoms,
+      })),
     safety: safety.level,
   });
 }

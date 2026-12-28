@@ -266,13 +266,39 @@ export function recommendReliefActivities(context: Context) {
         : (context.trimester === 1 && activity.id === 'ginger-sips') ||
           (context.trimester === 2 && activity.id === 'side-rest') ||
           (context.trimester === 3 && activity.id === 'feet-up');
-    const history = context.sessions.filter((s) => s.completed_at && s.activity_id === activity.id);
-    const feedback = history.reduce((sum, s) => {
-      const drop =
-        s.pain_before !== null && s.pain_after !== null ? s.pain_before - s.pain_after : 0;
-      return sum + (s.helped ?? 0) * 3 + drop;
-    }, 0);
-    return matches * 10 + (relevant ? 3 : 0) + feedback / Math.max(1, history.length);
+    const completed = context.sessions
+      .filter((s) => s.completed_at && s.activity_id === activity.id)
+      .sort(
+        (a, b) =>
+          b.completed_at!.localeCompare(a.completed_at!) ||
+          b.started_at.localeCompare(a.started_at),
+      );
+    const latest = completed[0];
+    const rated = completed.find((s) => s.helped !== null);
+    const feedback = rated?.helped;
+    const rank = matches * 10 + (relevant ? 3 : 0) + (feedback === 1 ? 5 : 0);
+    const basis = matches
+      ? 'Matches a symptom you reported.'
+      : relevant
+        ? 'An option for your current tracking stage.'
+        : 'An option in your current tracking settings.';
+    const past =
+      feedback === -1
+        ? 'You reported this didn’t help, so it’s lower on the list.'
+        : feedback === 1
+          ? 'You reported this helped before. It may feel different today.'
+          : feedback === 0
+            ? 'You were unsure, so this rating hasn’t changed the order.'
+            : '';
+    const missing = latest?.helped === null ? 'Your latest session has no rating.' : '';
+    return {
+      rank,
+      ratedAt: feedback === 1 ? (rated?.completed_at ?? '') : '',
+      reason: [basis, missing, past].filter(Boolean).join(' '),
+      feedback: feedback ?? null,
+      outcomeId: rated?.id ?? null,
+      lastId: latest?.id ?? null,
+    };
   }
   return reliefCatalog
     .filter((activity) =>
@@ -283,7 +309,27 @@ export function recommendReliefActivities(context: Context) {
             : activity.trimestersAllowed.length === 3 && activity.targetPhases.length > 0)
         : activity.targetPhases.length > 0,
     )
-    .map((activity) => ({ activity, score: score(activity) }))
-    .sort((a, b) => b.score - a.score)
-    .map(({ activity }) => activity);
+    .map((activity) => ({ ...activity, ...score(activity) }))
+    .sort((a, b) =>
+      a.feedback === -1 && b.feedback !== -1
+        ? 1
+        : b.feedback === -1 && a.feedback !== -1
+          ? -1
+          : b.rank - a.rank || b.ratedAt.localeCompare(a.ratedAt),
+    )
+    .map(({ rank, ratedAt, ...activity }) => ({
+      ...activity,
+      canExtend: activity.category !== 'Warmth',
+      alternative:
+        activity.category === 'Movement'
+          ? 'If movement is difficult, skip these steps and choose a rest activity.'
+          : activity.category === 'Breathing'
+            ? 'Skip the counts or breath holds and follow your natural rhythm.'
+            : 'You can use just the timer and leave out any uncomfortable step.',
+    }));
+}
+export type CareChoice = ReturnType<typeof recommendReliefActivities>[number];
+
+export function mayRecommend(activity: CareChoice) {
+  return activity.feedback !== -1;
 }

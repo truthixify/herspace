@@ -62,6 +62,31 @@ final class CompanionTests: XCTestCase {
         leave()
     }
 
+    func testResumeCareAfterRelaunch() {
+        pair()
+        tap("Care")
+        let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS 'A warm wrap for cramps'")).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 6))
+        choice.tap()
+        tap("Start timer")
+        tap("Pause timer")
+        XCTAssertTrue(app.buttons["Resume timer"].waitForExistence(timeout: 6))
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        app.launch()
+        tap("Care")
+        tap("Review session")
+        tap("Resume timer")
+        XCTAssertTrue(app.buttons["Pause timer"].waitForExistence(timeout: 6))
+        tap("Finish early")
+        tap("Save feedback")
+        XCTAssertTrue(app.staticTexts["Session saved"].waitForExistence(timeout: 6))
+        tap("Back to Care")
+        XCTAssertTrue(app.staticTexts["No rating"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Review session"].exists)
+        leave()
+    }
+
     func testProtectedDraft() {
         pair()
         if app.buttons["Use light theme"].exists { tap("Use light theme") }

@@ -35,6 +35,24 @@ export function EntryFacts({ item }: { item: HistoryItem }) {
   else if ('activity_id' in v)
     rows.push(
       ['Activity', v.activity_title],
+      [
+        'Session',
+        v.completed_at
+          ? 'Completed'
+          : item.timer?.state === 'cancelled'
+            ? 'Cancelled'
+            : item.timer?.state === 'running'
+              ? 'Running'
+              : item.timer?.state === 'paused'
+                ? 'Paused'
+                : 'Unfinished',
+      ],
+      [
+        'Time recorded',
+        item.timer && item.timer.state !== 'running'
+          ? Math.floor(item.timer.elapsedMs / 1000) + ' seconds'
+          : null,
+      ],
       ['Pain before', v.pain_before === null ? null : v.pain_before + '/10'],
       ['Pain after', v.pain_after === null ? null : v.pain_after + '/10'],
       [
@@ -319,7 +337,10 @@ export function Correction({
               mode: data.profile.mode,
               currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
               symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
-              painLevel: typeof patch.pain_level === 'number' ? patch.pain_level : null,
+              painLevel:
+                [patch.pain_level, patch.pain_before, patch.pain_after]
+                  .filter((p): p is number => typeof p === 'number')
+                  .sort((a, b) => b - a)[0] ?? null,
               text: observationText({
                 free_text: String(patch.free_text ?? patch.notes ?? ''),
                 cravings: String(patch.cravings ?? ''),

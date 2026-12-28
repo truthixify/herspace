@@ -1,30 +1,106 @@
+import type { CareClock, CareTimer as Timer } from '../careClock';
+import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
+import type { reliefSession } from '../../../src/server/care';
+import { processing } from '../logReceipt';
 import { delivery } from '../native/phoneEffects';
 import { useWrite } from '../hooks/useWrite';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { Check, Play } from 'lucide-react';
-import { errorMessage, type Activity, type ReliefSession, type State } from '../api';
+import { errorMessage, type Activity, type ReliefSession, type State, type Safety } from '../api';
 import { useCalmMotion } from '../motion';
 import { PainScale } from './CheckIn';
 import { Sheet } from './Sheet';
 
-type Result = { session: ReliefSession; memoryStatus: string };
+type Result = Awaited<ReturnType<typeof reliefSession>>;
+export function outcome(session: ReliefSession) {
+  const { pain_before: before, pain_after: after, helped } = session;
+  return [
+    before !== null && after !== null
+      ? 'Pain ' + before + '/10 → ' + after + '/10'
+      : before !== null
+        ? 'Pain before ' + before + '/10'
+        : after !== null
+          ? 'Pain after ' + after + '/10'
+          : null,
+    helped === 1 ? 'Helped' : helped === -1 ? 'Didn’t help' : helped === 0 ? 'Unsure' : 'No rating',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+function useElapsed(timer: Timer | undefined, clock: CareClock) {
+  const [sample, set] = useState<{ clock: Timer; elapsed: number }>();
+  useEffect(() => {
+    if (!timer || !timer.here || timer.state !== 'running') return;
+    let task: number | undefined;
+    const update = () => {
+      window.clearTimeout(task);
+      if (document.hidden) return;
+      const elapsed = clock.elapsed(timer);
+      set((prior) => ({
+        clock: timer,
+        elapsed:
+          prior?.clock.id === timer.id && prior.clock.revision === timer.revision
+            ? Math.max(prior.elapsed, elapsed)
+            : elapsed,
+      }));
+      if (elapsed < timer.durationMs)
+        task = window.setTimeout(update, Math.ceil(1000 - (elapsed % 1000)));
+    };
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearTimeout(task);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [timer, clock]);
+  return timer ? (sample?.clock === timer ? sample.elapsed : timer.elapsedMs) : 0;
+}
+function Rating({
+  label,
+  value,
+  change,
+}: {
+  label: string;
+  value: number | null;
+  change: (value: number | null) => void;
+}) {
+  return (
+    <div>
+      <PainScale label={label} value={value} onChange={change} />
+      <button type="button" className="text-btn" onClick={() => change(value === null ? 0 : null)}>
+        {value === null ? 'Record zero' : 'Clear rating'}
+      </button>
+    </div>
+  );
+}
 
-function Countdown({ activity, remaining }: { activity: Activity; remaining: number }) {
+function Countdown({
+  activity,
+  remaining,
+  total,
+  paused,
+}: {
+  activity: Activity;
+  remaining: number;
+  total: number;
+  paused: boolean;
+}) {
   const { reduced } = useCalmMotion();
-  const total = activity.durationMinutes * 60;
   const elapsed = total - remaining;
-  const paced = activity.id === 'breathing-478' && elapsed < 4 * 19;
+  const paced = !paused && activity.id === 'breathing-478' && elapsed < 4 * 19;
   const count = elapsed % 19;
-  const instruction = paced
-    ? count < 4
-      ? 'Breathe in'
-      : count < 11
-        ? 'Pause if easy'
-        : 'Breathe out'
-    : activity.category === 'Breathing'
-      ? 'Breathe naturally'
-      : 'Time left';
+  const instruction = paused
+    ? 'Paused'
+    : paced
+      ? count < 4
+        ? 'Breathe in'
+        : count < 11
+          ? 'Pause if easy'
+          : 'Breathe out'
+      : activity.category === 'Breathing'
+        ? 'Breathe naturally'
+        : 'Time left';
   useEffect(() => {
     if (paced && !reduced) delivery.cue('breath');
   }, [instruction, paced, reduced]);
@@ -70,151 +146,321 @@ function Countdown({ activity, remaining }: { activity: Activity; remaining: num
 }
 
 interface Props {
-  activity: Activity;
+  clock: CareClock;
+  activity?: Activity;
   data: State;
   refresh: () => Promise<void>;
   close: () => void;
+  warn: (safety: Safety) => void;
 }
-export function ActivityTimer({ activity, data, refresh, close }: Props) {
+type Change = 'pause' | 'resume' | 'stop' | 'extend' | 'handoff' | 'cancel' | 'start' | 'complete';
+export function ActivityTimer({ activity, data, refresh, close, warn, clock }: Props) {
   const write = useWrite(data);
-  const [session, setSession] = useState(() =>
-    data.recentSessions.find(
-      (s) =>
-        data.currentSessionIds.includes(s.id) && !s.completed_at && s.activity_id === activity.id,
-    ),
-  );
-  const [pain, setPain] = useState(session?.pain_before ?? data.todayLog?.pain_level ?? 0);
-  const [result, setResult] = useState<Result>();
-  const [early, setEarly] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  const [now, setNow] = useState(Date.now);
+  const [before, setBefore] = useState<number | null>(null);
+  const [after, setAfter] = useState<number | null>(null);
+  const [result, finish] = useState<Result>();
+  const [pending, setPending] = useState<Change>();
+  const [error, report] = useState('');
+  const [ending, confirm] = useState(false);
+  const [wasOpen, remember] = useState(data.activeCare?.timer.id);
+  const active = data.activeCare;
+  const timer = active?.timer;
+  const elapsed = useElapsed(timer, clock);
+  const remaining = timer ? Math.max(0, Math.ceil((timer.durationMs - elapsed) / 1000)) : 0;
+  const [draft, edit] = useState<{ revision: number; notes: string; helped: number | null }>();
+  const changed = !!draft && draft.revision !== timer?.revision;
+  function updateDraft(patch: Partial<{ notes: string; helped: number | null }>) {
+    if (!timer || !active) return;
+    edit((current) => ({
+      ...(current ?? { revision: timer.revision, notes: active.session.notes, helped: null }),
+      ...patch,
+    }));
+  }
+  const stopped = timer?.state === 'stopped';
+  const finished = !!timer && (stopped || remaining === 0);
+  const paused = timer?.state === 'paused';
+  const unrelated = active && active.session.activity_id !== activity?.id;
+  const canExtend =
+    timer &&
+    activity?.canExtend &&
+    !stopped &&
+    timer.durationMs < activity.durationMinutes * 60000 + 300000;
+  const mine = !!timer?.here;
+  const endedElsewhere = wasOpen && wasOpen !== timer?.id;
   const anchor = useRef<HTMLDivElement>(null);
-  const total = activity.durationMinutes * 60;
-  const remaining = session
-    ? Math.max(0, total - Math.max(0, Math.floor((now - Date.parse(session.started_at)) / 1000)))
-    : total;
-  const finished = early || remaining === 0;
+  const busy = useRef(false);
+  const caution = evaluateClinicalSafety({
+    mode: data.profile.mode,
+    currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+    painLevel: timer ? after : before,
+  });
   useEffect(() => {
-    if (!session || finished) return;
-    const tick = () => setNow(Date.now());
-    tick();
-    const interval = window.setInterval(tick, 250);
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [session, finished]);
+    void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    if (!wasOpen && timer) remember(timer.id);
+  }, [timer, wasOpen]);
   useEffect(() => {
     anchor.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
-  }, [session, finished, result]);
-
-  async function start() {
-    setPending(true);
-    setError('');
+  }, [timer?.id, timer?.state, finished, result, ending]);
+  async function change(action: Change, fields: object = {}) {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(action);
+    report('');
     try {
-      const response = await write<{ session: ReliefSession }>('relief/sessions', {
-        action: 'start',
-        activity_id: activity.id,
-        pain_before: pain,
-      });
-      setNow(Date.now());
-      setSession(response.session);
+      const payload =
+        action === 'start'
+          ? { action, activity_id: activity?.id, pain_before: before }
+          : { action, id: timer?.id, revision: timer?.revision, ...fields };
+      const saved = await write<Result>('relief/sessions', payload);
+      warn(saved.safety);
+      if (saved.existing) report('You already have an unfinished session. Review it in Care.');
+      else if (action === 'complete' || action === 'cancel') {
+        finish(saved);
+        delivery.cue(action === 'complete' ? 'save' : 'stop');
+      } else if (action === 'start' || action === 'resume') delivery.cue('start');
+      else if (action === 'pause' || action === 'stop') delivery.cue('stop');
       await refresh();
     } catch (e) {
-      setError(errorMessage(e));
+      report(errorMessage(e));
+      await refresh();
     } finally {
-      setPending(false);
+      setPending(undefined);
+      busy.current = false;
     }
   }
-  async function complete(e: FormEvent<HTMLFormElement>) {
+  function complete(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!session) return;
-    const form = new FormData(e.currentTarget);
-    setPending(true);
-    setError('');
-    try {
-      const response = await write<Result>('relief/sessions', {
-        action: 'complete',
-        id: session.id,
-        pain_after: pain,
-        helped: Number(form.get('helped')),
-        notes: form.get('notes'),
-      });
-      setResult(response);
-      await refresh();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setPending(false);
-    }
+    if (changed) return;
+    const notes = draft?.notes ?? active?.session.notes ?? '';
+    const helped = draft?.helped ?? null;
+    warn(
+      evaluateClinicalSafety({
+        mode: data.profile.mode,
+        currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+        painLevel: after,
+        text: notes,
+      }),
+    );
+    void change('complete', { notes, helped, pain_after: after });
   }
-
+  const cancel = (
+    <button className="text-btn" disabled={!!pending} onClick={() => confirm(true)}>
+      Cancel session
+    </button>
+  );
+  const extend = canExtend && (
+    <button
+      type="button"
+      disabled={!!pending}
+      className="secondary"
+      onClick={() => void change('extend')}
+    >
+      Add one minute
+    </button>
+  );
+  const back = (
+    <button className="primary" onClick={close}>
+      Back to Care
+    </button>
+  );
+  const title = activity?.title ?? 'Review your session';
   return (
-    <Sheet title={activity.title} onClose={close}>
+    <Sheet title={title} onClose={close}>
       <div ref={anchor} className="form-stack">
         {result ? (
           <div className="flow">
             <h3 role="status">
-              <Check size={19} className="inline" /> Session saved
+              <Check size={19} className="inline" />{' '}
+              {result.timer.state === 'cancelled' ? 'Session cancelled' : 'Session saved'}
             </h3>
-            <p>
-              Pain before {result.session.pain_before}/10 · after {result.session.pain_after}/10
-            </p>
-            <p className="muted">
-              {result.memoryStatus === 'complete'
-                ? 'Your feedback will help shape future suggestions.'
-                : result.memoryStatus === 'off'
-                  ? 'Saved to your space. No memory transfer was requested.'
-                  : result.memoryStatus === 'cancelled'
-                    ? 'Saved to your space. Memory transfer stopped.'
-                    : 'Saved to your space. Check memory delivery in Sharing choices.'}
-            </p>
-            <button className="primary" onClick={close}>
-              Back to Care
-            </button>
+            {result.session.completed_at && (
+              <>
+                <p>{outcome(result.session)}</p>
+                <p className="muted">
+                  {result.memoryStatus === 'complete'
+                    ? 'Your feedback will help shape future suggestions.'
+                    : result.memoryStatus === 'off'
+                      ? 'Saved to your space. No memory transfer was requested.'
+                      : processing(result.memoryStatus)}
+                </p>
+              </>
+            )}
+            {back}
           </div>
-        ) : finished ? (
-          <form className="form-stack" onSubmit={complete}>
-            <p role="status">
-              {early ? 'You’ve ended the timer.' : 'Time’s up.'}{' '}
-              {activity.id === 'heat-wrap' ? 'Lift away the wrap. ' : ''}How do you feel?
-            </p>
-            <PainScale label="Pain after" value={pain} onChange={setPain} />
-            <fieldset>
-              <legend>Did this help?</legend>
-              <div className="chips">
-                {['No', 'Unsure', 'Yes'].map((label, index) => (
-                  <label key={label}>
-                    <input
-                      type="radio"
-                      name="helped"
-                      value={index - 1}
-                      required
-                      className="sr-only"
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <label>
-              Notes, if you like
-              <textarea name="notes" rows={2} maxLength={4000} />
-            </label>
-            <button className="primary" disabled={pending}>
-              {pending ? 'Saving…' : 'Save feedback'}
-            </button>
-          </form>
-        ) : (
+        ) : endedElsewhere ? (
           <>
-            {session ? (
-              <Countdown activity={activity} remaining={remaining} />
-            ) : (
-              <p className="eyebrow">
-                {activity.category} · {activity.durationMinutes} min
+            <p role="status">This session has ended. Check History for the latest record.</p>
+            {back}
+          </>
+        ) : ending && active ? (
+          <>
+            <h3>Cancel this session?</h3>
+            <p>
+              Your earlier entries stay in History. This session won’t count as completed. Unsaved
+              ratings will be lost.
+            </p>
+            <button className="primary" disabled={!!pending} onClick={() => void change('cancel')}>
+              Confirm cancellation
+            </button>
+            <button className="secondary" onClick={() => confirm(false)}>
+              Keep session
+            </button>
+          </>
+        ) : active && !active.eligible ? (
+          <>
+            <p role="status">
+              Your tracking settings changed. This activity can’t continue. Your earlier notes are
+              still in History.
+            </p>
+            {cancel}
+            {back}
+          </>
+        ) : unrelated ? (
+          <>
+            <p role="status">
+              You have another session open. Return to Care to finish or cancel it first.
+            </p>
+            {back}
+          </>
+        ) : active && !mine ? (
+          <>
+            <h3>Continue here?</h3>
+            <p>
+              This unfinished session is linked to another device. Taking over will pause a running
+              timer there. Your saved notes stay with this session.
+            </p>
+            <button className="primary" disabled={!!pending} onClick={() => void change('handoff')}>
+              Continue on this device
+            </button>
+            {back}
+          </>
+        ) : active && finished ? (
+          <>
+            <form className="form-stack" onSubmit={complete}>
+              <p role="status">
+                {stopped ? 'You’ve ended the timer.' : 'Time’s up.'}{' '}
+                {activity?.id === 'heat-wrap' ? 'Lift away the wrap. ' : ''}How do you feel?
               </p>
+              <p className="muted">
+                Everything here is optional. Leave an answer blank to skip it.
+              </p>
+              <Rating
+                label="Pain after"
+                value={after}
+                change={(n) => {
+                  setAfter(n);
+                  updateDraft({});
+                }}
+              />
+              <fieldset>
+                <legend>Did this help?</legend>
+                <div className="chips">
+                  {['No', 'Unsure', 'Yes'].map((label, index) => (
+                    <label key={label}>
+                      <input
+                        type="radio"
+                        name="helped"
+                        value={index - 1}
+                        className="sr-only"
+                        checked={draft?.helped === index - 1}
+                        onChange={() => updateDraft({ helped: index - 1 })}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => updateDraft({ helped: null })}
+                >
+                  Clear answer
+                </button>
+              </fieldset>
+              <label>
+                Notes, if you like
+                <textarea
+                  name="notes"
+                  rows={2}
+                  maxLength={4000}
+                  value={draft?.notes ?? active.session.notes}
+                  onChange={(event) => updateDraft({ notes: event.target.value })}
+                />
+              </label>
+              {caution.level === 'caution' && <p role="status">{caution.actionAdvice.join(' ')}</p>}
+              {changed && (
+                <div className="flow">
+                  <p role="alert">
+                    This session changed while you were editing. Review the saved notes before
+                    choosing which version to keep.
+                  </p>
+                  <p>{active.session.notes || 'No saved notes.'}</p>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      edit((old) => old && { ...old, revision: active.timer.revision })
+                    }
+                  >
+                    Keep my edits
+                  </button>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => {
+                      edit(undefined);
+                      setAfter(null);
+                    }}
+                  >
+                    Use saved notes
+                  </button>
+                </div>
+              )}
+              <button className="primary" disabled={!!pending || changed}>
+                {pending === 'complete' ? 'Saving…' : 'Save feedback'}
+              </button>
+            </form>
+            {extend}
+            {cancel}
+          </>
+        ) : activity ? (
+          <>
+            {timer ? (
+              <>
+                <Countdown
+                  activity={activity}
+                  remaining={remaining}
+                  total={timer.durationMs / 1000}
+                  paused={paused}
+                />
+                <div className="timer-controls">
+                  <button
+                    disabled={!!pending}
+                    className="primary"
+                    onClick={() => void change(paused ? 'resume' : 'pause')}
+                  >
+                    {paused ? 'Resume timer' : 'Pause timer'}
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={!!pending}
+                    onClick={() => void change('stop')}
+                  >
+                    Finish early
+                  </button>
+                  {extend}
+                  {cancel}
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="eyebrow">
+                  {activity.category} · {activity.durationMinutes} min
+                </p>
+                <p>{activity.reason}</p>
+              </>
             )}
             <ol className="guide">
               {activity.steps.map((step) => (
@@ -222,20 +468,27 @@ export function ActivityTimer({ activity, data, refresh, close }: Props) {
               ))}
             </ol>
             <p className="gentle">{activity.gentleNote}</p>
-            {session ? (
-              <button className="secondary" onClick={() => setEarly(true)}>
-                Finish early
-              </button>
-            ) : (
+            <p className="muted">{activity.alternative}</p>
+            {!timer && (
               <>
-                <PainScale label="Pain before" value={pain} onChange={setPain} />
-                <button type="button" onClick={start} disabled={pending} className="primary">
+                <Rating label="Pain before" value={before} change={setBefore} />
+                {caution.level === 'caution' && (
+                  <p role="status">{caution.actionAdvice.join(' ')}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void change('start')}
+                  disabled={!!pending}
+                  className="primary"
+                >
                   <Play size={18} />
                   {pending ? 'Starting…' : 'Start timer'}
                 </button>
               </>
             )}
           </>
+        ) : (
+          back
         )}
         {error && <p role="alert">{error}</p>}
       </div>
