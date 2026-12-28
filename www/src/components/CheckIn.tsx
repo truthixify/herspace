@@ -1,7 +1,8 @@
+import { useWrite } from '../hooks/useWrite';
 import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Check } from 'lucide-react';
-import { api, errorMessage, type State, type Safety } from '../api';
+import { errorMessage, type State, type Safety } from '../api';
 import { Sheet } from './Sheet';
 import { Urgent } from './Urgent';
 
@@ -77,6 +78,7 @@ function fields(element: HTMLFormElement) {
 }
 
 export function CheckIn({ data, close, refresh, warn, warning, open, changed }: Props) {
+  const write = useWrite(data);
   const draft = useRef<ReturnType<typeof fields> | undefined>(undefined);
   const [pain, setPain] = useState(data.todayLog?.pain_level ?? 0);
   const [pending, setPending] = useState(false);
@@ -130,7 +132,7 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
     setError('');
     setPending(true);
     try {
-      const { safety } = await api<{ safety: Safety }>('logs', {
+      const { safety } = await write<{ safety: Safety }>('logs', {
         ...entry,
         minimumLevel: local.level,
       });

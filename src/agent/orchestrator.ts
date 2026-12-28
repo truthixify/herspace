@@ -13,9 +13,12 @@ import {
 import { schedulePainCheck } from '../domain/scheduler.js';
 import type { Profile, Store } from '../storage/repositories.js';
 import { contextFor } from './context.js';
-import { remember } from './memory.js';
+import type { DatabaseSync } from 'node:sqlite';
+import { transaction } from '../storage/db.js';
+import { enqueueMemory, processMemory } from './jobs.js';
 
 interface Services {
+  db: DatabaseSync;
   consent: ConsentLedger;
   store: Store;
   events: EventBus;
@@ -130,31 +133,25 @@ export async function companionTurn(services: Services, profile: Profile, input:
       : null;
   const id = randomUUID();
   const visibleRecords = urgent ? [] : recordCitations;
-  const turn = store.conversations.create({
-    id,
-    profile_id: profile.id,
-    role: 'companion',
-    input_mode: isVoice ? 'voice' : 'text',
-    transcript,
-    reply_text: replyText,
-    audio_available: speech ? 1 : 0,
-    safety_level: safety.level,
-    cited_memory_ids_json: memoryCitations.map((m) => m.id),
-    cited_record_ids_json: visibleRecords.map((r) => r.id),
-    suggested_activities_json: activities.map((a) => a.id),
-    created_at: now.toISOString(),
-  });
-  if (!urgent && painLevel >= 6) schedulePainCheck(store, profile.id, id, turn.created_at);
-  const memorySynced =
-    !urgent &&
-    consent.allows('memory') &&
-    (await remember(memory, {
-      profileId: profile.id,
+  transaction(services.db, () => {
+    const turn = store.conversations.create({
       id,
-      kind: 'conversation_summary',
-      text: transcript.slice(0, 500),
-      metadata: { recordedDate: context.date },
-    }));
+      profile_id: profile.id,
+      role: 'companion',
+      input_mode: isVoice ? 'voice' : 'text',
+      transcript,
+      reply_text: replyText,
+      audio_available: speech ? 1 : 0,
+      safety_level: safety.level,
+      cited_memory_ids_json: memoryCitations.map((m) => m.id),
+      cited_record_ids_json: visibleRecords.map((r) => r.id),
+      suggested_activities_json: activities.map((a) => a.id),
+      created_at: now.toISOString(),
+    });
+    if (!urgent && painLevel >= 6) schedulePainCheck(store, profile.id, id, turn.created_at);
+    if (!urgent) enqueueMemory({ ...services, now, profile }, id, turn.created_at);
+  });
+  const memorySynced = (await processMemory({ ...services, now, profile }, id)) === 'complete';
   events.emit({ type: 'conversation_saved', profileId: profile.id, id });
   return {
     id,

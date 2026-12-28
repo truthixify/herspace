@@ -99,7 +99,7 @@ function saveImages() {
   }
 }
 
-async function matrix({ base }, viewport, theme, label) {
+async function matrix({ base, clock }, viewport, theme, label) {
   const mobile = viewport.width < 1024;
   const context = await browser.newContext({
     viewport,
@@ -112,6 +112,7 @@ async function matrix({ base }, viewport, theme, label) {
   });
   const page = await context.newPage();
   observe(page, base);
+  await page.clock.setFixedTime(clock());
   await installAccessibilityChecks(page);
   const button = (name) => page.getByRole('button', { name, exact: true }).first();
   const click = (name) => button(name).click();

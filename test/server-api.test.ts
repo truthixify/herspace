@@ -50,7 +50,11 @@ async function request(path: string, body?: object, method = body ? 'POST' : 'GE
   const multipart = body instanceof FormData;
   const res = await fetch(origin + '/api/' + path, {
     method,
-    headers: { cookie, ...(body && !multipart ? { 'content-type': 'application/json' } : {}) },
+    headers: {
+      cookie,
+      'x-herspace-client': 'web-0.1',
+      ...(body && !multipart ? { 'content-type': 'application/json' } : {}),
+    },
     body: multipart ? body : body ? JSON.stringify(body) : undefined,
   });
   const next = res.headers.get('set-cookie');

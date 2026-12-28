@@ -1,7 +1,8 @@
+import { useWrite } from '../hooks/useWrite';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { Check, Play } from 'lucide-react';
-import { api, errorMessage, type Activity, type ReliefSession, type State } from '../api';
+import { errorMessage, type Activity, type ReliefSession, type State } from '../api';
 import { useCalmMotion } from '../motion';
 import { PainScale } from './CheckIn';
 import { Sheet } from './Sheet';
@@ -71,6 +72,7 @@ interface Props {
   close: () => void;
 }
 export function ActivityTimer({ activity, data, refresh, close }: Props) {
+  const write = useWrite(data);
   const [session, setSession] = useState(() =>
     data.recentSessions.find((s) => !s.completed_at && s.activity_id === activity.id),
   );
@@ -105,7 +107,7 @@ export function ActivityTimer({ activity, data, refresh, close }: Props) {
     setPending(true);
     setError('');
     try {
-      const response = await api<{ session: ReliefSession }>('relief/sessions', {
+      const response = await write<{ session: ReliefSession }>('relief/sessions', {
         action: 'start',
         activity_id: activity.id,
         pain_before: pain,
@@ -126,7 +128,7 @@ export function ActivityTimer({ activity, data, refresh, close }: Props) {
     setPending(true);
     setError('');
     try {
-      const response = await api<Result>('relief/sessions', {
+      const response = await write<Result>('relief/sessions', {
         action: 'complete',
         id: session.id,
         pain_after: pain,

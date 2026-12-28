@@ -14,7 +14,9 @@ export function contextFor(
   const scope = { profile_id: profile.id };
   const cycle = calculateCycle(profile, store.periods.list(scope), date);
   const pregnancy = profile.mode === 'pregnancy' ? calculatePregnancy(profile, date) : null;
-  const logs = store.logs.list({ ...scope, log_date: date });
+  const logs = store.logs
+    .list({ ...scope, log_date: date })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
   const todayLog =
     logs.find(
       (log) =>

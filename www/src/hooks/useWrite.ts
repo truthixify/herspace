@@ -1,0 +1,31 @@
+import { createContext, useContext } from 'react';
+import { api, ApiFailure, type State } from '../api';
+import type { Capture } from '../../../src/server/receipts';
+
+export const Writes = createContext<Map<string, Capture> | null>(null);
+
+export function useWrite(data: State) {
+  const outstanding = useContext(Writes);
+  return async function write<T>(path: string, payload: object): Promise<T> {
+    if (!outstanding) throw new Error('Reopen your space before saving.');
+    const key = JSON.stringify([data.profile.id, path, payload]);
+    const capture = outstanding.get(key) ?? {
+      clientEventId: crypto.randomUUID(),
+      occurredAt: new Date().toISOString(),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      origin: 'web' as const,
+    };
+    outstanding.set(key, capture);
+    try {
+      const result = await api<T>(path, { ...payload, ...capture }, 'POST', {
+        'Idempotency-Key': capture.clientEventId,
+      });
+      outstanding.delete(key);
+      return result;
+    } catch (error) {
+      if (error instanceof ApiFailure && [400, 403, 413, 415, 422].includes(error.status))
+        outstanding.delete(key);
+      throw error;
+    }
+  };
+}

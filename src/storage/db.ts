@@ -1,8 +1,9 @@
+import { registerLocalDate, createSourceSchema } from './source-schema.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const initialSchema = `
+export const initialSchema = `
 CREATE TABLE profile (
   id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
@@ -144,9 +145,10 @@ export function openDatabase(path: string): DatabaseSync {
     db.exec(
       'PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;',
     );
+    registerLocalDate(db);
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version > 3)
+      if (typeof version !== 'number' || version > 4)
         throw new Error('Unsupported database schema version');
       if (version === 0) db.exec(initialSchema);
       if (version < 2) db.exec(consentSchema);
@@ -154,7 +156,8 @@ export function openDatabase(path: string): DatabaseSync {
         db.exec(
           'CREATE TABLE provider_accounts (provider TEXT PRIMARY KEY, account_digest TEXT NOT NULL) STRICT',
         );
-      db.exec('PRAGMA user_version = 3');
+      if (version < 4) createSourceSchema(db);
+      db.exec('PRAGMA user_version = 4');
     });
     return db;
   } catch (error) {

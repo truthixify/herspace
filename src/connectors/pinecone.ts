@@ -142,6 +142,44 @@ export class PineconeMemoryClient {
     }
     this.gateway.consent?.remember(memory.id, memory.document);
   }
+  async hasRevision(profileId: string, id: string, revision: number) {
+    this.gateway.consent?.require('memory');
+    const namespace = namespaceFor(this.ownerNamespace ?? profileId);
+    const preview = () => {
+      const item = this.local.get(namespace)?.get(id);
+      const metadata = item ? { revision: item.metadata.revision } : undefined;
+      return Response.json({
+        namespace,
+        documents: metadata ? { [id]: metadata } : {},
+        vectors: metadata ? { [id]: { metadata } } : {},
+      });
+    };
+    const response = this.useVectors
+      ? requireSuccess(
+          'pinecone',
+          await this.gateway.request({
+            provider: 'pinecone',
+            method: 'GET',
+            path: this.prefix + '/vectors/fetch?' + new URLSearchParams({ ids: id, namespace }),
+            headers: { 'X-Pinecone-Api-Version': '2025-10' },
+            preview,
+          }),
+        )
+      : await this.post(
+          this.prefix + '/namespaces/' + namespace + '/documents/fetch',
+          { ids: [id], include_fields: ['revision'] },
+          preview,
+        );
+    const meta = z.object({ revision: z.number().int().positive() });
+    const json: unknown = await response.json();
+    const expected = z.object({ namespace: z.literal(namespace).optional() });
+    const found = this.useVectors
+      ? expected.extend({ vectors: z.record(z.string(), z.object({ metadata: meta })) }).parse(json)
+          .vectors[id]?.metadata
+      : expected.extend({ documents: z.record(z.string(), meta) }).parse(json).documents[id];
+    if (found && found.revision > revision) throw new Error('The remote source is newer.');
+    return found?.revision === revision;
+  }
   async recallMemories({
     profileId,
     queryText,

@@ -62,6 +62,7 @@ export class Client {
         origin: this.base(),
         cookie: this.cookie,
         'x-herspace-request': '1',
+        'x-herspace-client': 'web-0.1',
         'x-herspace-verification': this.proof,
         'x-herspace-scope': this.scope,
         ...(form ? {} : { 'content-type': 'application/json' }),

@@ -1,4 +1,6 @@
 import { consentPurpose } from '../domain/consent.js';
+import { capturedWrite } from './receipts.js';
+import { drainMemory } from '../agent/jobs.js';
 import { cookie } from '../access/sessions.js';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -134,6 +136,16 @@ export function createApp(options: Options) {
     const scope = await runtime.forProfile(id);
     authority?.check();
     const { profile, now, box, memory } = scope;
+    const write = async <T>(
+      action: (
+        context: typeof scope,
+        data: unknown,
+        capture?: ReturnType<typeof capturedWrite>['capture'],
+      ) => T,
+    ) => {
+      const { data, capture } = capturedWrite(req, await readJson(), now);
+      return action(scope, data, capture);
+    };
     const purpose = path.match(/^\/api\/consents\/([^/]+)$/)?.[1];
     if (req.method === 'PUT' && purpose) {
       const body = z
@@ -153,9 +165,9 @@ export function createApp(options: Options) {
         return sendJson(res, state(updated, now));
       }
       case 'POST /api/periods':
-        return sendJson(res, savePeriod(scope, await readJson()));
+        return sendJson(res, await write(savePeriod));
       case 'POST /api/logs':
-        return sendJson(res, await saveLog(scope, await readJson()));
+        return sendJson(res, await write(saveLog));
       case 'POST /api/companion/chat': {
         const input = z
           .strictObject({
@@ -209,7 +221,7 @@ export function createApp(options: Options) {
         return sendJson(res, { activities });
       }
       case 'POST /api/relief/sessions':
-        return sendJson(res, await reliefSession(scope, await readJson()));
+        return sendJson(res, await write(reliefSession));
       case 'GET /api/vault/records': {
         const recordId = searchParams.get('id');
         if (recordId !== null) {
@@ -293,7 +305,12 @@ export function createApp(options: Options) {
       default: {
         const match = path.match(/^\/api\/reminders\/([^/]+)\/ack$/);
         if (req.method === 'POST' && match)
-          return sendJson(res, acknowledge(scope, decodeURIComponent(match[1]!), await readJson()));
+          return sendJson(
+            res,
+            await write((context, data, capture) =>
+              acknowledge(context, decodeURIComponent(match[1]!), data, capture),
+            ),
+          );
         throw new HTTPError(404, 'Unknown route.');
       }
     }
@@ -302,8 +319,22 @@ export function createApp(options: Options) {
     consent.run(() => route(req, res)).catch((error) => sendError(res, error));
   const server = createServer(handle);
   const timer = setInterval(() => {
-    for (const id of demo ? ['amara', 'nadia'] : ['owner'])
+    const profiles = demo ? (['amara', 'nadia'] as const) : (['owner'] as const);
+    for (const id of profiles) {
       runSchedulerTick(clock(), db, events, id);
+      if (
+        store.profiles.get(id) &&
+        db
+          .prepare(
+            "SELECT 1 FROM provider_jobs WHERE profile_id=? AND status IN ('pending','sending','uncertain','retry') LIMIT 1",
+          )
+          .get(id)
+      ) {
+        void consent
+          .run(async () => drainMemory(await runtime.forProfile(id)))
+          .catch(() => consent.report('pinecone', false));
+      }
+    }
   }, 60000);
   timer.unref();
   async function close() {

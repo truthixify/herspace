@@ -1,3 +1,4 @@
+import { useWrite } from '../hooks/useWrite';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
@@ -11,7 +12,7 @@ import {
   CalendarDays,
   Leaf,
 } from 'lucide-react';
-import { api, errorMessage, shortDate, type State, type Activity } from '../api';
+import { errorMessage, shortDate, type State, type Activity } from '../api';
 import { CycleRing } from '../components/CycleRing';
 import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
@@ -27,6 +28,7 @@ interface Props {
   vault: () => void;
 }
 export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, draft }: Props) {
+  const write = useWrite(data);
   const [dialog, setDialog] = useState<'dates'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -45,7 +47,7 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, 
     setBusy(true);
     setError('');
     try {
-      await api(path, body);
+      await write(path, body);
       await refresh();
       setDialog(undefined);
     } catch (error) {

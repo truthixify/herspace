@@ -188,6 +188,11 @@ export class ConsentLedger {
     const dependency = policies[purpose].requires;
     return dependency && !this.grant(dependency) ? 0 : current;
   }
+  atCapture(purpose: Purpose, occurredAt: string) {
+    const grant = this.grant(purpose);
+    if (this.demonstration) return grant;
+    return grant && String(this.latest(purpose)?.effective_at) <= occurredAt ? grant : 0;
+  }
   allows(purpose: Purpose): boolean {
     return !!this.grant(purpose);
   }
@@ -290,6 +295,13 @@ export class ConsentLedger {
       }
       record(purpose, granted);
       if (!granted) {
+        if (purpose === 'memory' || purpose === 'document-memory') {
+          this.db
+            .prepare(
+              "UPDATE provider_jobs SET status='cancelled',next_at=NULL WHERE destination='memory' AND status NOT IN ('complete','cancelled') AND (document_grant_id IS NOT NULL OR ?='memory')",
+            )
+            .run(purpose);
+        }
         for (const child of consentPurpose.options)
           if (policies[child].requires === purpose && this.latest(child)?.granted)
             record(child, false);

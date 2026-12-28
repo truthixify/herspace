@@ -55,7 +55,7 @@ export function schedulePainCheck(
   );
 }
 
-function planDay(now: Date, store: Store, profile: Profile) {
+function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
   const { date, time } = localTime(now, profile.timezone);
   const scope = { profile_id: profile.id };
   const timestamp = now.toISOString();
@@ -63,6 +63,15 @@ function planDay(now: Date, store: Store, profile: Profile) {
 
   for (const log of store.logs.list(scope)) {
     if ((log.pain_level ?? 0) < 6 || log.log_date < addDays(date, -1) || log.log_date > date)
+      continue;
+    const metadata = db
+      .prepare('SELECT received_at,time_zone FROM entry_sources WHERE source_id=? AND profile_id=?')
+      .get(log.id, profile.id);
+    if (
+      metadata &&
+      (Date.parse(String(metadata.received_at)) >= Date.parse(log.created_at) + 7200000 ||
+        localTime(new Date(log.created_at), String(metadata.time_zone)).date !== log.log_date)
+    )
       continue;
     const safety = evaluateClinicalSafety({
       mode: profile.mode,
@@ -165,7 +174,7 @@ export function runSchedulerTick(
   const due = transaction(db, () =>
     store.profiles
       .list(profileId ? { id: profileId } : {})
-      .flatMap((profile) => planDay(now, store, profile)),
+      .flatMap((profile) => planDay(now, store, profile, db)),
   );
   // Subscribers must only see reminders that survived the transaction.
   for (const reminder of due)

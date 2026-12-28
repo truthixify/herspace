@@ -14,23 +14,40 @@ export type Inspection = ReturnType<typeof auditSpriteEnvironment> & {
   connector_traces: Trace[];
 };
 export type Tab = 'Today' | 'Friend' | 'Care' | 'Vault';
+export class ApiFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly reference?: string,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   url: string,
   body?: object,
   method = body ? 'POST' : 'GET',
+  headers: Record<string, string> = {},
 ): Promise<T> {
   const form = body instanceof FormData;
   const res = await fetch('/api/' + url, {
     method,
-    headers: body && !form ? { 'Content-Type': 'application/json' } : undefined,
+    headers: { ...headers, ...(body && !form ? { 'Content-Type': 'application/json' } : {}) },
     body: form ? body : body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
     const error: unknown = await res.json().catch(() => null);
-    throw new Error(
+    throw new ApiFailure(
+      res.status,
       error && typeof error === 'object' && 'error' in error && typeof error.error === 'string'
         ? error.error
         : 'Please try again.',
+      error &&
+        typeof error === 'object' &&
+        'reference' in error &&
+        typeof error.reference === 'string'
+        ? error.reference
+        : undefined,
     );
   }
   return res.json();

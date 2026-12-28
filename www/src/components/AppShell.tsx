@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Writes } from '../hooks/useWrite';
+import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -40,6 +41,10 @@ const personas = [
 
 export function AppShell() {
   const [data, setData] = useState<State>();
+  const outstanding = useMemo(
+    () => new Map<string, import('../../../src/server/receipts').Capture>(),
+    [data?.profile.id],
+  );
   const [tab, setTab] = useState<Tab>('Today');
   const [activity, setActivity] = useState<Activity>();
   const [dark, setDark] = useState(() => readSetting('herspace-theme') === 'dark');
@@ -176,81 +181,83 @@ export function AppShell() {
               </button>
             </div>
           </header>
-          <main className="content" ref={content} aria-label={tab}>
-            {!data && <HelpButton label />}
-            {active && tab === 'Vault' && <div className="screen">{alert}</div>}
-            {!active && notice}
-            {!data && !error && (
-              <div className="skeleton" role="status">
-                <span className="sr-only">Loading your space</span>
-                <div />
-                <div />
-                <div />
-              </div>
-            )}
-            {data && (
-              <>
-                {tab === 'Today' && (
-                  <TodayScreen
-                    data={data}
-                    refresh={refresh}
-                    alert={alert}
-                    checkIn={() => setChecking(true)}
-                    draft={draft}
-                    talk={() => navigate('Friend')}
-                    care={care}
-                    vault={() => navigate('Vault')}
-                  />
-                )}
-                {tab === 'Friend' && (
-                  <FriendScreen
-                    key={data.profile.id}
-                    data={data}
-                    refresh={refresh}
-                    care={care}
-                    alert={alert}
-                    warn={warn}
-                    checkIn={() => setChecking(true)}
-                  />
-                )}
-                {tab === 'Care' && alert && (
-                  <div className="screen">
-                    <h1>Care</h1>
-                    {alert}
-                  </div>
-                )}
-                {tab === 'Care' && !active && (
-                  <CareScreen
-                    key={data.profile.id}
-                    data={data}
-                    selected={activity}
-                    refresh={refresh}
-                  />
-                )}
-                {tab === 'Vault' && (
-                  <VaultScreen
-                    key={data.profile.id}
-                    data={data}
-                    choose={choose}
-                    refresh={refresh}
-                  />
-                )}
-              </>
-            )}
-            {active && notice}
-            {data && (
-              <CheckIn
-                key={data.profile.id}
-                open={checking}
-                data={data}
-                refresh={refresh}
-                warning={active}
-                warn={warn}
-                changed={setDraft}
-                close={() => setChecking(false)}
-              />
-            )}
-          </main>
+          <Writes.Provider value={outstanding}>
+            <main className="content" ref={content} aria-label={tab}>
+              {!data && <HelpButton label />}
+              {active && tab === 'Vault' && <div className="screen">{alert}</div>}
+              {!active && notice}
+              {!data && !error && (
+                <div className="skeleton" role="status">
+                  <span className="sr-only">Loading your space</span>
+                  <div />
+                  <div />
+                  <div />
+                </div>
+              )}
+              {data && (
+                <>
+                  {tab === 'Today' && (
+                    <TodayScreen
+                      data={data}
+                      refresh={refresh}
+                      alert={alert}
+                      checkIn={() => setChecking(true)}
+                      draft={draft}
+                      talk={() => navigate('Friend')}
+                      care={care}
+                      vault={() => navigate('Vault')}
+                    />
+                  )}
+                  {tab === 'Friend' && (
+                    <FriendScreen
+                      key={data.profile.id}
+                      data={data}
+                      refresh={refresh}
+                      care={care}
+                      alert={alert}
+                      warn={warn}
+                      checkIn={() => setChecking(true)}
+                    />
+                  )}
+                  {tab === 'Care' && alert && (
+                    <div className="screen">
+                      <h1>Care</h1>
+                      {alert}
+                    </div>
+                  )}
+                  {tab === 'Care' && !active && (
+                    <CareScreen
+                      key={data.profile.id}
+                      data={data}
+                      selected={activity}
+                      refresh={refresh}
+                    />
+                  )}
+                  {tab === 'Vault' && (
+                    <VaultScreen
+                      key={data.profile.id}
+                      data={data}
+                      choose={choose}
+                      refresh={refresh}
+                    />
+                  )}
+                </>
+              )}
+              {active && notice}
+              {data && (
+                <CheckIn
+                  key={data.profile.id}
+                  open={checking}
+                  data={data}
+                  refresh={refresh}
+                  warning={active}
+                  warn={warn}
+                  changed={setDraft}
+                  close={() => setChecking(false)}
+                />
+              )}
+            </main>
+          </Writes.Provider>
           <div aria-live="polite" aria-atomic="true" className="toast-region">
             {!active && (feed.message || feed.reminder) && (
               <motion.div

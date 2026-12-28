@@ -1,3 +1,4 @@
+import { useWrite } from '../hooks/useWrite';
 import { useState, type FormEvent } from 'react';
 import { PencilLine, Plus, Sprout } from 'lucide-react';
 import { api, shortDate, type State, type Profile, errorMessage } from '../api';
@@ -159,6 +160,7 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
 }
 
 export function ModeSettings({ data, refresh }: Props) {
+  const write = useWrite(data);
   const { profile, pregnancy } = data;
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -190,7 +192,7 @@ export function ModeSettings({ data, refresh }: Props) {
     setSaving(true);
     setError('');
     try {
-      await api('logs', { fetal_kicks: 1 });
+      await write('logs', { fetal_kicks: 1 });
       await refresh();
     } catch (e) {
       setError(errorMessage(e));

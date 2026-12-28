@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-export async function checkSafety(browser, directory, { base, store }, denied = false) {
+export async function checkSafety(browser, directory, { base, store, clock }, denied = false) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     isMobile: true,
@@ -9,6 +9,7 @@ export async function checkSafety(browser, directory, { base, store }, denied = 
     reducedMotion: 'reduce',
   });
   const page = await context.newPage();
+  await page.clock.setFixedTime(clock());
   page.setDefaultTimeout(5500);
   const exceptions = [];
   page.on('pageerror', (error) => exceptions.push(error.message));
@@ -58,6 +59,8 @@ export async function checkSafety(browser, directory, { base, store }, denied = 
       .fill('fictional note for private retry');
     const failed = page.waitForEvent('requestfailed', (req) => req.url().endsWith('/api/logs'));
     await click('Save check-in');
+    const attempted = (await failed).postDataJSON();
+    assert.equal(attempted.clientEventId, (await failed).headers()['idempotency-key']);
     assert.match((await failed).failure().errorText, /INTERNET_DISCONNECTED/);
     await dialog.getByText(/Check-in unsaved/).waitFor();
     assert.ok(await warning.isVisible());
@@ -92,6 +95,8 @@ export async function checkSafety(browser, directory, { base, store }, denied = 
     const saved = page.waitForResponse((res) => res.url().endsWith('/api/logs'));
     await click('Retry save');
     const result = await (await saved).json();
+    assert.deepEqual((await saved).request().postDataJSON(), attempted);
+    assert.equal(result.receipt.clientEventId, attempted.clientEventId);
     assert.equal(result.safetyLevel, 'urgent');
     assert.equal(result.memorySynced, false);
     assert.equal(count(), before + 1);
