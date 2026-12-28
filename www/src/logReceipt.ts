@@ -3,14 +3,34 @@ import { localTime } from '../../src/domain/dates.js';
 import { guidanceKeys } from '../../src/domain/safety-rules.js';
 import type { Capture } from '../../src/server/receipts.js';
 const level = z.enum(['normal', 'caution', 'urgent']);
-const ack = z.object({
-  receipt: z.object({
-    clientEventId: z.string(),
-    entryId: z.string().min(1),
-    receivedAt: z.iso.datetime(),
-    revision: z.int().positive(),
-    replayed: z.boolean(),
+export const receiptSchema = z.object({
+  clientEventId: z.string(),
+  entryId: z.string().min(1),
+  receivedAt: z.iso.datetime(),
+  revision: z.int().positive(),
+  replayed: z.boolean(),
+});
+const periodAck = z.object({
+  receipt: receiptSchema,
+  period: z.object({
+    id: z.string().min(1),
+    start_date: z.iso.date(),
+    created_at: z.iso.datetime(),
   }),
+});
+export function confirmedPeriod(value: unknown, capture: Capture, payload: object) {
+  const result = periodAck.safeParse(value);
+  if (!result.success || !('start_date' in payload)) return false;
+  const { receipt, period } = result.data;
+  return (
+    receipt.clientEventId === capture.clientEventId &&
+    receipt.entryId === period.id &&
+    period.start_date === payload.start_date &&
+    period.created_at === capture.occurredAt
+  );
+}
+const ack = z.object({
+  receipt: receiptSchema,
   log: z.object({ id: z.string().min(1), created_at: z.iso.datetime(), log_date: z.iso.date() }),
   safetyLevel: level,
   memoryStatus: z.enum([

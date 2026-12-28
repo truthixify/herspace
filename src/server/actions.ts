@@ -5,9 +5,10 @@ import {
   observationLabel,
   hasObservation,
 } from '../domain/check-in.js';
+import { periodSafety } from '../domain/period.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { transaction } from '../storage/db.js';
-import { trackingFor, sourceMatches } from '../storage/episodes.js';
+import { trackingFor, sourceMatches, reconcilePeriodReminders } from '../storage/episodes.js';
 import { updatePreviewTracking, verifyEpisode } from './pregnancies.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
@@ -49,7 +50,7 @@ export function changeProfile(scope: Scope, body: unknown) {
   const patch = patchSchema.parse(body);
   const updated = { ...profile, ...patch, updated_at: now.toISOString() };
   const { date } = localTime(now, updated.timezone);
-  if (updated.last_period_start && updated.last_period_start > date)
+  if (patch.last_period_start && patch.last_period_start > date)
     throw new HTTPError(400, 'Check the period start date.');
   if (patch.lmp_date && patch.due_date === undefined) updated.due_date = null;
   const change =
@@ -62,10 +63,18 @@ export function changeProfile(scope: Scope, body: unknown) {
     if (!pregnancy || pregnancy.gestationalDays > 300)
       throw new HTTPError(400, 'Enter a current last period or due date.');
   }
+  const timelineChanged =
+    !change &&
+    (updated.timezone !== profile.timezone ||
+      updated.last_period_start !== profile.last_period_start ||
+      updated.average_cycle_length !== profile.average_cycle_length ||
+      updated.average_period_length !== profile.average_period_length);
   transaction(db, () => {
     if (globalThis.__HERSPACE_DEV__ && change) updatePreviewTracking(scope, updated);
     store.profiles.update(profile.id, updated);
+    if (timelineChanged) reconcilePeriodReminders(store, profile.id, now);
   });
+  if (timelineChanged) events.emit({ type: 'history_changed', profileId: profile.id });
   if (change) events.emit({ type: 'tracking_changed', profileId: profile.id });
   if (globalThis.__HERSPACE_DEV__ && updated.mode !== profile.mode)
     void access.audit('mode.switched', now).catch(() => undefined);
@@ -80,13 +89,21 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
   const { store, profile, now } = context;
   const data = periodSchema.parse(body);
   if (capture?.episodeId) throw new HTTPError(409, 'Period dates belong to cycle history.');
-  const today = localTime(now, profile.timezone).date;
+  const today = localTime(
+    new Date(capture?.occurredAt ?? now),
+    capture?.timeZone ?? profile.timezone,
+  ).date;
   if (
     data.start_date > today ||
     (data.end_date && (data.end_date < data.start_date || data.end_date > today))
   )
     throw new HTTPError(400, 'Check the period dates.');
   const scope = { profile_id: profile.id };
+  const safety = periodSafety(
+    data.flow_intensity,
+    data.notes,
+    trackingFor(store, profile, localTime(now, profile.timezone).date).currentOrRecentPregnancy,
+  );
   const existing = store.periods.list({ ...scope, start_date: data.start_date })[0];
   const { value: period, receipt } = oncePerEvent(
     context,
@@ -100,18 +117,27 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
         ...data,
         ...scope,
         id: randomUUID(),
-        created_at: now.toISOString(),
+        created_at: capture?.occurredAt ?? now.toISOString(),
       });
       if (!profile.last_period_start || profile.last_period_start < data.start_date)
         store.profiles.update(profile.id, {
           last_period_start: data.start_date,
           updated_at: now.toISOString(),
         });
+      if (!context.consent.demonstration) requireReading(context.db, profile.id, safety);
+      reconcilePeriodReminders(store, profile.id, now);
       return { id: period.id, value: period };
     },
     (id) => store.periods.get(id),
   );
-  return { period, receipt, cycle: contextFor(store, store.profiles.get(profile.id)!, now).cycle };
+  if (!receipt.replayed) context.events.emit({ type: 'history_changed', profileId: profile.id });
+  if (!receipt.replayed && safety.level === 'urgent') alertUrgent(context, profile.id, safety);
+  return {
+    period,
+    receipt,
+    safety,
+    cycle: contextFor(store, store.profiles.get(profile.id)!, now).cycle,
+  };
 }
 
 const logSchema = schemas.daily_logs

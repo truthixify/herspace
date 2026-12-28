@@ -105,6 +105,8 @@ A check-in, movement, period, care action or reminder response carries a stable 
 
 A new check-in starts blank. You can record zero, leave a question unanswered or use **Prefer not to say** for specific questions. The ring opens optional date entry. **History** shows each check-in separately with its capture time, even if you add several on the same day. If a receipt is missing, keep the same details and retry to recover the original entry.
 
+Open **History → Calendar** to see recorded days, estimates and planned reminders. Select a day to add an observation. Changes retain the recorded time zone. If two devices disagree, compare both versions, then review your edited fields on the latest version. You can reopen a conflicting draft until you close History. Prior versions are available for review while the entry exists.
+
 A web check-in remains in memory when you close the sheet. Resume and retry it before reloading or leaving. Only an alert marker and an opaque acknowledgement ID are kept in tab storage when available. A failed voice request cannot assess the recording. See [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/).
 
 - Cycle estimates use the intervals between up to six recent period starts. Dates can shift. Do not rely on this calendar for contraception. See [Johns Hopkins Medicine on the fertile window](https://www.hopkinsmedicine.org/health/wellness-and-prevention/calculating-your-monthly-fertility-window).

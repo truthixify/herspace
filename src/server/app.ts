@@ -439,7 +439,7 @@ export function createApp(options: Options) {
                 .get(id, entryId)?.kind,
             )
           : edit[1]!;
-      return sendJson(res, historyEntry(scope, kind, entryId));
+      return sendJson(res, historyEntry(scope, kind, entryId, searchParams.get('version')));
     }
     if (edit && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const body = await readJson();

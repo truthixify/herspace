@@ -1,4 +1,7 @@
 import { processing } from '../logReceipt';
+import { periodSafety } from '../../../src/domain/period';
+import { localTime } from '../../../src/domain/dates';
+import { EstimateBasis } from '../components/TimelineDetails';
 import { History } from '../components/History';
 import { timeLabel } from '../access/Account';
 import { useWrite } from '../hooks/useWrite';
@@ -26,7 +29,7 @@ interface Props {
   warn: (s: Safety) => void;
   warning?: string;
   alert?: ReactNode;
-  checkIn: () => void;
+  checkIn: (date?: string) => void;
   draft: boolean;
   refresh: () => Promise<void>;
   talk: () => void;
@@ -47,6 +50,8 @@ export function TodayScreen({
   draft,
 }: Props) {
   const write = useWrite(data);
+  const [periodDay, selectPeriod] = useState<string>();
+  const localDate = localTime(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone).date;
   const [dialog, setDialog] = useState<'dates' | 'history'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -92,18 +97,31 @@ export function TodayScreen({
       setBusy(false);
     }
   }
+  function assessPeriod(element: HTMLFormElement) {
+    const form = new FormData(element);
+    warn(
+      periodSafety(
+        String(form.get('flow') ?? ''),
+        String(form.get('periodNotes') ?? ''),
+        data.currentOrRecentPregnancy,
+      ),
+    );
+  }
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    assessPeriod(event.currentTarget);
     const form = new FormData(event.currentTarget);
     void submit('periods', {
       start_date: form.get('date'),
       end_date: form.get('end') || null,
       flow_intensity: form.get('flow'),
+      notes: form.get('periodNotes'),
     });
   }
   const close = () => {
     setDialog(undefined);
     setError('');
+    selectPeriod(undefined);
   };
   const ReminderIcon = reminder?.kind === 'hydration' ? Droplets : Leaf;
   return (
@@ -125,12 +143,16 @@ export function TodayScreen({
         <div className="ring-stage">
           <CycleRing
             data={data}
-            open={() => (data.trackingPrompt ? vault() : setDialog('dates'))}
+            open={() => {
+              selectPeriod(undefined);
+              if (data.trackingPrompt) vault();
+              else setDialog('dates');
+            }}
           />
         </div>
       )}
       <div className="action-pair">
-        <button type="button" className="primary" onClick={checkIn}>
+        <button type="button" className="primary" onClick={() => checkIn()}>
           <Plus size={19} />
           {draft ? 'Resume check-in' : 'Quick check-in'}
         </button>
@@ -162,6 +184,17 @@ export function TodayScreen({
       )}
       {dialog === 'history' && (
         <History
+          add={(day) => {
+            if (draft) {
+              checkIn();
+              return;
+            }
+            checkIn(day);
+          }}
+          period={(day) => {
+            selectPeriod(day);
+            setDialog('dates');
+          }}
           data={data}
           close={close}
           warning={warning}
@@ -269,7 +302,11 @@ export function TodayScreen({
               </button>
             </div>
           ) : (
-            <form className="form-stack" onSubmit={save}>
+            <form
+              className="form-stack"
+              onInvalidCapture={(event) => assessPeriod(event.currentTarget)}
+              onSubmit={save}
+            >
               {cycle && (
                 <>
                   <p>{cycle.guidance}</p>
@@ -283,37 +320,53 @@ export function TodayScreen({
                       <dd>{shortDate(cycle.nextPeriodDate, true)}</dd>
                     </div>
                     <div>
-                      <dt>Fertile window</dt>
+                      <dt>Estimated fertile window</dt>
                       <dd>
                         {shortDate(cycle.fertileWindow.start)} –{' '}
                         {shortDate(cycle.fertileWindow.end)}
                       </dd>
                     </div>
                   </dl>
-                  <p className="muted">
-                    Estimates use up to six period starts, or your preferred length if there’s only
-                    one. Calendar estimates can shift. Don’t use them as contraception.
-                  </p>
+                  <EstimateBasis cycle={cycle} />
                 </>
               )}
               <h3>Log a period</h3>
               <label>
                 First day
-                <input name="date" type="date" required defaultValue={data.date} max={data.date} />
+                <input
+                  name="date"
+                  type="date"
+                  required
+                  defaultValue={periodDay ?? localDate}
+                  max={localDate}
+                />
               </label>
               <label>
                 Last day, if it’s ended
-                <input name="end" type="date" max={data.date} />
+                <input name="end" type="date" max={localDate} />
               </label>
               <label>
                 Flow
-                <select name="flow" defaultValue="medium">
+                <select
+                  name="flow"
+                  aria-label="Flow"
+                  defaultValue=""
+                  required
+                  onChange={(event) => {
+                    if (event.currentTarget.form) assessPeriod(event.currentTarget.form);
+                  }}
+                >
+                  <option value="">Choose flow</option>
                   {['spotting', 'light', 'medium', 'heavy'].map((f) => (
                     <option key={f} value={f}>
                       {f[0]!.toUpperCase() + f.slice(1)}
                     </option>
                   ))}
                 </select>
+              </label>
+              <label>
+                Period notes
+                <textarea name="periodNotes" maxLength={4000} rows={2} />
               </label>
               {error && <p role="alert">{error}</p>}
               <button className="primary" disabled={busy}>

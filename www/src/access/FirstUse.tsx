@@ -1,4 +1,6 @@
 import type { OwnerSession } from '../../../src/managed/capabilities';
+import { periodSafety } from '../../../src/domain/period';
+import { Urgent } from '../components/Urgent';
 import { validateSpace } from './session';
 import { phone } from '../native/runtime';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
@@ -19,6 +21,7 @@ export function FirstUse({
   const [error, report] = useState('');
   const [goal, choose] = useState('');
   const [declineSharing, setDeclineSharing] = useState(false);
+  const [flowWarning, warn] = useState<string>();
   const [period, changePeriod] = useState('');
   const [dateKind, setDateKind] = useState('dueDate');
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -161,7 +164,15 @@ export function FirstUse({
               {period && (
                 <label>
                   Flow on that day
-                  <select name="flow" defaultValue="" required>
+                  <select
+                    name="flow"
+                    defaultValue=""
+                    required
+                    onChange={(event) => {
+                      const assessment = periodSafety(event.currentTarget.value, '', false);
+                      if (assessment.level === 'urgent') warn(assessment.bannerBody);
+                    }}
+                  >
                     <option value="">Select the reported flow</option>
                     <option value="spotting">Spotting</option>
                     <option value="light">Light</option>
@@ -172,6 +183,7 @@ export function FirstUse({
               )}
             </>
           )}
+          {flowWarning && <Urgent message={flowWarning} />}
           {goal === 'pregnancy' && (
             <>
               <label>

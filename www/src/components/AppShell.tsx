@@ -104,6 +104,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     saving: reading,
     status: readingStatus,
   } = useSafetyNotice(data, refresh);
+  const [selectedDay, selectDay] = useState<string>();
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
   const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn);
@@ -261,7 +262,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                       connected={feed.connected}
                       refresh={refresh}
                       alert={alert}
-                      checkIn={() => setChecking(true)}
+                      checkIn={(day) => {
+                        selectDay(day);
+                        setChecking(true);
+                      }}
                       draft={draft}
                       talk={() => navigate('Friend')}
                       care={care}
@@ -314,12 +318,16 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <CheckIn
                   key={data.profile.id}
                   open={checking}
+                  selectedDay={selectedDay}
                   data={data}
                   refresh={refresh}
                   warning={active}
                   warn={warn}
                   changed={setDraft}
-                  close={() => setChecking(false)}
+                  close={() => {
+                    setChecking(false);
+                    selectDay(undefined);
+                  }}
                 />
               )}
             </main>

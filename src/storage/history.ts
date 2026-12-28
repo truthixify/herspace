@@ -132,10 +132,6 @@ export function retireRevision(
     owner,
     owner + ':relief_checkin:' + id,
   );
-  if (source.kind === 'period')
-    db.prepare(
-      "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND kind='period_upcoming'",
-    ).run(owner);
   db.prepare(
     `UPDATE conversations SET cited_memory_ids_json='[]',cited_record_ids_json='[]',suggested_activities_json='[]',
       reply_text=CASE WHEN safety_level='urgent' THEN reply_text ELSE 'A source for this reply changed. Ask again to use your current entries.' END

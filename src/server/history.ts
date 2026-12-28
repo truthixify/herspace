@@ -5,12 +5,13 @@ import {
   observationLabel,
   hasObservation,
 } from '../domain/check-in.js';
+import { periodSafety } from '../domain/period.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { sharedSources, type RemovalLedger } from '../access/removals.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { localTime } from '../domain/dates.js';
-import { sourceMatches, trackingFor } from '../storage/episodes.js';
+import { sourceMatches, trackingFor, reconcilePeriodReminders } from '../storage/episodes.js';
 import { transaction } from '../storage/db.js';
 import {
   findSource,
@@ -31,6 +32,7 @@ import { HTTPError } from './http.js';
 
 type Scope = JobContext & { events: EventBus };
 const filters = z.strictObject({
+  on: z.iso.date().optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
   kind: kinds.optional(),
@@ -70,8 +72,7 @@ function readSource(store: Store, source: Source) {
       return store.records.get(id);
   }
 }
-function item(store: Store, source: Source) {
-  const row = readSource(store, source);
+function item(store: Store, source: Source, row = readSource(store, source)) {
   if (!row || row.profile_id !== source.profile_id) throw new HTTPError(404, 'Entry unavailable.');
   const value = 'record_kind' in row ? recordView(store, row) : row;
   const report = 'record_kind' in value ? value : null;
@@ -115,8 +116,44 @@ export function historyEntry(
   scope: Pick<Scope, 'db' | 'store' | 'profile'>,
   kind: string,
   id: string,
+  version?: string | null,
 ) {
-  return item(scope.store, sourceFor(scope, kind, id));
+  const source = sourceFor(scope, kind, id);
+  if (version == null) return item(scope.store, source);
+  if (!/^[1-9][0-9]{0,8}$/.test(version)) throw new HTTPError(422, 'Choose a recorded version.');
+  const revision = Number(version);
+  if (revision === source.revision) return item(scope.store, source);
+  const record = scope.db
+    .prepare(
+      'SELECT snapshot_json FROM entry_versions WHERE profile_id=? AND source_id=? AND revision=?',
+    )
+    .get(scope.profile.id, id, revision);
+  if (
+    !record ||
+    revision > source.revision ||
+    !['period', 'log', 'movement', 'care'].includes(kind)
+  )
+    throw new HTTPError(404, 'Version unavailable.');
+  const prior = z
+    .object({ source: sourceSchema, value: z.unknown() })
+    .parse(JSON.parse(String(record.snapshot_json)));
+  if (
+    prior.source.profile_id !== scope.profile.id ||
+    prior.source.source_id !== id ||
+    prior.source.kind !== kind ||
+    prior.source.revision !== revision
+  )
+    throw new HTTPError(404, 'Version unavailable.');
+  const schema =
+    kind === 'period'
+      ? schemas.cycle_periods
+      : kind === 'care'
+        ? schemas.relief_sessions
+        : schemas.daily_logs;
+  const row = schema.parse(prior.value);
+  if (row.id !== id || row.profile_id !== scope.profile.id)
+    throw new HTTPError(404, 'Version unavailable.');
+  return item(scope.store, prior.source, row);
 }
 export function history(
   { db, store, profile }: Pick<Scope, 'db' | 'store' | 'profile'>,
@@ -174,6 +211,10 @@ export function history(
     )
     .all(...params)
     .map((r) => ({ date: String(r.date), count: Number(r.count) }));
+  if (range.on) {
+    clauses.push('local_date=?');
+    params.push(range.on);
+  }
   if (position) {
     clauses.push('(local_date,occurred_at,source_id)<(?,?,?)');
     params.push(position.date, position.time, position.id);
@@ -245,6 +286,7 @@ function refreshLastPeriod({ store, profile, now }: RemovalScope, original: stri
     last_period_start: latest.sort().at(-1) ?? null,
     updated_at: now.toISOString(),
   });
+  reconcilePeriodReminders(store, profile.id, now);
 }
 function removeSafetyNote(scope: RemovalScope, id: string) {
   const note = findSource(scope.db, scope.profile.id, 'checkin-' + id);
@@ -410,6 +452,12 @@ export async function changeHistory(
       )
         throw new HTTPError(409, 'There is already a period on this date.');
       localDate = updated.start_date;
+      safety = periodSafety(
+        updated.flow_intensity,
+        updated.notes,
+        trackingFor(store, profile, localTime(now, profile.timezone).date).currentOrRecentPregnancy,
+      );
+      if (!scope.consent.demonstration) requireReading(db, profile.id, safety);
       store.periods.update(id, updated);
       refreshLastPeriod(scope, existing.start_date);
     } else if ('log_date' in existing) {

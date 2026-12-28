@@ -14,23 +14,33 @@ const guidance = {
 export type Phase = keyof typeof guidance;
 type Period = Pick<Tables['cycle_periods'], 'start_date'>;
 
-export function averageCycleLength(periods: Period[], fallback: number) {
+function estimate(periods: Period[], fallback: number) {
   const starts = [...new Set(periods.map((p) => p.start_date))].sort().slice(-6);
   const intervals = starts.slice(1).map((end, i) => daysBetween(starts[i]!, end));
   const mean = intervals.length
     ? intervals.reduce((sum, n) => sum + n, 0) / intervals.length
     : fallback;
-  return Math.max(21, Math.min(45, Math.round(mean)));
+  const length = Math.max(21, Math.min(45, Math.round(mean)));
+  return {
+    length,
+    starts,
+    intervals,
+    limited: length !== Math.round(mean),
+    varies: new Set(intervals).size > 1,
+  };
+}
+export function averageCycleLength(periods: Period[], fallback: number) {
+  return estimate(periods, fallback).length;
 }
 
 export function calculateCycle(profile: Profile, periods: Period[], today: string) {
   const history = periods.filter((period) => period.start_date <= today);
-  const start = [...history.map((row) => row.start_date), profile.last_period_start]
-    .filter((date): date is string => date !== null && date <= today)
-    .sort()
-    .at(-1);
+  if (profile.last_period_start && profile.last_period_start <= today)
+    history.push({ start_date: profile.last_period_start });
+  const evidence = estimate(history, profile.average_cycle_length);
+  const start = evidence.starts.at(-1);
   if (!start) return null;
-  const cycleLength = averageCycleLength(history, profile.average_cycle_length);
+  const cycleLength = evidence.length;
   const cycleDay = daysBetween(start, today) + 1;
   const periodLength = profile.average_period_length;
   const ovulationDay = cycleLength - 14;
@@ -45,6 +55,7 @@ export function calculateCycle(profile: Profile, periods: Period[], today: strin
   const nextPeriodDate = addDays(start, cycleLength);
   const difference = daysBetween(today, nextPeriodDate);
   return {
+    evidence,
     cycleLength,
     cycleDay,
     periodLength,

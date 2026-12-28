@@ -13,7 +13,9 @@ import type { RemovalStatus } from '../../../src/access/removals';
 import { errorMessage, shortDate, useApi, type State, type Safety } from '../api';
 import { ReceiptChecker } from '../access/RemovalReceipt';
 import { DeleteEntry, entryLabels, entryLabel } from '../access/Removal';
-import { EntryFacts, Correction } from './Correction';
+import { localTime } from '../../../src/domain/dates';
+import { VersionReview, planned, changeSummary, EstimateBasis } from './TimelineDetails';
+import { EntryFacts, Correction, type DraftChanges } from './Correction';
 import { Sheet } from './Sheet';
 import '../styles/history.css';
 
@@ -23,7 +25,15 @@ function Calendar({
   selected,
   days,
   pick,
+  data,
+  current,
+  add,
+  period,
 }: {
+  data: State;
+  current: boolean;
+  add: (date: string) => void;
+  period: (date: string) => void;
   today: string;
   selected: string;
   days: Page['days'];
@@ -33,9 +43,16 @@ function Calendar({
   const first = new Date(month + '-01T12:00:00Z');
   const count = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   const byDay = new Map(days.map((day) => [day.date, day.count]));
+  const estimate = current ? data.cycle?.nextPeriodDate : undefined;
+  const plan = current ? planned(data.reminderSchedule) : [];
+  const dates = new Set(plan.map((row) => row.date));
+  const last = [today, days[0]?.date ?? '', plan.at(-1)?.date ?? '', estimate ?? ''].sort().at(-1)!;
+  const dayPlan = plan.filter((row) => row.date === selected);
+  const available = localTime(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone).date;
   function move(by: number) {
     first.setUTCMonth(first.getUTCMonth() + by);
     open(first.toISOString().slice(0, 7));
+    pick('');
   }
   return (
     <div className="history-calendar">
@@ -49,7 +66,7 @@ function Calendar({
         <button
           className="icon-btn"
           aria-label="Next month"
-          disabled={month >= today.slice(0, 7)}
+          disabled={month >= last.slice(0, 7)}
           onClick={() => move(1)}
         >
           <ChevronRight size={18} />
@@ -69,7 +86,16 @@ function Calendar({
             <button
               key={date}
               style={i ? undefined : { gridColumnStart: first.getUTCDay() + 1 }}
-              disabled={!n}
+              data-entry={n > 0 || undefined}
+              data-estimate={date === estimate || undefined}
+              data-planned={dates.has(date) || undefined}
+              aria-description={[
+                date === estimate ? 'Estimated period start' : '',
+                dates.has(date) ? 'Planned reminder' : '',
+                !n && date !== estimate && !dates.has(date) ? 'No information' : '',
+              ]
+                .filter(Boolean)
+                .join('. ')}
               aria-current={date === today ? 'date' : undefined}
               aria-label={shortDate(date, true) + ' · ' + n + (n === 1 ? ' entry' : ' entries')}
               aria-pressed={date === selected}
@@ -81,7 +107,39 @@ function Calendar({
           );
         })}
       </div>
-      <p className="muted">The number below a day counts matching entries.</p>
+      <small className="muted">
+        Numbers count matching entries.{' '}
+        {current &&
+          'A dashed outline marks the estimated period start. A dot marks a planned reminder.'}{' '}
+        A blank day means there’s no information for this view.
+      </small>
+      {selected && (
+        <section className="flow history-effect" aria-label="Selected day">
+          <h3>{shortDate(selected, true)}</h3>
+          {selected === estimate && <p>Estimated period start. The date can change.</p>}
+          {!byDay.has(selected) && <p>No matching observations recorded.</p>}
+          {dayPlan.map((row) => (
+            <p key={row.id}>
+              Planned · {row.label} · {row.time} {data.reminderSchedule.timeZone}
+            </p>
+          ))}
+          {current && selected <= available && (
+            <>
+              <button className="secondary" onClick={() => add(selected)}>
+                Check in for this day
+              </button>
+              {data.trackingStatus === 'cycle' && (
+                <button className="text-btn" onClick={() => period(selected)}>
+                  Add a period here
+                </button>
+              )}
+            </>
+          )}
+          {!current && (
+            <p>This timeline is in your history. New observations go in the current timeline.</p>
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -97,11 +155,29 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
             latest start on {shortDate(data.cycle.lastPeriodStart)} and an estimated{' '}
             {data.cycle.cycleLength}-day cycle.
           </p>
-          <small>
-            Dates can vary. These estimates can’t confirm ovulation or prevent pregnancy.
-          </small>
+          <EstimateBasis cycle={data.cycle} />
         </>
       )}
+      {!data.cycle && data.trackingStatus === 'cycle' && (
+        <small>No estimate yet. Add a period start when you know it.</small>
+      )}
+      <details className="calendar-info">
+        <summary>Upcoming reminders</summary>
+        <small>
+          Plan through{' '}
+          {shortDate(
+            localTime(new Date(data.reminderSchedule.through), data.reminderSchedule.timeZone).date,
+            true,
+          )}{' '}
+          · {data.reminderSchedule.timeZone}. Delivery depends on your device settings.
+        </small>
+        {planned(data.reminderSchedule).map((row) => (
+          <p key={row.id}>
+            {shortDate(row.date)} · {row.time} · {row.label}
+          </p>
+        ))}
+        {!data.reminderSchedule.items.length && <p>No reminders are planned in this window.</p>}
+      </details>
       {data.episode?.status === 'active' && (
         <p>
           {data.kicksToday} {data.kicksToday === 1 ? 'movement' : 'movements'} reported today
@@ -122,6 +198,8 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
   );
 }
 interface Options {
+  add: (date: string) => void;
+  period: (date: string) => void;
   data: State;
   close: () => void;
   vault: () => void;
@@ -129,7 +207,7 @@ interface Options {
   warn: (s: Safety) => void;
   warning?: string;
 }
-export function History({ data, close, vault, refresh, warn, warning }: Options) {
+export function History({ data, close, vault, refresh, warn, warning, add, period }: Options) {
   const api = useApi();
   const [calendar, toggle] = useState(false);
   const [kind, filter] = useState('');
@@ -140,6 +218,8 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
   const [error, report] = useState('');
   const [version, reload] = useState(0);
   const [item, choose] = useState<HistoryItem>();
+  const drafts = useRef(new Map<string, DraftChanges>());
+  const [changes, describe] = useState<string[]>([]);
   const [editing, edit] = useState(false);
   const [removing, remove] = useState(false);
   const [receipt, show] = useState<RemovalStatus>();
@@ -155,6 +235,7 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
   }
   function back() {
     choose(undefined);
+    describe([]);
     edit(false);
     remove(false);
     show(undefined);
@@ -170,10 +251,7 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
     const query = new URLSearchParams({ limit: '20' });
     if (kind) query.set('kind', kind);
     if (episode) query.set('episodeId', episode);
-    if (day) {
-      query.set('from', day);
-      query.set('to', day);
-    }
+    if (day) query.set('on', day);
     if (cursor) query.set('cursor', cursor);
     report('');
     set(undefined);
@@ -181,7 +259,7 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
       .then((value) => {
         if (!current) return;
         set(value);
-        if (!day) counts(value.days);
+        counts(value.days);
         remember(value.episodes);
       })
       .catch((e) => {
@@ -200,7 +278,10 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
       <div className="form-stack history-pane" ref={pane}>
         {notice && (
           <div className="access-note" role="status">
-            {notice}
+            <span>{notice}</span>
+            {changes.map((change, i) => (
+              <p key={i}>{change}</p>
+            ))}
           </div>
         )}
         {receipt ? (
@@ -208,17 +289,23 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
         ) : item ? (
           editing ? (
             <Correction
+              key={item.id + ':' + item.revision}
+              retained={drafts.current.get(item.id)}
               item={item}
               data={data}
               warn={warn}
               warning={warning}
               cancel={() => edit(false)}
-              latest={(value) => {
+              latest={(value, draft, merge) => {
+                drafts.current.set(value.id, draft);
                 choose(value);
-                edit(false);
-                say('Showing the saved version.');
+                edit(merge);
+                say(merge ? '' : 'Showing the saved version.');
               }}
-              done={(next, state) => {
+              done={(next, state, before) => {
+                drafts.current.delete(next.id);
+                describe(changeSummary(before, state));
+                if (day) select(next.localDate);
                 choose(next);
                 edit(false);
                 say(
@@ -272,6 +359,7 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
                 })}{' '}
                 · {item.timeZone} · Version {item.revision}
               </small>
+              <VersionReview key={item.revision} item={item} />
               <Effect data={data} vault={openVault} />
               {item.kind === 'report' ? (
                 <button className="secondary" onClick={openVault}>
@@ -287,7 +375,7 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
                     }}
                   >
                     <Pencil size={17} />
-                    Edit entry
+                    {drafts.current.has(item.id) ? 'Resume my changes' : 'Edit entry'}
                   </button>
                 )
               )}
@@ -362,6 +450,10 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
             )}
             {calendar && (
               <Calendar
+                data={data}
+                current={episode === '' || episode === (data.episodeId ?? 'cycle')}
+                add={add}
+                period={period}
                 today={data.date}
                 selected={day}
                 days={days}

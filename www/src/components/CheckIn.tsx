@@ -69,6 +69,7 @@ interface Props {
   warning?: string;
   open: boolean;
   changed: (unsaved: boolean) => void;
+  selectedDay?: string;
 }
 
 function fields(element: HTMLFormElement, pain: number | null) {
@@ -89,7 +90,16 @@ function fields(element: HTMLFormElement, pain: number | null) {
   };
 }
 
-export function CheckIn({ data, close, refresh, warn, warning, open, changed }: Props) {
+export function CheckIn({
+  data,
+  close,
+  refresh,
+  warn,
+  warning,
+  open,
+  changed,
+  selectedDay,
+}: Props) {
   const saveLog = useLog(data);
   const draft = useRef<ReturnType<typeof fields> | undefined>(undefined);
   const draftEpisode = useRef<string | null | undefined>(undefined);
@@ -265,7 +275,7 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
                 <input
                   name="recordedDay"
                   type="date"
-                  defaultValue={saved?.log_date ?? today}
+                  defaultValue={saved?.log_date ?? selectedDay ?? today}
                   max={today}
                   required
                 />

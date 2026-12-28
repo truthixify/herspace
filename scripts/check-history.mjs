@@ -33,6 +33,9 @@ async function timeline(c, second, directory, theme) {
   await c.pair('Garden phone');
   await page.locator('.cycle-ring').click();
   await page.getByLabel('First day').fill('2026-12-14');
+  const flow = page.getByRole('combobox', { name: 'Flow', exact: true });
+  assert.equal(await flow.inputValue(), '');
+  await flow.selectOption('medium');
   await click('Save period');
   await visible('Day 15');
   await click('Quick check-in');

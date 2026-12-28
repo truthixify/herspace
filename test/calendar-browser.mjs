@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { daily } from './daily-harness.mjs';
+import { auditScreen } from '../scripts/check-accessibility.mjs';
+import { addDays } from '../src/domain/dates.ts';
+
+const stamp = (date) =>
+  new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+const response = (page, method, part) =>
+  page.waitForResponse((r) => r.request().method() === method && r.url().includes('/api/' + part));
+test('select an empty day, add through the calendar and distinguish entries, estimates and planned reminders', async (t) => {
+  const { page, click, button, setup, close, a, s } = await daily(t);
+  const day = setup.date;
+  await click('History');
+  await click('Calendar');
+  const pick = (n) => button(stamp(day) + ' · ' + n + (n === 1 ? ' entry' : ' entries'));
+  await pick(0).click();
+  await page.getByText('No matching observations recorded.').waitFor();
+  assert.equal(await page.locator('[data-estimate]').count(), 0);
+  await auditScreen(page, 'light', 'undated calendar');
+  await click('Check in for this day');
+  const sheet = page.getByRole('dialog', { name: 'Quick check-in' });
+  assert.equal(await sheet.getByLabel(/Check-in date/).inputValue(), day);
+  await sheet.getByText('Calm', { exact: true }).click();
+  await click('Save check-in');
+  await click('Done');
+  await pick(1).waitFor();
+  await click('Add a period here');
+  assert.equal(await page.getByLabel('First day').inputValue(), day);
+  const flow = page.getByRole('combobox', { name: 'Flow', exact: true });
+  assert.equal(await flow.inputValue(), '');
+  await click('Save period');
+  assert.equal((await a.web.send('history?kind=period')).body.items.length, 0);
+  await flow.selectOption('light');
+  await page.getByLabel('Period notes').fill(randomUUID());
+  let interrupt = true;
+  s.effects.intercept = async (response, url) => {
+    if (!interrupt || url.pathname !== '/api/periods') return response;
+    interrupt = false;
+    const json = await response.json();
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    return Response.json({ ...json, receipt: null }, { headers, status: response.status });
+  };
+  await click('Save period');
+  await page.getByText(/verify the receipt/).waitFor();
+  const recovered = response(page, 'POST', 'periods');
+  await click('Save period');
+  assert.equal((await (await recovered).json()).receipt.replayed, true);
+  await page.locator('.ring-number').waitFor();
+  await click('History');
+  await click('Calendar');
+  await pick(2).waitFor();
+  await page.getByText(/Only one period start is recorded/).waitFor();
+  const next = addDays(day, 28);
+  if (next.slice(0, 7) !== day.slice(0, 7)) await click('Next month');
+  const estimate = button(stamp(next) + ' · 0 entries');
+  assert.equal(await estimate.getAttribute('data-estimate'), 'true');
+  await estimate.click();
+  await page.getByText(/Estimated period start\. The date/).waitFor();
+  assert.equal(await button('Check in for this day').count(), 0);
+  await auditScreen(page, 'light', 'period estimate calendar');
+  await page.locator('.history-effect summary', { hasText: 'Upcoming reminders' }).click();
+  const plan = (await a.web.send('state')).body.reminderSchedule;
+  assert.ok(plan.items.length);
+  await page.getByText(/Delivery depends on your device/).waitFor();
+  await close();
+});
+test('conflicting cycle corrections support comparison, reapplying just changed fields, retry and read-only prior versions', async (t) => {
+  const first = await daily(t);
+  const { a, page, click, setup, open } = first;
+  const day = (n) => addDays(setup.date, n);
+  const saved = async (n) => {
+    const r = await a.web.captured('periods', { start_date: day(n), flow_intensity: 'light' });
+    assert.equal(r.status, 200);
+    return r.body.period;
+  };
+  await saved(-82);
+  await saved(-57);
+  const last = await saved(-23);
+  const brief = await a.web.send('vault/visit-brief', { body: { saveToBox: false } });
+  assert.equal(brief.status, 200);
+  await page.reload();
+  await first.button('History').waitFor();
+  const other = await open(a.client('web'));
+  async function edit(c, next) {
+    await c.click('History');
+    await c.page.getByText(/Recorded intervals range from 25 to 34/).waitFor();
+    await c.page
+      .locator('dialog .rights-menu button', { hasText: 'Period · ' + stamp(last.start_date) })
+      .click();
+    await c.click('Edit entry');
+    await c.page.getByLabel('First day').fill(day(next));
+  }
+  await edit(first, -25);
+  await edit(other, -24);
+  const note = randomUUID();
+  await page.getByLabel('Notes', { exact: true }).fill(note);
+  await click('Review changes');
+  await other.click('Review changes');
+  await click('Save correction');
+  await page.getByText(/Correction saved/).waitFor();
+  const changes = page.locator('.history-pane [role=status]').first();
+  for (const label of [
+    'Next estimate',
+    'Removed · Period preparation',
+    'Planned · Period preparation',
+    'brief needs a new version',
+  ])
+    assert.ok((await changes.innerText()).includes(label), label);
+  await page
+    .getByText(/brief is out of date/)
+    .first()
+    .waitFor();
+  await other.click('Save correction');
+  await other.page.getByText(/This entry changed while/).waitFor();
+  assert.equal(await other.page.getByLabel('First day').inputValue(), day(-24));
+  await other.page.getByText(note, { exact: true }).waitFor();
+  await auditScreen(other.page, 'light', 'conflict comparison');
+  await other.click('Use saved version');
+  await other.click('Resume my changes');
+  assert.equal(await other.page.getByLabel('First day').inputValue(), day(-24));
+  assert.equal(await other.page.getByLabel('Notes', { exact: true }).inputValue(), note);
+  const third = await a.web.send('history/period/' + last.id, {
+    method: 'PATCH',
+    body: { flow_intensity: 'heavy' },
+    headers: { 'If-Match': '"2"' },
+  });
+  assert.equal(third.status, 200);
+  await other.click('Review changes');
+  await other.click('Save correction');
+  await other.click('Review my edits on this version');
+  assert.equal(await other.page.getByLabel('First day').inputValue(), day(-24));
+  assert.equal(await other.page.locator('select[name=flow_intensity]').inputValue(), 'heavy');
+  await other.click('Review changes');
+  const accepted = response(other.page, 'PATCH', 'history/period/');
+  await other.click('Save correction');
+  const reply = await accepted;
+  assert.equal(reply.status(), 200);
+  assert.deepEqual(reply.request().postDataJSON(), { start_date: day(-24) });
+  const item = (await reply.json()).item;
+  assert.equal(item.revision, 4);
+  assert.equal(item.value.notes, note);
+  assert.equal(item.value.flow_intensity, 'heavy');
+  assert.equal(item.localDate, day(-24));
+  await other.click('View version 3');
+  await other.page.getByText('Earlier version 3').waitFor();
+  await other.click('View version 2');
+  const old = other.page.getByRole('region', { name: 'Version history' });
+  await old.getByText(stamp(day(-25))).waitFor();
+  await old.getByText('light', { exact: true }).waitFor();
+  await other.click('View version 1');
+  await old.getByText(stamp(day(-23))).waitFor();
+  await other.click('Hide earlier version');
+  assert.equal((await a.web.send('history/period/' + last.id)).body.revision, 4);
+  await first.close();
+  await other.close();
+});
+
+test('the period form warns before a network request and keeps help visible through a failed save', async (t) => {
+  const { page, click, context, close } = await daily(t);
+  await page.locator('.cycle-ring').click();
+  const sheet = page.getByRole('dialog', { name: 'Your cycle' });
+  await context.setOffline(true);
+  await sheet.getByRole('combobox', { name: 'Flow' }).selectOption('heavy');
+  const guard = sheet.getByRole('region', { name: 'Urgent guidance' });
+  await guard.waitFor();
+  assert.match(await guard.innerText(), /emergency services/);
+  const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/periods'));
+  await click('Save period');
+  await failed;
+  assert.equal(await guard.isVisible(), true);
+  await click('Close');
+  await page.locator('.priority-care .urgent[role=alert]').waitFor();
+  assert.equal(await page.locator('.care-feature').count(), 0);
+  await close();
+});

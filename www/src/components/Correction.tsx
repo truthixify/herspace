@@ -1,3 +1,5 @@
+import { periodSafety } from '../../../src/domain/period';
+import { localTime } from '../../../src/domain/dates';
 import { fieldName, observationText, checkAnswers } from '../../../src/domain/check-in';
 import { DeclinedAnswers, declinedFields } from './DeclinedAnswers';
 import { useState, useRef, useLayoutEffect, type FormEvent } from 'react';
@@ -74,7 +76,7 @@ function Fields({ item, date }: { item: HistoryItem; date: string }) {
   const notes = (text: string, field = 'notes') => (
     <label>
       Notes
-      <textarea name={field} defaultValue={text} maxLength={4000} rows={3} />
+      <textarea aria-label="Notes" name={field} defaultValue={text} maxLength={4000} rows={3} />
     </label>
   );
   const pain = (label: string, key: string, value: number | null) => (
@@ -243,11 +245,31 @@ function fields(form: HTMLFormElement) {
   return result;
 }
 
+export type DraftChanges = ReturnType<typeof fields>;
+function applyChanges(form: HTMLFormElement, draft: DraftChanges) {
+  for (const [key, value] of Object.entries(draft)) {
+    if (key === 'declined' && Array.isArray(value)) {
+      for (const input of form.querySelectorAll<HTMLInputElement>('input[name=declined]'))
+        input.checked = value.includes(input.value);
+    } else {
+      const node = form.elements.namedItem(key);
+      if (
+        node instanceof HTMLInputElement ||
+        node instanceof HTMLTextAreaElement ||
+        node instanceof HTMLSelectElement
+      )
+        node.value = Array.isArray(value)
+          ? value.map((s) => s.replaceAll('_', ' ')).join(', ')
+          : String(value ?? '');
+    }
+  }
+}
 export function Correction({
   item,
   data,
   cancel,
   latest,
+  retained,
   done,
   warn,
   warning,
@@ -255,8 +277,9 @@ export function Correction({
   item: HistoryItem;
   data: State;
   cancel: () => void;
-  latest: (next: HistoryItem) => void;
-  done: (next: HistoryItem, state: State) => void;
+  latest: (next: HistoryItem, changes: DraftChanges, merge: boolean) => void;
+  retained?: DraftChanges;
+  done: (next: HistoryItem, state: State, before: State) => void;
   warn: (s: Safety) => void;
   warning?: string;
 }) {
@@ -266,6 +289,15 @@ export function Correction({
   const [conflict, set] = useState<HistoryItem>();
   const [review, show] = useState<ReturnType<typeof fields>>();
   const form = useRef<HTMLFormElement>(null);
+  const base = useRef<DraftChanges>({});
+  const initial = useRef(data);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!form.current || restored.current) return;
+    restored.current = true;
+    base.current = fields(form.current);
+    if (retained) applyChanges(form.current, retained);
+  }, [retained]);
   const url = 'history/' + item.kind + '/' + encodeURIComponent(item.id);
   useLayoutEffect(() => {
     form.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
@@ -276,16 +308,23 @@ export function Correction({
     report('');
     if (!review) {
       const patch = fields(e.currentTarget);
-      const safety = evaluateClinicalSafety({
-        mode: data.profile.mode,
-        currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
-        symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
-        painLevel: typeof patch.pain_level === 'number' ? patch.pain_level : null,
-        text: observationText({
-          free_text: String(patch.free_text ?? patch.notes ?? ''),
-          cravings: String(patch.cravings ?? ''),
-        }),
-      });
+      const safety =
+        item.kind === 'period'
+          ? periodSafety(
+              String(patch.flow_intensity),
+              String(patch.notes ?? ''),
+              data.currentOrRecentPregnancy,
+            )
+          : evaluateClinicalSafety({
+              mode: data.profile.mode,
+              currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
+              symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
+              painLevel: typeof patch.pain_level === 'number' ? patch.pain_level : null,
+              text: observationText({
+                free_text: String(patch.free_text ?? patch.notes ?? ''),
+                cravings: String(patch.cravings ?? ''),
+              }),
+            });
       warn(safety);
       if ('free_text' in patch) {
         const invalid = checkAnswers({
@@ -297,7 +336,16 @@ export function Correction({
           return;
         }
       }
-      show(patch);
+      const changes = Object.fromEntries(
+        Object.entries(patch).filter(
+          ([key, value]) => JSON.stringify(value) !== JSON.stringify(base.current[key]),
+        ),
+      );
+      if (!Object.keys(changes).length) {
+        report('There are no changes to save.');
+        return;
+      }
+      show(changes);
       return;
     }
     setBusy(true);
@@ -310,7 +358,9 @@ export function Correction({
         'If-Match': '"' + item.revision + '"',
       });
       if (safety) warn(safety);
-      done(next, state);
+      if (next?.id !== item.id || next.kind !== item.kind || next.revision !== item.revision + 1)
+        throw new Error('Couldn’t confirm the new version. Check History before saving again.');
+      done(next, state, initial.current);
     } catch (e) {
       if (e instanceof ApiFailure && e.status === 412) {
         try {
@@ -338,7 +388,19 @@ export function Correction({
           </p>
           <h3>Saved version {conflict.revision}</h3>
           <EntryFacts item={conflict} />
-          <button type="button" className="secondary" onClick={() => latest(conflict)}>
+          <p>
+            Keep your edited fields and take the other changes from the saved version. Review again
+            before saving. You can also use the saved version and reopen your draft until you close
+            History.
+          </p>
+          <button type="button" className="primary" onClick={() => latest(conflict, review!, true)}>
+            Review my edits on this version
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => latest(conflict, review!, false)}
+          >
             Use saved version
           </button>
           <h3>Your changes</h3>
@@ -360,10 +422,19 @@ export function Correction({
           </button>
         </>
       ) : (
-        <h3>Edit {entryLabels[item.kind].toLowerCase()}</h3>
+        <>
+          <h3>Edit {entryLabels[item.kind].toLowerCase()}</h3>
+          {retained && (
+            <p className="access-note" role="status">
+              Your draft is applied to version {item.revision}. Check the combined details before
+              saving.
+            </p>
+          )}
+          <small>Use the date in {item.timeZone}, where this entry was recorded.</small>
+        </>
       )}
       <fieldset className="form-stack" disabled={!!review || busy}>
-        <Fields item={item} date={data.date} />
+        <Fields item={item} date={localTime(new Date(data.syncedAt), item.timeZone).date} />
       </fieldset>
       {!conflict && (
         <button className="primary" disabled={busy}>

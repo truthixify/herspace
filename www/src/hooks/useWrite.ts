@@ -1,4 +1,4 @@
-import { confirmedLog } from '../logReceipt';
+import { confirmedLog, confirmedPeriod } from '../logReceipt';
 import { delivery } from '../native/phoneEffects';
 import { phone } from '../native/runtime';
 import { createContext, useContext } from 'react';
@@ -27,7 +27,10 @@ export function useWrite(data: State) {
       const result = await api<T>(path, { ...payload, ...capture }, 'POST', {
         'Idempotency-Key': capture.clientEventId,
       });
-      if (path === 'logs' && !confirmedLog(result, capture, payload))
+      if (
+        (path === 'periods' && !confirmedPeriod(result, capture, payload)) ||
+        (path === 'logs' && !confirmedLog(result, capture, payload))
+      )
         throw new Error('We couldn’t verify the receipt. Retry the same save to check it.');
       outstanding.delete(key);
       delivery.cue('save');

@@ -1,3 +1,5 @@
+import { periodSafety } from '../domain/period.js';
+import { requireReading } from '../storage/notices.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -79,6 +81,8 @@ export function setUpProfile(context: Scope, body: unknown, capture?: Capture) {
           notes: '',
           created_at: time,
         });
+      if (data.period && !context.consent.demonstration)
+        requireReading(db, owner, periodSafety(data.period.flow, '', false));
       db.prepare('INSERT INTO profile_setup VALUES(?,?,?)').run(owner, data.goal, time);
       bumpSchedule(db, owner);
       return { id, value: updated };

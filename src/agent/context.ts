@@ -92,7 +92,8 @@ export function dashboard(store: Store, profile: Profile, now: Date) {
           : r.kind === 'prenatal_vitamin'
             ? context.prenatalEnabled
             : r.kind === 'period_upcoming'
-              ? !!context.cycle
+              ? !!context.cycle &&
+                r.id === profile.id + ':period_upcoming:' + context.cycle.nextPeriodDate
               : true),
     );
   const conversations = store.conversations

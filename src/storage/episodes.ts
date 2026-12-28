@@ -206,3 +206,16 @@ export function bumpSchedule(db: DatabaseSync, profileId: string) {
     'INSERT INTO schedule_versions VALUES(?,1) ON CONFLICT(profile_id) DO UPDATE SET revision=revision+1',
   ).run(profileId);
 }
+
+export function reconcilePeriodReminders(store: Store, owner: string, now: Date) {
+  const profile = store.profiles.get(owner)!;
+  const date = localTime(now, profile.timezone).date;
+  const cycle = cycleFor(store, profile, date, trackingFor(store, profile, date));
+  const keep = cycle ? owner + ':period_upcoming:' + cycle.nextPeriodDate : '';
+  store.profiles
+    .connection()
+    .prepare(
+      "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND kind='period_upcoming' AND id<>? AND status<>'acknowledged'",
+    )
+    .run(owner, keep);
+}
