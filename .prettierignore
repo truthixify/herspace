@@ -1,0 +1,7 @@
+AGENTS.md
+research/
+tmp/
+data/
+dist/
+package-lock.json
+www/package-lock.json

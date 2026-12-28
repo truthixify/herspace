@@ -1,0 +1,148 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const initialSchema = `
+CREATE TABLE profile (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK(mode IN ('cycle','pregnancy')),
+  timezone TEXT NOT NULL,
+  average_cycle_length INTEGER NOT NULL DEFAULT 28 CHECK(average_cycle_length BETWEEN 21 AND 45),
+  average_period_length INTEGER NOT NULL DEFAULT 5 CHECK(average_period_length BETWEEN 1 AND 14),
+  last_period_start TEXT,
+  lmp_date TEXT,
+  due_date TEXT,
+  voice_enabled INTEGER NOT NULL CHECK(voice_enabled IN (0,1)),
+  quiet_hours_start TEXT NOT NULL,
+  quiet_hours_end TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE cycle_periods (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profile(id),
+  start_date TEXT NOT NULL,
+  end_date TEXT CHECK(end_date >= start_date),
+  flow_intensity TEXT NOT NULL CHECK(flow_intensity IN ('spotting','light','medium','heavy')),
+  notes TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(profile_id,start_date)
+) STRICT;
+CREATE TABLE daily_logs (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profile(id),
+  log_date TEXT NOT NULL,
+  mood TEXT CHECK(mood IN ('calm','happy','sensitive','anxious','low','exhausted')),
+  energy_level INTEGER CHECK(energy_level BETWEEN 1 AND 5),
+  pain_level INTEGER CHECK(pain_level BETWEEN 0 AND 10),
+  sleep_hours REAL CHECK(sleep_hours BETWEEN 0 AND 24),
+  hydration_glasses INTEGER CHECK(hydration_glasses >= 0),
+  symptoms_json TEXT NOT NULL CHECK(json_valid(symptoms_json)),
+  fetal_kicks INTEGER CHECK(fetal_kicks >= 0),
+  free_text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX daily_logs_by_date ON daily_logs(profile_id,log_date);
+CREATE TABLE relief_sessions (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profile(id),
+  activity_id TEXT NOT NULL,
+  activity_title TEXT NOT NULL,
+  phase_or_trimester TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  completed_at TEXT CHECK(completed_at >= started_at),
+  pain_before INTEGER CHECK(pain_before BETWEEN 0 AND 10),
+  pain_after INTEGER CHECK(pain_after BETWEEN 0 AND 10),
+  helped INTEGER CHECK(helped IN (-1,0,1)),
+  notes TEXT NOT NULL
+) STRICT;
+CREATE INDEX relief_by_profile ON relief_sessions(profile_id,started_at);
+CREATE TABLE conversations (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profile(id),
+  role TEXT NOT NULL CHECK(role IN ('user','companion')),
+  input_mode TEXT NOT NULL CHECK(input_mode IN ('text','voice')),
+  transcript TEXT NOT NULL,
+  reply_text TEXT NOT NULL,
+  audio_available INTEGER NOT NULL CHECK(audio_available IN (0,1)),
+  safety_level TEXT NOT NULL CHECK(safety_level IN ('normal','caution','urgent')),
+  cited_memory_ids_json TEXT NOT NULL CHECK(json_valid(cited_memory_ids_json)),
+  cited_record_ids_json TEXT NOT NULL CHECK(json_valid(cited_record_ids_json)),
+  suggested_activities_json TEXT NOT NULL CHECK(json_valid(suggested_activities_json)),
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX conversations_by_profile ON conversations(profile_id,created_at);
+CREATE TABLE medical_records (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profile(id),
+  box_file_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  record_kind TEXT NOT NULL CHECK(record_kind IN ('lab_panel','ultrasound','prescription','visit_brief','other')),
+  recorded_date TEXT NOT NULL,
+  extracted_text TEXT NOT NULL,
+  biomarkers_json TEXT NOT NULL CHECK(json_valid(biomarkers_json)),
+  summary TEXT NOT NULL,
+  pinecone_synced INTEGER NOT NULL CHECK(pinecone_synced IN (0,1)),
+  created_at TEXT NOT NULL,
+  UNIQUE(profile_id,box_file_id)
+) STRICT;
+CREATE TABLE reminders (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profile(id),
+  kind TEXT NOT NULL CHECK(kind IN ('period_upcoming','hydration','relief_checkin','prenatal_vitamin','appointment_prep','gentle_checkin')),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  due_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('scheduled','delivered','acknowledged','snoozed')),
+  created_at TEXT NOT NULL,
+  delivered_at TEXT
+) STRICT;
+CREATE INDEX reminders_due ON reminders(profile_id,status,due_at);
+CREATE TABLE connector_traces (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL CHECK(provider IN ('box','deepgram','pinecone','llm','workos')),
+  method TEXT NOT NULL,
+  gateway_path TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  latency_ms INTEGER NOT NULL CHECK(latency_ms >= 0),
+  outcome TEXT NOT NULL CHECK(outcome IN ('ok','blocked_by_gateway','error','preview_mock')),
+  note TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+`;
+
+export function transaction<T>(db: DatabaseSync, write: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = write();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function openDatabase(path: string): DatabaseSync {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(
+      'PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;',
+    );
+    transaction(db, () => {
+      const version = db.prepare('PRAGMA user_version').get()?.user_version;
+      if (version === 0) {
+        db.exec(initialSchema);
+        db.exec('PRAGMA user_version = 1');
+      } else if (version !== 1) {
+        throw new Error('Unsupported database schema version');
+      }
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
