@@ -100,3 +100,12 @@ export const trace: Tables['connector_traces'] = {
   outcome: 'preview_mock',
   note: '',
 };
+
+export const liveSettings = {
+  HERSPACE_CONNECTOR_MODE: 'live',
+  HERSPACE_BOX_CONN_ID: 'box-example',
+  HERSPACE_PINECONE_CONN_ID: 'pinecone-example',
+  HERSPACE_DEEPGRAM_CONN_ID: 'voice-example',
+  HERSPACE_LLM_CONN_ID: 'model-example',
+  HERSPACE_LLM_MODEL: 'example-model',
+};

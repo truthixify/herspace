@@ -1,0 +1,170 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Config } from '../config.js';
+import type { Trace } from '../storage/repositories.js';
+import { connectorIds, recordTrace } from './telemetry.js';
+
+type Provider = Trace['provider'];
+type PreviewConnectorMode = () => Response | Promise<Response>;
+interface GatewayRequest {
+  provider: Provider;
+  connectionId?: string;
+  method: 'GET' | 'POST' | 'DELETE';
+  path: string;
+  headers?: Record<string, string>;
+  body?: RequestInit['body'];
+  timeoutMs?: number;
+  preview?: PreviewConnectorMode;
+}
+
+const allowedHeaders = new Set([
+  'content-type',
+  'accept',
+  'range',
+  'x-pinecone-api-version',
+  'anthropic-version',
+]);
+const publicSegments = new Set([
+  '2.0',
+  'api',
+  'v1',
+  'v2',
+  'v1beta',
+  'folders',
+  'files',
+  'items',
+  'content',
+  'listen',
+  'speak',
+  'indexes',
+  'vectors',
+  'query',
+  'upsert',
+  'records',
+  'namespaces',
+  'documents',
+  'search',
+  'chat',
+  'completions',
+  'messages',
+  'models',
+  'responses',
+  'embed',
+  'audit_logs',
+  'events',
+  'user_management',
+  'sessions',
+  'authenticate',
+]);
+
+function tracePath(provider: string, path: string) {
+  const safe = path
+    .split('?')[0]!
+    .split('/')
+    .map((part) => (publicSegments.has(part) ? part : ':id'));
+  return [provider, ':connection', ...safe].join('/');
+}
+
+export class GatewayError extends Error {
+  constructor(
+    readonly provider: Provider,
+    readonly status: number,
+  ) {
+    super(`${provider} connector unavailable (${status})`);
+  }
+}
+
+export function requireSuccess(provider: Provider, response: Response) {
+  if (!response.ok) throw new GatewayError(provider, response.status);
+  return response;
+}
+
+export class SpritesConnectorClient {
+  constructor(
+    readonly config: Config,
+    private db: DatabaseSync,
+    private fetchImpl: typeof fetch = fetch,
+  ) {}
+  get preview() {
+    return this.config.HERSPACE_CONNECTOR_MODE === 'preview';
+  }
+
+  async request(input: GatewayRequest): Promise<Response> {
+    const { provider, method, body } = input;
+    const gatewayProvider =
+      provider === 'llm'
+        ? this.config.HERSPACE_LLM_PROVIDER
+        : provider === 'workos'
+          ? 'custom'
+          : provider;
+    const configured = connectorIds(this.config)[provider];
+    const connection = input.connectionId ?? configured ?? (this.preview ? 'preview' : undefined);
+    if (!connection || !/^[\w-]+$/.test(connection) || (configured && configured !== connection))
+      throw new Error('Invalid connector ID');
+    const path = input.path.replace(/^\//, '');
+    const [pathname, search] = path.split('?');
+    if (
+      !pathname ||
+      pathname
+        .split('/')
+        .some((part) => !part || part === '.' || part === '..' || !/^[-\w.:]+$/.test(part)) ||
+      /[\s#\\]/.test(path) ||
+      /(?:^|&)(key|authorization|token|api_key)=/i.test(search ?? '')
+    )
+      throw new Error('Invalid connector path');
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(input.headers ?? {})) {
+      if (!allowedHeaders.has(key.toLowerCase())) throw new Error('Unsupported connector header');
+      headers.set(key, value);
+    }
+    const base = this.config.HERSPACE_GATEWAY_BASE_URL;
+    const url = `${base}/${gatewayProvider}/${connection}/${path}`;
+    const started = performance.now();
+    let response: Response | undefined;
+    try {
+      if (this.preview) {
+        if (!input.preview) throw new Error('A local connector response is required in preview');
+        response = await input.preview();
+      } else {
+        response = await this.fetchImpl(url, {
+          method,
+          headers,
+          body,
+          redirect: 'error',
+          signal: AbortSignal.timeout(input.timeoutMs ?? 30000),
+        });
+      }
+      return response;
+    } catch {
+      throw new GatewayError(provider, 0);
+    } finally {
+      const status = response?.status ?? 0;
+      const refused = status === 403 || status === 405;
+      recordTrace(this.db, {
+        id: randomUUID(),
+        provider,
+        method,
+        gateway_path: tracePath(gatewayProvider, path),
+        status_code: status,
+        latency_ms: Math.round(performance.now() - started),
+        outcome: this.preview
+          ? 'preview_mock'
+          : refused
+            ? 'blocked_by_gateway'
+            : response?.ok
+              ? 'ok'
+              : 'error',
+        note: this.preview
+          ? refused
+            ? 'Simulated refusal'
+            : 'Local preview'
+          : refused
+            ? 'Request refused'
+            : response?.ok
+              ? ''
+              : 'Connector error',
+        created_at: new Date().toISOString(),
+      });
+    }
+  }
+}
