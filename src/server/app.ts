@@ -389,7 +389,16 @@ export function createApp(options: Options) {
           ? 'nadia'
           : 'amara'
         : 'owner';
-    const scope = await runtime.forProfile(id);
+    const owner = await runtime.forProfile(id);
+    const scope = {
+      ...owner,
+      queueMemory: owner.memory.preview
+        ? undefined
+        : () => {
+            res.once('finish', requestMemory);
+          },
+    };
+    if (key === 'GET /api/state' && !owner.memory.preview) res.once('finish', requestMemory);
     authority?.check();
     const { profile, now, box, memory } = scope;
     if (globalThis.__HERSPACE_DEV__ && key === 'POST /api/cron/tick') {
@@ -993,6 +1002,46 @@ export function createApp(options: Options) {
         events.emit({ type: 'history_changed', profileId: 'owner' });
       }, 2000).unref()
     : undefined;
+  let indexing = false,
+    stopping = false,
+    more = false;
+  function requestMemory() {
+    if (
+      stopping ||
+      !gate?.active?.() ||
+      !gate.providers?.pinecone ||
+      openNotice(db, 'owner') ||
+      !store.profiles.get('owner')
+    )
+      return;
+    const due =
+      db.prepare(`SELECT 1 FROM provider_jobs j JOIN entry_sources s USING(profile_id,source_id,revision)
+      WHERE j.profile_id='owner' AND j.destination='memory' AND j.status IN ('pending','sending','uncertain','retry') AND
+      (j.next_at IS NULL OR j.next_at<=?) AND (j.lease_until IS NULL OR j.lease_until<=?) AND s.removed_at IS NULL LIMIT 1`);
+    const now = clock().toISOString();
+    if (!due.get(now, now)) return;
+    if (indexing) {
+      more = true;
+      return;
+    }
+    indexing = true;
+    const run = async () => {
+      try {
+        do {
+          more = false;
+          const count = await consent.run(async () => {
+            if (!consent.allows('memory')) return 0;
+            return drainMemory(await runtime.forProfile('owner'));
+          });
+          if (count && gate?.active?.())
+            events.emit({ type: 'consents_changed', profileId: 'owner' });
+        } while (more && !stopping && gate?.active?.());
+      } finally {
+        indexing = false;
+      }
+    };
+    void track(run().catch(() => consent.report('pinecone', false)));
+  }
   const timer = setInterval(() => {
     if (gate?.active && !gate.active()) return;
     const profiles =
@@ -1004,9 +1053,10 @@ export function createApp(options: Options) {
         console.error('Scheduled preparation could not be reconciled.');
         continue;
       }
-      if (
+      if (!runtime.memory.preview) requestMemory();
+      else if (
+        globalThis.__HERSPACE_DEV__ &&
         store.profiles.get(id) &&
-        (globalThis.__HERSPACE_DEV__ || gate?.providers?.pinecone) &&
         db
           .prepare(
             "SELECT 1 FROM provider_jobs WHERE profile_id=? AND status IN ('pending','sending','uncertain','retry') LIMIT 1",
@@ -1015,7 +1065,9 @@ export function createApp(options: Options) {
       ) {
         void track(
           consent
-            .run(async () => drainMemory(await runtime.forProfile(id)))
+            .run(async () => {
+              await drainMemory(await runtime.forProfile(id));
+            })
             .catch(() => consent.report('pinecone', false)),
         );
       }
@@ -1023,6 +1075,7 @@ export function createApp(options: Options) {
   }, 60000);
   timer.unref();
   async function close() {
+    stopping = true;
     clearInterval(timer);
     clearInterval(external);
     for (const response of streams) response.end();

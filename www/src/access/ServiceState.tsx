@@ -150,6 +150,28 @@ export function ServiceState({
                 <dd>{checked.revision}</dd>
               </div>
             )}
+            {checked.kind === 'memory-write' && (
+              <>
+                <div>
+                  <dt>Sent</dt>
+                  <dd>{checked.sentAt ? readableTime(checked.sentAt) : 'No send recorded'}</dd>
+                </div>
+                <div>
+                  <dt>Provider acknowledgment</dt>
+                  <dd>{checked.acceptedAt ? readableTime(checked.acceptedAt) : 'Not received'}</dd>
+                </div>
+                <div>
+                  <dt>Revision checked</dt>
+                  <dd>{checked.confirmedAt ? readableTime(checked.confirmedAt) : 'Unconfirmed'}</dd>
+                </div>
+                <div>
+                  <dt>Found in a search</dt>
+                  <dd>
+                    {checked.retrievedAt ? readableTime(checked.retrievedAt) : 'No match recorded'}
+                  </dd>
+                </div>
+              </>
+            )}
             <div>
               <dt>Retry</dt>
               <dd>

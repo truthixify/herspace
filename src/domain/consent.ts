@@ -48,7 +48,8 @@ const policies: Record<
   memory: {
     provider: 'pinecone',
     title: 'Recall past patterns',
-    fields: 'New symptoms, care outcomes, conversation excerpts and search text.',
+    fields:
+      'Dates, new check-in values, care outcomes, selected topic words from notes and conversations, and search text.',
     decline: 'Continue with local history and activity suggestions.',
   },
   model: {
@@ -489,6 +490,36 @@ export class ConsentLedger {
         revision,
       );
   }
+  resolveMemory(row: {
+    _id: string;
+    revision?: number;
+    kind: string;
+    proof?: string;
+    purpose?: string;
+    recordedDate: string;
+    representation?: number;
+  }) {
+    if (!row.revision || !row.proof || !row.purpose || !row.representation) return null;
+    const copy = this.db
+      .prepare(
+        `SELECT m.source_id FROM memory_copies m JOIN entry_sources s USING(profile_id,source_id,revision)
+      JOIN provider_jobs j USING(profile_id,source_id,revision,operation_id)
+      WHERE m.profile_id='owner' AND m.remote_id=? AND m.proof=? AND m.revision=? AND m.kind=? AND m.recorded_date=?
+      AND m.purpose=? AND m.representation=? AND m.removed_at IS NULL AND m.confirmed_at IS NOT NULL
+      AND s.removed_at IS NULL AND j.status='complete' AND j.evidence='confirmed'`,
+      )
+      .get(
+        row._id,
+        row.proof,
+        row.revision,
+        row.kind,
+        row.recordedDate,
+        row.purpose,
+        row.representation,
+      );
+    if (!copy || !this.canRecall(String(copy.source_id), false, row.revision)) return null;
+    return String(copy.source_id);
+  }
   canRecall(source: string, forModel = false, revision?: number) {
     if (globalThis.__HERSPACE_DEV__ && this.demonstration) {
       const entry = this.db
@@ -499,6 +530,17 @@ export class ConsentLedger {
     const row = this.db
       .prepare("SELECT * FROM memory_sources WHERE profile_id='owner' AND source_id=?")
       .get(source);
+    if (
+      row &&
+      !this.disclosure('memory').fixture &&
+      !this.db
+        .prepare(
+          `SELECT 1 FROM memory_copies m JOIN entry_sources s USING(profile_id,source_id,revision)
+      WHERE m.profile_id='owner' AND m.source_id=? AND m.revision=? AND m.confirmed_at IS NOT NULL AND m.removed_at IS NULL AND s.removed_at IS NULL`,
+        )
+        .get(source, row.revision!)
+    )
+      return false;
     return (
       !!row &&
       (revision === undefined || revision === row.revision) &&

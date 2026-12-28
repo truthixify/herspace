@@ -40,6 +40,10 @@ const exchange = z.object({
 });
 const memory = z.object({
   operation_id: z.uuid(),
+  sent_at: z.iso.datetime().nullable(),
+  accepted_at: z.iso.datetime().nullable(),
+  confirmed_at: z.iso.datetime().nullable(),
+  retrieved_at: z.iso.datetime().nullable(),
   support_reference: z.uuid(),
   version: z.int().positive(),
   source_id: z.string(),
@@ -164,7 +168,8 @@ function lastWrite(ctx: Context, id?: string) {
   const document = ctx.purpose === 'document-memory';
   const row = ctx.db
     .prepare(
-      `SELECT j.*, c.version FROM provider_jobs j
+      `SELECT j.*, c.version,m.sent_at,m.accepted_at,m.confirmed_at,m.retrieved_at FROM provider_jobs j
+  LEFT JOIN memory_copies m ON m.profile_id=j.profile_id AND m.operation_id=j.operation_id
   JOIN consent_events c ON c.id=${document ? 'j.document_grant_id' : 'j.grant_id'} AND c.profile_id=j.profile_id
   JOIN entry_sources s ON s.profile_id=j.profile_id AND s.source_id=j.source_id AND s.revision=j.revision
   WHERE j.profile_id='owner' AND j.destination='memory' AND c.destination=? AND c.purpose=? AND s.removed_at IS NULL
@@ -181,15 +186,17 @@ function lastWrite(ctx: Context, id?: string) {
     : ctx.grant === job.grant_id;
   const scheduled = currentGrant && ['retry', 'pending', 'uncertain'].includes(stage);
   const destinationState =
-    stage === 'pending'
-      ? 'pending'
-      : stage === 'sending'
-        ? job.evidence === 'unknown'
-          ? 'unknown'
-          : 'pending'
-        : stage === 'uncertain'
-          ? 'unknown'
-          : (job.evidence ?? 'unknown');
+    job.evidence === 'accepted'
+      ? 'accepted'
+      : stage === 'pending'
+        ? 'pending'
+        : stage === 'sending'
+          ? job.evidence === 'unknown'
+            ? 'unknown'
+            : 'pending'
+          : stage === 'uncertain'
+            ? 'unknown'
+            : (job.evidence ?? 'unknown');
   const summary = {
     id: job.operation_id,
     reference: job.support_reference,
@@ -205,6 +212,10 @@ function lastWrite(ctx: Context, id?: string) {
     retryEligible: scheduled && (!job.next_at || job.next_at <= ctx.now),
     retryAt: scheduled ? job.next_at : null,
     revision: job.revision,
+    sentAt: job.sent_at,
+    acceptedAt: job.accepted_at,
+    confirmedAt: job.confirmed_at,
+    retrievedAt: job.retrieved_at,
   };
   return { summary, sourceId: job.source_id };
 }

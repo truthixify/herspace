@@ -1,3 +1,4 @@
+import { memoryTargets } from '../storage/memory.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -138,8 +139,12 @@ export class RemovalLedger {
       memory,
       Number(authorized),
     );
+    const ownerDb = !!db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_copies'")
+      .get();
     for (const source of ids)
-      db.prepare('INSERT OR IGNORE INTO cleanup_targets VALUES(?,?)').run(id, source);
+      for (const remote of ownerDb ? memoryTargets(db, source) : [source])
+        db.prepare('INSERT OR IGNORE INTO cleanup_targets VALUES(?,?)').run(id, remote);
     if (kind !== 'memory')
       db.prepare(
         "UPDATE exports SET status='expired' WHERE environment=? AND status IN ('ready','transferring')",
@@ -357,6 +362,7 @@ export function sharedSources(db: DatabaseSync) {
   return db
     .prepare(
       `SELECT source_id FROM memory_sources WHERE profile_id='owner'
+      UNION SELECT source_id FROM memory_copies WHERE profile_id='owner' AND sent_at IS NOT NULL AND removed_at IS NULL
       UNION SELECT source_id FROM provider_jobs WHERE profile_id='owner' AND status IN ('uncertain','complete','sending')
       UNION SELECT source_id FROM derivative_cleanup WHERE profile_id='owner' AND destination='memory' AND status='pending'`,
     )

@@ -296,6 +296,19 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
           FOREIGN KEY(profile_id,source_id) REFERENCES brief_files(profile_id,source_id) ON DELETE CASCADE
         ) STRICT;
         CREATE UNIQUE INDEX unique_box_brief_file ON box_brief_parts(profile_id,account,file_id) WHERE file_id IS NOT NULL;`);
+      if (version < 22)
+        db.exec(`
+      CREATE TABLE memory_copies (
+        profile_id TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        operation_id TEXT NOT NULL UNIQUE, remote_id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL, purpose TEXT NOT NULL, representation INTEGER NOT NULL,
+        recorded_date TEXT NOT NULL, proof TEXT NOT NULL, recipient TEXT NOT NULL,
+        sent_at TEXT, accepted_at TEXT, confirmed_at TEXT, retrieved_at TEXT, removed_at TEXT,
+        PRIMARY KEY(profile_id,source_id,revision)
+      ) STRICT;
+      CREATE INDEX memory_by_source ON memory_copies(profile_id,source_id,removed_at);
+      `);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

@@ -85,7 +85,11 @@ export async function reviewAccount(t, x) {
       .requests()
       .filter((r) => r.path === memory + 'upsert')
       .flatMap((r) => r.body.documents)
-      .filter((r) => r._id === record.id);
+      .filter((r) =>
+        box.db
+          .prepare('SELECT 1 FROM memory_copies WHERE source_id=? AND remote_id=?')
+          .get(record.id, r._id),
+      );
   return {
     ...box,
     model,

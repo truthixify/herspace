@@ -97,7 +97,7 @@ export function provider(config, mode = {}) {
         : {
             owner: body.env.HERSPACE_OWNER_ID,
             environment: body.env.HERSPACE_ENVIRONMENT_ID,
-            schema: mode.schema ?? 21,
+            schema: mode.schema ?? 22,
             private: true,
             empty: !mode.seed,
             ready: body.argv.at(-1) === '--check-service',

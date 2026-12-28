@@ -29,7 +29,7 @@ import { schemas, type Store, type DailyLog } from '../storage/repositories.js';
 import { evaluateClinicalSafety, type Safety } from '../domain/safety.js';
 import { schedulePainCheck } from '../domain/scheduler.js';
 import type { EventBus } from '../domain/events.js';
-import { enqueueMemory, processMemory, type JobContext } from '../agent/jobs.js';
+import { enqueueMemory, committedMemory, type JobContext } from '../agent/jobs.js';
 import { recordView } from '../vault/review.js';
 import { checkRevision } from './pregnancies.js';
 import { HTTPError } from './http.js';
@@ -566,7 +566,7 @@ export async function changeHistory(
     rights.ledger.active(rights.environment, changed.receipt, true);
     removal = await rights.ledger.deliver(rights.environment, changed.receipt);
   }
-  const memoryStatus = changed.index ? await processMemory(scope, id) : 'off';
+  const memoryStatus = changed.index ? await committedMemory(scope, id) : 'off';
   return {
     item: changed.item,
     safety: changed.safety,

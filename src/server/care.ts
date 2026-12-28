@@ -2,7 +2,7 @@ import { invalidatePatterns } from '../storage/patterns.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { contextFor } from '../agent/context.js';
-import { enqueueMemory, processMemory } from '../agent/jobs.js';
+import { enqueueMemory, committedMemory } from '../agent/jobs.js';
 import { alertUrgent } from '../agent/orchestrator.js';
 import { evaluateClinicalSafety } from '../domain/safety-rules.js';
 import { clockView, progress, readTimer } from '../storage/care.js';
@@ -212,7 +212,7 @@ export async function reliefSession(
   }
   const memoryStatus =
     data.action === 'complete' && safety.level !== 'urgent' && !openNotice(db, owner)
-      ? await processMemory(scope, session.id)
+      ? await committedMemory(scope, session.id)
       : 'off';
   return {
     session,

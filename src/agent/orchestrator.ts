@@ -20,7 +20,7 @@ import type { Profile, Store } from '../storage/repositories.js';
 import { contextFor } from './context.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../storage/db.js';
-import { enqueueMemory, processMemory } from './jobs.js';
+import { enqueueMemory, committedMemory } from './jobs.js';
 
 interface Services {
   db: DatabaseSync;
@@ -357,7 +357,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
       schedulePainCheck(store, profile.id, id, turn.created_at);
     enqueueMemory({ ...services, now, profile }, id, turn.created_at);
   });
-  const memorySynced = (await processMemory({ ...services, now, profile }, id)) === 'complete';
+  const memorySynced = (await committedMemory({ ...services, now, profile }, id)) === 'complete';
   checkTracking();
   checkDocuments();
   review();

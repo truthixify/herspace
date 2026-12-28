@@ -247,7 +247,20 @@ it.each(['memory', 'model', 'voice', 'box', 'audit'] as const)(
     expect(notice?.action).toBe('emergency');
     expect(readNotice(scope.db, profile.id, notice!.id, now)).toBe(true);
     expect(openNotice(scope.db, profile.id)).toBeNull();
-    fetchImpl.mockImplementation(async (url) => {
+    let saved: Record<string, unknown> | undefined;
+    fetchImpl.mockImplementation(async (url, init) => {
+      if (purpose === 'memory') {
+        if (String(url).endsWith('/documents/upsert')) {
+          saved = JSON.parse(String(init?.body)).documents[0];
+          return Response.json({ upserted_count: 1 });
+        }
+        if (saved && String(url).endsWith('/documents/fetch'))
+          return Response.json({
+            namespace: 'user:env1',
+            documents: { [String(saved._id)]: saved },
+          });
+        throw new Error('Unexpected index request');
+      }
       if (String(url).includes('/folders/'))
         return Response.json({
           entries: ['HerSpace', 'Records', 'VisitBriefs'].map((name, i) => ({

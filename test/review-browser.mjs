@@ -54,6 +54,7 @@ test('a narrow review shows page, unit and flags, requires a deliberate sharing 
   await click('Save review');
   await click('Confirm sharing and save');
   await page.getByText(/Review saved. 2 results included/).waitFor();
+  await vault.untilRequest((r) => r.path.endsWith('/documents/upsert'));
   assert.equal(vault.copies().length, 1);
   assert.equal(vault.prompts().length, 0);
   await click('Close');

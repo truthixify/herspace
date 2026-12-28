@@ -277,10 +277,23 @@ const captured = {
   occurredAt: now,
   origin: 'web' as const,
 };
+function readback(init: RequestInit | undefined, namespace = 'user:one') {
+  const data = z
+    .object({ documents: z.array(z.object({ _id: z.uuid() }).passthrough()).length(1) })
+    .parse(JSON.parse(String(init?.body)));
+  const doc = data.documents[0]!;
+  return Response.json({ namespace, documents: { [doc._id]: doc } });
+}
 it('reports a saved entry while the single authorized transfer is still in flight', async () => {
   const called = Promise.withResolvers<void>();
   const delivery = Promise.withResolvers<Response>();
-  const fetchImpl = vi.fn<typeof fetch>(() => {
+  const reading = Promise.withResolvers<void>();
+  const fetched = Promise.withResolvers<Response>();
+  const fetchImpl = vi.fn<typeof fetch>((url) => {
+    if (String(url).endsWith('/documents/fetch')) {
+      reading.resolve();
+      return fetched.promise;
+    }
     called.resolve();
     return delivery.promise;
   });
@@ -313,9 +326,22 @@ it('reports a saved entry while the single authorized transfer is still in fligh
   } finally {
     delivery.resolve(Response.json({ upserted_count: 1 }));
   }
+  await reading.promise;
+  try {
+    expect(scope.consent.list().find((x) => x.purpose === 'memory')).toMatchObject({
+      latestJob: { stage: 'sending', destinationState: 'accepted' },
+      recentRequest: { stage: 'sending' },
+    });
+    expect(scope.db.prepare('SELECT count(*) n FROM memory_sources').get()?.n).toBe(0);
+    expect(
+      fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/documents/upsert')),
+    ).toHaveLength(1);
+  } finally {
+    fetched.resolve(readback(fetchImpl.mock.calls[0]?.[1]));
+  }
   const result = await first;
   expect(scope.consent.list().find((x) => x.purpose === 'memory')).toMatchObject({
-    latestJob: { stage: 'complete', destinationState: 'accepted' },
+    latestJob: { stage: 'complete', destinationState: 'confirmed' },
     recentRequest: { stage: 'response', destinationState: 'response' },
   });
   expect(result.memorySynced).toBe(true);
@@ -323,7 +349,13 @@ it('reports a saved entry while the single authorized transfer is still in fligh
     log: result.log,
     memorySynced: true,
   });
-  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(
+    fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/documents/upsert')),
+  ).toHaveLength(1);
+  expect(
+    fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/documents/fetch')),
+  ).toHaveLength(1);
 });
 it('recovers an unknown outcome by fetching its specific revision before any repeat transfer', async () => {
   const fetchImpl = vi
@@ -355,9 +387,7 @@ it('recovers an unknown outcome by fetching its specific revision before any rep
   );
   expect((await saveLog(scope, body, captured)).receipt.replayed).toBe(true);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
-  fetchImpl.mockResolvedValueOnce(
-    Response.json({ namespace: 'user:one', documents: { [id]: { revision: 1 } } }),
-  );
+  fetchImpl.mockResolvedValueOnce(readback(fetchImpl.mock.calls[0]?.[1]));
   const later = { ...scope, now: new Date(Date.parse(now) + 30000) };
   await drainMemory(later);
   expect(activity().latestJob).toMatchObject({
@@ -441,7 +471,7 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   const path = legacy();
   let db = openDatabase(path);
   db.exec(`
-   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_sections;DROP TABLE box_locations;DROP TABLE report_documents;DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE audit_events;
+   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_sections;DROP TABLE box_locations;DROP TABLE report_documents;DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE audit_events;
    DROP TABLE wake_policy;
    DROP TABLE wake_runs;
    DROP TABLE preparations;

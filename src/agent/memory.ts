@@ -2,6 +2,15 @@ import { recordView } from '../vault/review.js';
 import type { Memory, PineconeMemoryClient } from '../connectors/pinecone.js';
 import type { DailyLog, MedicalRecord, ReliefSession, Store } from '../storage/repositories.js';
 
+export function memoryTopics(text: string) {
+  const topics = text
+    .toLowerCase()
+    .match(
+      /\b(?:cramps?|pain|back|headache|nausea|bloating|bleeding|spotting|sleep|tired|fatigue|stress|anxiety|mood|cravings?|hydration|period|cycle|appointment|movement|walking|heat|breathing|stretching|relief|exercise)\b/g,
+    );
+  return [...new Set(topics)].join(', ');
+}
+
 export function outcomeMemory(s: ReliefSession): Memory {
   const recordedDate = (s.completed_at ?? s.started_at).slice(0, 10);
   return {

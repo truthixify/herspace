@@ -16,7 +16,7 @@ import { formatBiomarker } from './pdf-extractor.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { HTTPError } from '../server/http.js';
 import { checkRevision } from '../server/pregnancies.js';
-import { enqueueMemory, processMemory, type JobContext } from '../agent/jobs.js';
+import { enqueueMemory, committedMemory, type JobContext } from '../agent/jobs.js';
 
 const clean = z
   .string()
@@ -306,7 +306,7 @@ export async function reviewRecord(
   });
   const memoryStatus =
     info.shareWithMemory && info.record.biomarkers_json.length
-      ? await processMemory(scope, id)
+      ? await committedMemory(scope, id)
       : 'off';
   const current = store.records.get(id);
   if (!current || reviewFor(store, current).revision !== info.record.revision)

@@ -131,9 +131,10 @@ export function retireRevision(
   const indexed = db
     .prepare(
       `SELECT 1 FROM memory_sources WHERE profile_id=? AND source_id=? UNION ALL
+    SELECT 1 FROM memory_copies WHERE profile_id=? AND source_id=? AND sent_at IS NOT NULL AND removed_at IS NULL UNION ALL
     SELECT 1 FROM provider_jobs WHERE profile_id=? AND source_id=? AND status IN ('sending','complete','uncertain') LIMIT 1`,
     )
-    .get(owner, id, owner, id);
+    .get(owner, id, owner, id, owner, id);
   if (indexed)
     db.prepare("INSERT OR IGNORE INTO derivative_cleanup VALUES(?,?,?,'memory','pending')").run(
       owner,

@@ -1,3 +1,4 @@
+import { indexResponse } from './index-library.mjs';
 import { briefResponse } from './brief-library.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, watchFile, unwatchFile, existsSync } from 'node:fs';
@@ -74,6 +75,8 @@ globalThis.fetch = async (input, options) => {
         check();
       });
   }
+  if (rule.replies?.testIndex && url.pathname.startsWith('/v1/gateway/pinecone/'))
+    return indexResponse(path, rule.replies.testIndex, url, options);
   if (rule.replies?.testPair) {
     const output = await briefResponse(path, rule.replies.testPair, url, document, multipart);
     if (output) return output;

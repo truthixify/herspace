@@ -8,9 +8,12 @@ import { GatewayError } from '../connectors/gateway.js';
 import type { Memory, PineconeMemoryClient } from '../connectors/pinecone.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import type { Store, Profile } from '../storage/repositories.js';
-import { logMemory, outcomeMemory } from './memory.js';
+import { bindMemory } from '../storage/memory.js';
+import { transaction } from '../storage/db.js';
+import { logMemory, outcomeMemory, memoryTopics } from './memory.js';
 
 export type JobContext = {
+  queueMemory?: () => void;
   db: DatabaseSync;
   profile: Profile;
   now: Date;
@@ -19,6 +22,7 @@ export type JobContext = {
   consent: ConsentLedger;
 };
 const jobRecord = z.object({
+  operation_id: z.uuid(),
   source_id: z.string(),
   revision: z.number(),
   grant_id: z.number(),
@@ -56,6 +60,7 @@ function jobFor(scope: JobContext, sourceId: string) {
 }
 function source(scope: JobContext, job: Job): Memory | null {
   const { store, profile, db, consent } = scope;
+  const preview = globalThis.__HERSPACE_DEV__ && scope.memory.preview;
   if (
     consent.grant('memory') !== job.grant_id ||
     (job.document_grant_id !== null && job.document_grant_id !== consent.grant('document-memory'))
@@ -78,12 +83,30 @@ function source(scope: JobContext, job: Job): Memory | null {
       store.conversations.get('checkin-' + id)?.safety_level === 'urgent'
     )
       return null;
-    const memory = logMemory(value, !!row.episode_id || profile.mode === 'pregnancy');
+    const memory = logMemory(
+      preview
+        ? value
+        : {
+            ...value,
+            symptoms_json: value.symptoms_json
+              .map((item) => memoryTopics(item.replaceAll('_', ' ')))
+              .filter(Boolean),
+            free_text: memoryTopics(value.free_text),
+            cravings: value.cravings ? 'reported' : null,
+          },
+      !!row.episode_id || (preview && profile.mode === 'pregnancy'),
+    );
     return memory.text.trim() ? memory : null;
   }
   if (row.kind === 'care') {
     const value = store.sessions.get(id);
-    return value?.profile_id === profile.id && value.completed_at ? outcomeMemory(value) : null;
+    if (value?.profile_id !== profile.id || !value.completed_at) return null;
+    const outcome = outcomeMemory(preview ? value : { ...value, notes: memoryTopics(value.notes) });
+    outcome.metadata.recordedDate = String(row.local_date);
+    if (!preview && value.helped !== null)
+      outcome.text += value.helped ? ' Helped.' : ' Did not help.';
+    outcome.text = outcome.text.replace(/\s+/g, ' ').trim();
+    return outcome;
   }
   if (row.kind === 'report' && job.document_grant_id !== null) {
     const report = store.records.get(id);
@@ -102,23 +125,48 @@ function source(scope: JobContext, job: Job): Memory | null {
   if (row.kind === 'conversation') {
     const value = store.conversations.get(id);
     if (!value || value.profile_id !== profile.id || value.safety_level === 'urgent') return null;
+    const text = preview ? value.transcript.slice(0, 500) : memoryTopics(value.transcript);
+    if (!text) return null;
     return {
       id,
       profileId: profile.id,
       kind: 'conversation_summary',
-      text: value.transcript.slice(0, 500),
+      text,
       metadata: { recordedDate: String(row.local_date) },
     };
   }
   return null;
 }
 
+export async function committedMemory(scope: JobContext, sourceId: string) {
+  if (!scope.queueMemory) return processMemory(scope, sourceId);
+  const job = jobFor(scope, sourceId);
+  if (!job) return 'off' as const;
+  if (
+    job.grant_id !== scope.consent.grant('memory') ||
+    (job.document_grant_id !== null &&
+      job.document_grant_id !== scope.consent.grant('document-memory'))
+  )
+    return 'cancelled' as const;
+  if (job.status === 'complete' && !scope.consent.canRecall(sourceId, false, job.revision))
+    return 'uncertain' as const;
+  if (!['complete', 'cancelled', 'failed'].includes(job.status)) scope.queueMemory();
+  return job.status;
+}
+
 export async function processMemory(scope: JobContext, sourceId: string) {
   const { db, profile, now, memory, consent } = scope;
   const job = jobFor(scope, sourceId);
   const timestamp = now.toISOString();
+  const time = () => (globalThis.__HERSPACE_DEV__ ? timestamp : new Date().toISOString());
   if (!job || openNotice(db, profile.id)) return 'off' as const;
-  if (job.status === 'complete') return consent.canRecall(sourceId) ? job.status : 'cancelled';
+  if (job.status === 'complete')
+    return consent.canRecall(sourceId, false, job.revision) ? job.status : 'cancelled';
+  if (
+    !consent.grant('memory') ||
+    (job.document_grant_id !== null && !consent.grant('document-memory'))
+  )
+    return job.status;
   if (
     ['failed', 'cancelled'].includes(job.status) ||
     (job.next_at && job.next_at > timestamp) ||
@@ -131,7 +179,7 @@ export async function processMemory(scope: JobContext, sourceId: string) {
   const args = [profile.id, sourceId, job.revision];
   const claimed = db
     .prepare(
-      "UPDATE provider_jobs SET status='sending',attempts=attempts+1,lease_until=?,next_at=NULL,updated_at=?,evidence=CASE WHEN status IN ('sending','uncertain') THEN 'unknown' ELSE evidence END " +
+      "UPDATE provider_jobs SET status='sending',attempts=attempts+1,lease_until=?,next_at=NULL,updated_at=?,evidence=CASE WHEN status IN ('sending','uncertain') AND evidence!='accepted' THEN 'unknown' ELSE evidence END " +
         condition +
         ' AND status=? AND attempts=?',
     )
@@ -143,59 +191,100 @@ export async function processMemory(scope: JobContext, sourceId: string) {
     evidence: 'confirmed' | 'accepted' | 'unknown' | 'refused' | 'none' = 'unknown',
   ) {
     const next = retry
-      ? new Date(now.getTime() + (attempts === 0 ? 30000 : 120000)).toISOString()
+      ? new Date(Date.parse(time()) + (attempts === 0 ? 30000 : 120000)).toISOString()
       : null;
     db.prepare(
       'UPDATE provider_jobs SET status=?,next_at=?,lease_until=NULL,evidence=?,updated_at=? ' +
         condition +
         " AND status='sending' AND lease_until=?",
-    ).run(state, next, evidence, timestamp, ...args, lease);
+    ).run(state, next, evidence, time(), ...args, lease);
     return jobFor(scope, sourceId)?.status ?? 'cancelled';
   }
   const current = source(scope, job);
   if (!current) return finish('cancelled', false, attempts ? 'unknown' : 'none');
+  const uncertain = job.status === 'uncertain' || job.status === 'sending';
+  let accepted = false;
+  let dispatched = uncertain;
+  const verify = () => {
+    if (
+      !source(scope, job) ||
+      openNotice(db, profile.id) ||
+      !db
+        .prepare(
+          "SELECT 1 FROM provider_jobs WHERE operation_id=? AND lease_until=? AND status='sending'",
+        )
+        .get(job.operation_id, lease)
+    )
+      throw new Error('The approved source changed.');
+  };
   try {
-    const uncertain = job.status === 'uncertain' || job.status === 'sending';
-    const lookup = () => memory.hasRevision(profile.id, sourceId, job.revision);
-    const received =
-      uncertain &&
-      (await (current.document ? consent.withDocument('document-memory', lookup) : lookup()));
-    if (!source(scope, job)) return finish('cancelled');
-    if (received) consent.remember(sourceId, current.document, job.revision);
-    else if (attempts >= 3) return finish('failed');
-    else {
-      const save = () =>
-        memory.upsertMemory({
-          ...current,
-          metadata: { ...current.metadata, revision: job.revision },
-        });
-      if (current.document)
-        await consent.whileCurrent(() => {
-          if (!source(scope, job)) throw new Error('The review changed before transfer.');
-        }, save);
-      else await save();
+    if (globalThis.__HERSPACE_DEV__ && memory.preview) {
+      await memory.upsertMemory({
+        ...current,
+        metadata: { ...current.metadata, revision: job.revision },
+      });
+      verify();
+      if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
+      return finish('complete', false, 'accepted');
     }
-    if (!source(scope, job)) return finish('cancelled');
-    if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
-    return finish('complete', false, received ? 'confirmed' : 'accepted');
+    const copy = bindMemory(db, job, current);
+    accepted = copy.accepted;
+    const deliver = async () => {
+      if (!uncertain && !accepted && (!copy.sent || job.status === 'retry')) {
+        await memory.upsertMemory(copy.outgoing, () => {
+          verify();
+          copy.mark('sent_at', time());
+          dispatched = true;
+        });
+        accepted = true;
+        verify();
+        transaction(db, () => {
+          copy.mark('accepted_at', time());
+          db.prepare(
+            "UPDATE provider_jobs SET evidence='accepted',updated_at=? WHERE operation_id=? AND lease_until=?",
+          ).run(time(), job.operation_id, lease);
+        });
+      }
+      verify();
+      return memory.hasRevision(copy.outgoing);
+    };
+    const found = await consent.whileCurrent(verify, () =>
+      current.document ? consent.withDocument('document-memory', deliver) : deliver(),
+    );
+    verify();
+    if (!found)
+      return finish(
+        attempts >= 4 ? 'failed' : 'uncertain',
+        attempts < 4,
+        accepted ? 'accepted' : 'unknown',
+      );
+    return transaction(db, () => {
+      verify();
+      copy.mark('confirmed_at', time());
+      consent.remember(sourceId, current.document, job.revision);
+      if (!consent.canRecall(sourceId, false, job.revision))
+        throw new Error('Memory approval expired.');
+      if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
+      return finish('complete', false, 'confirmed');
+    });
   } catch (error) {
-    if (!source(scope, job)) return finish('cancelled');
-    const refused =
-      error instanceof GatewayError &&
-      error.status >= 400 &&
-      error.status < 500 &&
-      ![408, 429].includes(error.status);
-    const limited =
-      error instanceof GatewayError &&
-      error.status === 429 &&
-      ['pending', 'retry'].includes(job.status);
-    const evidence =
-      (refused || limited) && !['uncertain', 'sending'].includes(job.status)
-        ? 'refused'
-        : 'unknown';
-    if (job.attempts >= 2 || !(error instanceof GatewayError) || refused)
-      return finish('failed', false, evidence);
-    return finish(limited ? 'retry' : 'uncertain', true, evidence);
+    if (!source(scope, job)) return finish('cancelled', false, dispatched ? 'unknown' : 'none');
+    consent.report('pinecone', false);
+    const status = error instanceof GatewayError ? error.status : 0;
+    const limited = status === 429 && !uncertain && !accepted;
+    const refused = status >= 400 && status < 500 && ![408, 429].includes(status);
+    if (limited || (refused && !uncertain && !accepted))
+      return finish(
+        limited && attempts < 2 ? 'retry' : 'failed',
+        limited && attempts < 2,
+        'refused',
+      );
+    if (!dispatched) return finish('failed', false, 'none');
+    return finish(
+      attempts >= 4 || refused ? 'failed' : 'uncertain',
+      attempts < 4 && !refused,
+      accepted ? 'accepted' : 'unknown',
+    );
   }
 }
 
@@ -209,5 +298,22 @@ export async function drainMemory(scope: JobContext) {
     ORDER BY s.received_at LIMIT 10`,
     )
     .all(scope.profile.id, now, now);
-  for (const row of due) await processMemory(scope, String(row.source_id));
+  let processed = 0;
+  for (const row of due) {
+    if (openNotice(scope.db, scope.profile.id)) break;
+    const id = String(row.source_id);
+    const job = jobFor(scope, id);
+    if (
+      !job ||
+      !scope.consent.allows('memory') ||
+      (job.document_grant_id !== null && !scope.consent.allows('document-memory'))
+    )
+      continue;
+    await processMemory(
+      { ...scope, now: globalThis.__HERSPACE_DEV__ ? scope.now : new Date() },
+      id,
+    );
+    processed++;
+  }
+  return processed;
 }

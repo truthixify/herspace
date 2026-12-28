@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { contextFor } from '../agent/context.js';
-import { enqueueMemory, processMemory } from '../agent/jobs.js';
+import { enqueueMemory, committedMemory } from '../agent/jobs.js';
 import { oncePerEvent, type Capture } from './receipts.js';
 import { alertUrgent } from '../agent/orchestrator.js';
 import type { PineconeMemoryClient } from '../connectors/pinecone.js';
@@ -271,7 +271,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   const memoryStatus =
     safety.level === 'urgent' || resolving.success || episodeId !== tracking.episodeId
       ? 'off'
-      : await processMemory(scope, log.id);
+      : await committedMemory(scope, log.id);
   return {
     log,
     episodeId,

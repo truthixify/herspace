@@ -81,7 +81,8 @@ test('a changed Box file between opening and saving invalidates its prior review
 });
 
 test('each base, dependent permission and per-review authorization is necessary and independent at the outgoing wire', async (t) => {
-  const { a, p, approve, read, save, copies, chat, prompts, outgoing } = await reviewAccount(t);
+  const { a, p, approve, read, save, copies, chat, prompts, outgoing, untilRequest } =
+    await reviewAccount(t);
   for (const dest of ['memory', 'model']) {
     const key = dest === 'memory' ? 'shareWithMemory' : 'shareWithModel';
     assert.equal((await save(1, { [key]: true })).status, 403);
@@ -99,6 +100,7 @@ test('each base, dependent permission and per-review authorization is necessary 
   });
   assert.equal(memory.status, 200, memory.body.error);
   assert.deepEqual(memory.body.sharing, { memory: true, model: false });
+  await untilRequest((r) => r.path.endsWith('/documents/upsert'));
   assert.equal(copies().length, 1);
   assert.equal(copies()[0].text, 'Ferritin 21.6 ng/mL · TSH 1.29 mIU/L');
   assert.equal(copies()[0].recordedDate, '2026-12-02');

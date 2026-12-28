@@ -198,8 +198,10 @@ describe('memory', () => {
   it('embeds through Pinecone for standard vector indexes', async () => {
     const transport = vi.fn<typeof fetch>(async (url) =>
       String(url).endsWith('/embed')
-        ? Response.json({ data: [{ values: [0.4, 0.1] }] })
-        : Response.json({ matches: [] }),
+        ? Response.json({ data: [{ values: [0.4, 0.1, ...Array<number>(1022).fill(0)] }] })
+        : String(url).endsWith('/vectors/upsert')
+          ? Response.json({ upsertedCount: 1 })
+          : Response.json({ matches: [] }),
     );
     const client = new PineconeMemoryClient(
       new SpritesConnectorClient(
@@ -220,7 +222,7 @@ describe('memory', () => {
     expect(new Headers(init?.headers).get('X-Pinecone-Api-Version')).toBe('2025-10');
     expect(JSON.parse(String(init?.body))).toMatchObject({
       namespace: 'user:amara',
-      vector: [0.4, 0.1],
+      vector: [0.4, 0.1, ...Array<number>(1022).fill(0)],
     });
   });
 });
