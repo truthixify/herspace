@@ -316,3 +316,26 @@ final class PersonalEntryTests: XCTestCase {
     }
 }
 #endif
+
+#if targetEnvironment(simulator) && !DEBUG
+final class ConnectedEntryTests: XCTestCase {
+    func testHostedSignInFromInstalledRelease() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let start = app.buttons["Start privately"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 18))
+        XCTAssertTrue(start.isHittable)
+        start.tap()
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 14))
+        let form = browser.webViews.firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 15))
+        XCTAssertTrue(form.textFields.firstMatch.waitForExistence(timeout: 15))
+        let email = form.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] 'email' OR placeholderValue CONTAINS[c] 'email'")
+        ).firstMatch
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+    }
+}
+#endif

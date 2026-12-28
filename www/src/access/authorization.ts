@@ -126,11 +126,22 @@ export async function beginIdentity(
   if (exchanging || version !== generation) throw invalid();
   incoming = undefined;
   await protect({ installation });
+  const timeout = AbortSignal.timeout(20000);
   const { attempt, ticket, expires } = await client<{
     attempt: string;
     ticket: string;
     expires: number;
-  }>('identity/start', { operation, purpose, installation, challenge, commitment });
+  }>(
+    'identity/start',
+    { operation, purpose, installation, challenge, commitment },
+    'POST',
+    {},
+    timeout,
+  ).catch((error) => {
+    if (timeout.aborted)
+      throw new Error('Sign-in took too long. Check your connection and try again.');
+    throw error;
+  });
   if (
     version !== generation ||
     service !== origin() ||
@@ -162,6 +173,7 @@ export async function beginIdentity(
       throw new Error('Open your phone’s browser to continue.');
     }
   } else location.assign(service + '/api/identity/open?ticket=' + ticket);
+  return expires;
 }
 async function exchange(client: typeof api): Promise<Return | undefined> {
   if (!incoming || phone.suspended) return;

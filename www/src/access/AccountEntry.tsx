@@ -21,8 +21,9 @@ export function AccountEntry({
   recovering,
 }: EntryProps & { message: string; recovering: boolean }) {
   const { enroll, reconnect } = access.capabilities;
-  const [busy, setBusy] = useState(false);
-  const [pending, wait] = useState(false);
+  const [working, setWorking] = useState<'start' | 'reconnect' | 'cancel'>();
+  const busy = !!working;
+  const [pending, wait] = useState<number>();
   const [notice, say] = useState(message);
   const [verified, setVerified] = useState<Verified>();
   const lock = useRef(false);
@@ -34,6 +35,17 @@ export function AccountEntry({
     if (verifyReceipt) showReceipt(true);
   }, [verifyReceipt]);
   useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(
+      () => {
+        wait(undefined);
+        say('Your verification expired. Please sign in again.');
+      },
+      Math.max(0, pending - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+  useEffect(() => {
     let active = true;
     const receive = async () => {
       try {
@@ -42,7 +54,7 @@ export function AccountEntry({
           return;
         if (pending && pending.expires <= Date.now()) {
           say('Your verification expired. Please sign in again.');
-          wait(false);
+          wait(undefined);
           return;
         }
         const result = await finishIdentity();
@@ -59,7 +71,7 @@ export function AccountEntry({
               : 'Sign-in wasn’t verified. Try again with your own account.',
           );
         const state = await pendingIdentity();
-        if (active) wait(Boolean(state));
+        if (active) wait(state?.expires);
       } catch (error) {
         if (active) say(errorMessage(error));
       }
@@ -86,14 +98,14 @@ export function AccountEntry({
     if (lock.current) return;
     lock.current = true;
     setVerified(undefined);
-    setBusy(true);
+    setWorking(purpose ?? 'cancel');
     say('');
     try {
       if (purpose) {
-        await beginIdentity(purpose);
-        wait(true);
+        const expires = await beginIdentity(purpose);
+        wait(expires);
       } else {
-        wait(false);
+        wait(undefined);
         await cancelIdentity();
         say('Sign-in cancelled.');
       }
@@ -101,7 +113,7 @@ export function AccountEntry({
       say(errorMessage(error));
     } finally {
       lock.current = false;
-      setBusy(false);
+      setWorking(undefined);
     }
   }
   if (checking || verifyReceipt)
@@ -144,7 +156,10 @@ export function AccountEntry({
           }}
         />
       ) : pending ? (
-        <p role="status">Finish signing in in your browser, then return to HerSpace.</p>
+        <p role="status">
+          Finish signing in with WorkOS, then return to HerSpace. If your browser didn’t open,
+          cancel and try again.
+        </p>
       ) : (
         <>
           <p>
@@ -170,6 +185,13 @@ export function AccountEntry({
         </>
       )}
       <div className="access-actions">
+        {busy && (
+          <p className="access-note" role="status">
+            {working === 'cancel'
+              ? 'Cancelling sign-in…'
+              : 'Opening secure sign-in. This can take a few seconds.'}
+          </p>
+        )}
         {pending && !verified ? (
           <button disabled={busy} className="secondary" onClick={() => void verify()}>
             Cancel sign-in
@@ -180,7 +202,8 @@ export function AccountEntry({
               {enroll && (
                 <button disabled={busy} className="primary" onClick={() => void verify('start')}>
                   <LockKeyhole size={18} />
-                  Start privately <ArrowRight size={17} />
+                  {working === 'start' ? 'Opening sign-in…' : 'Start privately'}{' '}
+                  <ArrowRight size={17} />
                 </button>
               )}
               {reconnect && (
@@ -189,7 +212,7 @@ export function AccountEntry({
                   className={enroll ? 'secondary' : 'primary'}
                   onClick={() => void verify('reconnect')}
                 >
-                  Reconnect my account
+                  {working === 'reconnect' ? 'Opening sign-in…' : 'Reconnect my account'}
                 </button>
               )}
               {access.capabilities.verify && (

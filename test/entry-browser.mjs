@@ -341,3 +341,35 @@ test('conflicting setup from a second device never confirms declines that were n
   assert.deepEqual(failures, []);
   await context.close();
 });
+
+test('a stalled sign-in shows immediate progress, prevents another launch and recovers from connection loss', async (t) => {
+  const s = await browserService(t, await privateServices(t));
+  const { context, page, open, privacy, verify, button } = await launch(s);
+  await open();
+  const release = Promise.withResolvers();
+  let tries = 0;
+  await page.route(
+    '**/api/identity/start',
+    async (route) => {
+      tries++;
+      await release.promise;
+      await route.abort('internetdisconnected');
+    },
+    { times: 1 },
+  );
+  await button('Start privately').click();
+  try {
+    await page.getByText('Opening secure sign-in. This can take a few seconds.').waitFor();
+    assert.equal(await button('Opening sign-in…').isDisabled(), true);
+    assert.equal(await button('Reconnect my account').isDisabled(), true);
+    assert.equal(await button('Get urgent help').first().isEnabled(), true);
+    await privacy();
+  } finally {
+    release.resolve();
+  }
+  await page.getByText(/Unable to reach HerSpace/).waitFor();
+  assert.equal(tries, 1);
+  assert.equal(await button('Start privately').isEnabled(), true);
+  await verify(true);
+  await context.close();
+});

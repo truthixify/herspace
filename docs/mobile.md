@@ -43,6 +43,8 @@ xcrun simctl launch "$IOS_SIMULATOR_ID" xyz.herspace.app.development
 
 For the personal client run `make ios-simulator` and select `Release-iphonesimulator/App.app`. The simulator build does not qualify as a signed iPhone or iPad distribution build.
 
+Use `make ios-simulator-entry-test` without service origins to check the closed installation. For an approved live check, use a dedicated signed-out iPhone or iPad simulator with Safari as its default browser. Set the release service and return origins, `IOS_SIMULATOR_ID` and `IOS_DERIVED_DATA`, then run `make ios-simulator-signin-test`. This test opens a real sign-in request and checks the visible email form. It does not submit account information. Separately verify the owner’s return to the installed app, provisioning and relaunch.
+
 On a dedicated signed-out simulator, `make ios-simulator-test` pairs the fictional June account, opens Today, terminates and relaunches the app, checks restoration and signs out. Run with the preview service active.
 
 ## App lock and private entries
