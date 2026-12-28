@@ -1,3 +1,4 @@
+import { phone } from '../native/runtime';
 import { createContext, useContext } from 'react';
 import { useApi, ApiFailure, type State } from '../api';
 import type { Capture } from '../../../src/server/receipts';
@@ -14,7 +15,7 @@ export function useWrite(data: State) {
       clientEventId: crypto.randomUUID(),
       occurredAt: new Date().toISOString(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      origin: 'web' as const,
+      origin: phone.platform,
       ...((path === 'logs' || path === 'relief/sessions') && data.episodeId
         ? { episodeId: data.episodeId }
         : {}),

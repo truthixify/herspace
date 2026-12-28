@@ -1,3 +1,5 @@
+import { phone } from '../native/runtime';
+import { phoneNavigation, revealPhone } from '../native/lifecycle';
 import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { ArrowRight, Moon, Sun, LockKeyhole, Flower2 } from 'lucide-react';
 import { api, clientFor, Requests, errorMessage, type State, type PairedDevice } from '../api';
@@ -27,7 +29,7 @@ function Frame({ children }: { children: ReactNode }) {
       <Garden />
       <div className="access-frame">
         <header className="app-head">
-          <a href="/" className="wordmark">
+          <a href={phone.installed ? undefined : '/'} className="wordmark">
             <Mark />
             HerSpace
           </a>
@@ -63,6 +65,7 @@ function Private({
   const ending = useRef(false);
   const clear = useCallback(
     (notice: string, receipt?: ReceiptLink) => {
+      if (phone.installed && phone.paired) void phone.forget(device).catch(() => {});
       saveSetting('herspace-notice-' + device.deviceId, null, true);
       saveSetting('herspace-reminders-' + device.deviceId, null);
       leave(notice, receipt);
@@ -90,6 +93,11 @@ function Private({
   }, [client]);
   useEffect(() => {
     void load();
+    const renew = () => {
+      void load();
+    };
+    window.addEventListener('herspace-resume', renew);
+    return () => window.removeEventListener('herspace-resume', renew);
   }, [load]);
   useEffect(() => {
     let active = true;
@@ -222,7 +230,11 @@ export default function Companion() {
     const id = ++request.current;
     report('');
     try {
-      const session = await api<Session>('session');
+      await phone.prepare();
+      const session: Session =
+        phone.installed && !phone.paired
+          ? { authenticated: false, surface: 'managed', synthetic: phone.preview }
+          : await api<Session>('session');
       if (id !== request.current) return;
       if (session.authenticated) {
         if (ended.current) {
@@ -266,6 +278,7 @@ export default function Companion() {
   );
   useEffect(() => {
     document.title = 'HerSpace · Welcome';
+    revealPhone();
     void refresh();
   }, [refresh]);
   useEffect(() => {
@@ -274,6 +287,14 @@ export default function Companion() {
       window.scrollTo(0, 0);
     }
   }, [screen, device]);
+  useEffect(() => {
+    if (device) return;
+    return phoneNavigation(() => {
+      if (screen === 'welcome' || screen === 'sample') return false;
+      go('welcome');
+      return true;
+    });
+  }, [device, screen]);
   if (device) return <Private device={device} recover={screen === 'reconnect'} leave={leave} />;
   const development = session?.surface === 'development';
   const managed = session?.surface === 'managed' && session.synthetic;
@@ -311,6 +332,21 @@ export default function Companion() {
         </>
       ) : !session ? (
         <p role="status">Checking this device…</p>
+      ) : phone.installed && !managed ? (
+        <>
+          <div className="access-sprig">
+            <Blossom />
+            <Sprig />
+          </div>
+          <h1>
+            Welcome to <i>HerSpace.</i>
+          </h1>
+          <p>
+            Personal enrollment is closed for this build. You can still open urgent help on this
+            phone.
+          </p>
+          <HelpButton label />
+        </>
       ) : screen === 'sample' ? (
         <GuidedSample resume={!!session.sample} onExit={home} />
       ) : screen === 'start' || screen === 'reconnect' ? (
@@ -339,7 +375,9 @@ export default function Companion() {
             {development
               ? 'Meet Amara and Nadia in an editable example. Entries can persist on this computer. Use fictional information only.'
               : managed
-                ? 'Track how you feel today and find what helped last time. Each test account has its own history on this computer. Optional sharing starts off.'
+                ? phone.installed
+                  ? 'Track how you feel today and find what helped last time. Use a fictional test account. Optional sharing starts off.'
+                  : 'Track how you feel today and find what helped last time. Each test account has its own history on this computer. Optional sharing starts off.'
                 : 'Explore prepared examples with fictional records. Nothing carries into an account.'}
           </p>
           <div className="access-actions">
@@ -387,9 +425,19 @@ export default function Companion() {
               Check removal status
             </button>
           )}
-          <a href="/privacy" className="text-btn">
-            How privacy works
-          </a>
+          {phone.installed ? (
+            <details className="preview-policy">
+              <summary>How privacy works</summary>
+              <p>
+                This preview uses a local service and fictional identities. Anyone using the same
+                test identity can see its history. Never enter personal health information here.
+              </p>
+            </details>
+          ) : (
+            <a href="/privacy" className="text-btn">
+              How privacy works
+            </a>
+          )}
         </>
       )}
     </Frame>

@@ -2,7 +2,7 @@
 
 **Product goal.** A woman can start a private check-in on her own phone, learn what has helped her before and take a concise, accurate history to her next appointment. She controls what she records, what she shares and when reminders stop.
 
-**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The browser companion and Node service run with preview data. The local build separates the public site at `/` from the companion at `/app`. The browser uses same-origin requests. The [access service](access.md) exercises enrollment and recovery with fictional identities on loopback. Managed signup, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
+**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The [installed debug builds](mobile.md), browser companion and Node service run with preview data. The local build separates the public site at `/` from the companion at `/app`. The browser uses same-origin requests. The [access service](access.md) exercises enrollment and recovery with fictional identities on loopback. Managed signup, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
 
 [First use](#1-product-experience) · [Access](#2-architecture-and-access) · [Providers](#3-runtime-and-provider-contracts) · [Clinical safety](#44-clinical-safety) · [API](#5-http-api-contract) · [Web](#6-website-and-companion) · [Mobile](#7-native-mobile-apps) · [Release checks](#8-release-evidence)
 
@@ -82,6 +82,7 @@ All external provider calls from the Sprite flow through the injectable `Sprites
 
 - Gateway path `<gateway_base>/<provider>/<connection_id>/<provider_path>`. Use `http://sprite.internal/v1/gateway` for Sprites 2 and `https://api.sprites.dev/v1/gateway` for the legacy `HERSPACE_GATEWAY_BASE_URL` option.
 - Configure only non-secret settings such as `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` and optional `HERSPACE_WORKOS_CONN_ID`. Distinguish service mode (`preview` or `live`) from availability and consent for each provider. A missing optional provider disables its feature with an explanation. A personal deployment without owner enforcement must refuse startup.
+- Local installed debug builds use a separate loopback service. In the [access contract](access.md), native pairing and renewal return a device token. The app keeps the session in device-protected storage and presents it as a bearer for ordinary requests and streams.
 - Allow the configured web origin and the exact Capacitor origins used by the signed builds, normally `capacitor://localhost` and `https://localhost`. Allow `http://localhost` only for an explicitly configured development build. Handle preflight, authenticated fetch and event reconnection consistently. Preserve same-origin restrictions for other browser traffic.
 
 ### 3.2 Box

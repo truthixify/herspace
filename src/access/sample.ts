@@ -1,3 +1,4 @@
+import { nativeOrigin } from './native.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -14,6 +15,10 @@ import { cookie, digest, setCookie, token } from './sessions.js';
 
 const visitorCookie = '__Host-herspace_sample';
 const lifetime = 1800;
+function sampleKey(req: IncomingMessage) {
+  const value = nativeOrigin(req) ? req.headers['x-herspace-sample'] : cookie(req, visitorCookie);
+  return typeof value === 'string' ? value : undefined;
+}
 const persona = z.enum(['amara', 'nadia']);
 type Visit = {
   id: string;
@@ -28,7 +33,7 @@ export class SampleSessions {
   private visitors = new Map<string, Visit>();
   constructor(private clock: () => Date) {}
   private get(req: IncomingMessage) {
-    const key = digest(cookie(req, visitorCookie) ?? '');
+    const key = digest(sampleKey(req) ?? '');
     const visit = this.visitors.get(key);
     if (visit && visit.until <= this.clock().getTime()) {
       if (!visit.busy) this.remove(key, visit);
@@ -64,13 +69,13 @@ export class SampleSessions {
     if (visitor?.busy) throw new HTTPError(409, 'Please wait for the current sample action.');
     if (key === 'POST /api/sample/exit') {
       z.strictObject({}).parse(raw);
-      if (visitor) this.remove(digest(cookie(req, visitorCookie)!), visitor);
-      setCookie(res, visitorCookie, '', 0);
+      if (visitor) this.remove(digest(sampleKey(req)!), visitor);
+      if (!nativeOrigin(req)) setCookie(res, visitorCookie, '', 0);
       return sendJson(res, { exited: true });
     }
     if (key === 'POST /api/sample/start' || key === 'POST /api/sample/reset') {
       const input = z.strictObject({ persona: persona.optional() }).parse(raw);
-      if (visitor) this.remove(digest(cookie(req, visitorCookie)!), visitor);
+      if (visitor) this.remove(digest(sampleKey(req)!), visitor);
       if (this.visitors.size >= 64)
         throw new HTTPError(503, 'The sample is busy. Please retry later.');
       const secret = token();
@@ -90,7 +95,8 @@ export class SampleSessions {
         busy: false,
       };
       this.visitors.set(digest(secret), visitor);
-      setCookie(res, visitorCookie, secret, lifetime);
+      if (nativeOrigin(req)) res.setHeader('X-HerSpace-Sample', secret);
+      else setCookie(res, visitorCookie, secret, lifetime);
     }
     if (!visitor) throw new HTTPError(401, 'Choose a sample to begin.');
     visitor.busy = true;

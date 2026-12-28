@@ -16,11 +16,17 @@
     "start": "node dist/server/index.js"
   },
   "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1",
+    "@capacitor/splash-screen": "9.0.3",
     "pdfkit": "0.21.0",
     "unpdf": "3.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "9.2.1",
     "@types/node": "24.19.5",
     "@types/pdfkit": "0.17.7",
     "axe-core": "4.14.1",

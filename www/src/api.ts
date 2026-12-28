@@ -1,3 +1,4 @@
+import { phone } from './native/runtime';
 import { createContext, useContext } from 'react';
 import type { ConsentLedger } from '../../src/domain/consent';
 import type { setupFor } from '../../src/server/setup';
@@ -47,18 +48,24 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
   ) {
     if (lifetime.signal.aborted) throw new ApiFailure(401, 'This device session ended.');
     const form = body instanceof FormData;
-    const res = await fetch('/api/' + url, {
-      method,
-      cache: 'no-store',
-      signal: signal ?? lifetime.signal,
-      headers: {
-        ...headers,
-        'X-HerSpace-Request': '1',
-        ...(owner ? { 'X-HerSpace-Scope': owner.scope, 'X-HerSpace-Device': owner.deviceId } : {}),
-        ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+    const res = await phone.send(
+      url,
+      {
+        method,
+        cache: 'no-store',
+        signal: signal ?? lifetime.signal,
+        headers: {
+          ...headers,
+          'X-HerSpace-Request': '1',
+          ...(owner
+            ? { 'X-HerSpace-Scope': owner.scope, 'X-HerSpace-Device': owner.deviceId }
+            : {}),
+          ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: form ? body : body ? JSON.stringify(body) : undefined,
       },
-      body: form ? body : body ? JSON.stringify(body) : undefined,
-    });
+      owner,
+    );
     if (!res.ok) {
       const error: unknown = await res.json().catch(() => null);
       if (

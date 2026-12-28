@@ -1,3 +1,4 @@
+import { nativeOrigin } from '../access/native.js';
 import { setUpProfile, setupFor } from './setup.js';
 import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
 import { history, changeHistory, historyEntry } from './history.js';
@@ -104,8 +105,9 @@ export function createApp(options: Options) {
       return serveWeb(webRoot, path, res, req.method === 'HEAD');
     }
     if (
-      req.headers['sec-fetch-site'] === 'cross-site' ||
-      (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)
+      !(gate && nativeOrigin(req)) &&
+      (req.headers['sec-fetch-site'] === 'cross-site' ||
+        (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host))
     )
       throw new HTTPError(403, 'Same-origin requests only.');
     if (key === 'GET /api/health') return sendJson(res, { ok: true, mode });

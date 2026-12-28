@@ -1,0 +1,6 @@
+<resources>
+    <color name="canvas">#f7f3ee</color>
+    <color name="clay">#b85d43</color>
+    <color name="sage">#3f6250</color>
+    <bool name="light_bars">true</bool>
+</resources>

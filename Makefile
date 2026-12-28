@@ -1,4 +1,4 @@
-.PHONY: setup build dev test lint fmt fmt-check ci sprite-check
+.PHONY: android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
 
 setup:
 	npm ci
@@ -13,6 +13,25 @@ build dev lint fmt fmt-check:
 	npm run $@
 
 ci: fmt-check lint test build
+
+mobile-preview:
+	HERSPACE_CONNECTOR_MODE=preview HERSPACE_SURFACE=managed HERSPACE_BIND_HOST=127.0.0.1 HERSPACE_DB_PATH=data/mobile.db PORT=8096 node_modules/.bin/tsx src/server/index.ts
+
+mobile-sync:
+	npm run build --prefix www
+	node_modules/.bin/cap sync
+	diff -rq -x cordova.js -x cordova_plugins.js www/dist ios/App/App/public
+	diff -rq -x cordova.js -x cordova_plugins.js www/dist android/app/src/main/assets/public
+
+android-debug: mobile-sync
+	cd android && ./gradlew :app:assembleDebug
+
+IOS_DERIVED_DATA ?= $(CURDIR)/ios/DerivedData
+ios-simulator ios-simulator-test: mobile-sync
+	xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator \
+		-configuration Debug -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
+		-derivedDataPath "$(IOS_DERIVED_DATA)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO \
+		$(if $(filter ios-simulator-test,$@),test,build)
 
 sprite-check:
 	curl --fail --silent --show-error "$${HERSPACE_SPRITE_URL:?Set HERSPACE_SPRITE_URL}/api/health"

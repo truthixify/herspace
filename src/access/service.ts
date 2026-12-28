@@ -1,3 +1,4 @@
+import { nativeRequest } from './native.js';
 import { ExportLedger, operation } from './exports.js';
 import { RemovalLedger, type Cleanup } from './removals.js';
 import { mkdirSync } from 'node:fs';
@@ -175,13 +176,16 @@ export function createLocalAccess(options: Options) {
         throw new HTTPError(405, 'Unsupported method.');
       return serveWeb(webRoot, path, res, req.method === 'HEAD');
     }
+    const native = nativeRequest(req, res);
+    if (res.writableEnded) return;
     if (
-      req.headers['sec-fetch-site'] === 'cross-site' ||
-      (origin && origin !== 'http://' + host && origin !== 'https://' + host)
+      !native &&
+      (req.headers['sec-fetch-site'] === 'cross-site' ||
+        (origin && origin !== 'http://' + host && origin !== 'https://' + host))
     )
       throw new HTTPError(403, 'Same-origin requests only.');
     if (key === 'GET /api/health') return sendJson(res, { ok: true, mode: 'preview' });
-    if (!sampleOnly && key === 'POST /api/cron/tick') {
+    if (!sampleOnly && !native && key === 'POST /api/cron/tick') {
       const environment = await options.scheduler?.(req);
       if (
         !environment ||
@@ -202,6 +206,8 @@ export function createLocalAccess(options: Options) {
     if (!sampleOnly) {
       try {
         active = registry.credentials(req);
+        if ((active.channel === 'native') !== native)
+          throw new HTTPError(403, 'Use the original paired device.');
       } catch (error) {
         if (!(error instanceof HTTPError && error.status === 401)) throw error;
       }
@@ -261,7 +267,7 @@ export function createLocalAccess(options: Options) {
         .strictObject({ pairingToken: z.string().length(43), name: label })
         .parse(await jsonBody(req));
       const subject = await verified(req, true);
-      const grant = registry.pair(subject, body.pairingToken, body.name, 'web');
+      const grant = registry.pair(subject, body.pairingToken, body.name, native ? 'native' : 'web');
       return sendJson(res, registry.deliver(res, grant));
     }
 
@@ -299,7 +305,7 @@ export function createLocalAccess(options: Options) {
       grantFor(req, active).check();
       const ids = environments.shared?.(environment) ?? [];
       const id = removals.closure(environment, operationId, allow, ids);
-      registry.clearCookie(res);
+      if (!native) registry.clearCookie(res);
       await erase(environment, id);
       return sendJson(res, await removals.deliver(environment, id));
     }
@@ -360,7 +366,7 @@ export function createLocalAccess(options: Options) {
     if (key === 'POST /api/session/logout') {
       registry.revoke(device.environment, device.id);
       environments.revokeSchedule?.(device.environment, device.id);
-      registry.clearCookie(res);
+      if (!native) registry.clearCookie(res);
       return sendJson(res, { signedOut: true });
     }
     if (key === 'POST /api/session/refresh')
@@ -370,7 +376,7 @@ export function createLocalAccess(options: Options) {
       await authority.reverify();
       registry.revoke(device.environment, remove[1]!);
       environments.revokeSchedule?.(device.environment, remove[1]!);
-      if (remove[1] === device.id) registry.clearCookie(res);
+      if (!native && remove[1] === device.id) registry.clearCookie(res);
       return sendJson(res, { revoked: true });
     }
     await environments.forward(device.environment, req, res, authority);

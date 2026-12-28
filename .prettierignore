@@ -5,3 +5,6 @@ data/
 dist/
 package-lock.json
 www/package-lock.json
+android/
+ios/
+artifacts/

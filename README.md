@@ -8,7 +8,11 @@ HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. 
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | ![Amara’s day-two cycle ring, check-in and reminder](docs/images/today.png) | ![A sample voice conversation with a dated memory and two activities](docs/images/friend.png) | ![Nadia’s week 18 pregnancy ring and prenatal reminder](docs/images/pregnancy.png) | ![A fictional blood panel with extracted values and report flags](docs/images/vault.png) |
 
-## Try it locally
+## Run the installed apps
+
+The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Public distribution and personal enrollment remain closed.
+
+## Try the website and web companion
 
 Use Node.js 24 or later, npm, and Make.
 

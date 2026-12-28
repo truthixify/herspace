@@ -15,5 +15,5 @@ export default defineConfig({
       '/api': { target: 'http://127.0.0.1:' + (process.env.PORT ?? 8080), changeOrigin: false },
     },
   },
-  build: { outDir: 'dist' },
+  build: { outDir: 'dist', target: ['safari16', 'chrome111', 'firefox114'] },
 });

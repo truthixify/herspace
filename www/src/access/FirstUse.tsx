@@ -1,3 +1,4 @@
+import { phone } from '../native/runtime';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { useApi, ApiFailure, errorMessage, type State } from '../api';
@@ -35,7 +36,7 @@ export function FirstUse({
       const { clientEventId, occurredAt } = next;
       const state = await api<State>(
         'profile/setup',
-        { ...input, clientEventId, occurredAt, origin: 'web' },
+        { ...input, clientEventId, occurredAt, origin: phone.platform },
         'PUT',
         { 'Idempotency-Key': clientEventId },
       );

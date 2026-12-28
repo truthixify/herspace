@@ -1,3 +1,4 @@
+import { phone } from '../native/runtime';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
 import { api, ApiFailure, errorMessage, type PairedDevice } from '../api';
@@ -44,7 +45,13 @@ interface Props {
 }
 export function IdentityForm({ reconnect, enter, back, sample }: Props) {
   const [identity, select] = useState<Identity | ''>('');
-  const [name, rename] = useState('My browser');
+  const [name, rename] = useState(
+    phone.platform === 'ios'
+      ? 'My iPhone'
+      : phone.platform === 'android'
+        ? 'My Android phone'
+        : 'My browser',
+  );
   const [status, progress] = useState('');
   const [error, report] = useState('');
   const [reference, ref] = useState('');
@@ -109,7 +116,9 @@ export function IdentityForm({ reconnect, enter, back, sample }: Props) {
         session.scope !== paired.scope
       )
         throw new Error(
-          'This device couldn’t keep the session. Allow first-party cookies and retry.',
+          phone.installed
+            ? 'This phone couldn’t keep the session. Unlock it and retry.'
+            : 'This device couldn’t keep the session. Allow first-party cookies and retry.',
         );
       enter(session);
     } catch (error) {

@@ -5,3 +5,16 @@ dist/
 data/*.db*
 .DS_Store
 tmp/
+artifacts/
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.ipa
+*.aab
+*.apk
+*.xcarchive/
+*.xcresult/
+**/xcuserdata/
+**/google-services.json
+**/GoogleService-Info.plist

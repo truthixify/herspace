@@ -21,9 +21,15 @@ The local adapter runs on loopback with fictional data. Anyone using that develo
 
 A provisioning adapter must reuse the assigned environment on every attempt. The local implementation checks SQLite integrity, schema, destination binding and profile isolation before serving an owner. It refuses missing or mismatched storage on return. A scheduler request requires independent service authorization. The fixed Box policy probe is unavailable on personal routes.
 
+## Installed device sessions
+
+[Native builds](mobile.md) use the same managed endpoints. The access service answers [CORS preflight](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) only for `capacitor://localhost` and `https://localhost`. Each phone request carries `X-HerSpace-Request: 1` and omits browser cookies. A successful phone pairing or rotation returns a `token` field alongside the public device information. Send it in `Authorization: Bearer …` including when reconnecting to `GET /api/events?schedule=1`. Rotation ends the previous stream. Browser and installed sessions cannot be exchanged. Neither an origin nor a scope proves identity.
+
+The guided phone sample uses a separate random `X-HerSpace-Sample` response and request header held in app memory only. The same exit, reset and expiry rules apply. A sample cannot authorize a personal request. The local service is restricted to loopback and supplies only fictional identities.
+
 ## Opening the companion
 
-The default launch opens the public site. Follow **Open web app** to `/app` or open that route directly. The app waits for the session response before requesting an owner dashboard. A missing connection offers retry and urgent help. Pairing requires the same verification that reserved the environment. A new device checks its cookie by retrieving its session before the first-use form opens. There is no live enrollment or billing.
+The default browser launch opens the public site. Follow **Open web app** to `/app` or open that route directly. The app waits for the session response before requesting an owner dashboard. A missing connection offers retry and urgent help. Pairing requires the same verification that reserved the environment. A new device checks its cookie by retrieving its session before the first-use form opens. There is no live enrollment or billing.
 
 Each paired request, including the streamed event connection, carries the expected scope and `X-HerSpace-Device` ID. An invalidated session clears the protected view at the next contact. The app tries to rotate a session five minutes before expiry. A disconnected device cannot rely on rotation. After seven days, verify again.
 

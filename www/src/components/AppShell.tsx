@@ -1,3 +1,4 @@
+import { phoneNavigation } from '../native/lifecycle';
 import type { CloseAccount } from '../access/RemovalReceipt';
 import { Account } from '../access/Account';
 import { Writes } from '../hooks/useWrite';
@@ -117,6 +118,18 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     setActivity(selected);
     setTab(next);
   };
+  useEffect(
+    () =>
+      phoneNavigation(
+        () => {
+          if (tab === 'Today') return false;
+          navigate('Today');
+          return true;
+        },
+        api.owner && !active ? navigate : undefined,
+      ),
+    [tab, api, active],
+  );
   const care = (selected?: Activity) => navigate('Care', selected);
   async function choose(persona: string) {
     if (switching || persona === data?.profile.id) return;

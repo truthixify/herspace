@@ -5,12 +5,20 @@ import './styles/tokens.css';
 import './styles/app.css';
 import { readSetting } from './storage';
 
-const app = location.pathname === '/app' || location.pathname.startsWith('/app/');
+import { boot, phone } from './native/runtime';
+import { launchPhone } from './native/lifecycle';
+const app = boot(location.pathname).companion;
 const Surface = app
   ? lazy(() => import('./access/Companion'))
   : lazy(() => import('./site/PublicSite'));
 document.documentElement.dataset.theme =
-  readSetting('herspace-theme') === 'dark' ? 'dark' : 'light';
+  readSetting('herspace-theme') === 'dark' ||
+  (phone.installed &&
+    !readSetting('herspace-theme') &&
+    window.matchMedia('(prefers-color-scheme:dark)').matches)
+    ? 'dark'
+    : 'light';
+launchPhone();
 if (app) {
   window.addEventListener('pagehide', () => {
     document.documentElement.style.visibility = 'hidden';
