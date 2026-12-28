@@ -70,8 +70,8 @@ export function beginExchange(
   version: number,
   timeout: number,
   clock: () => Date,
+  id: string = randomUUID(),
 ) {
-  const id = randomUUID();
   const start = clock();
   const until = new Date(start.getTime() + timeout);
   db.prepare(
@@ -117,8 +117,22 @@ function lastRequest(ctx: Context, id?: string) {
     .get(ctx.purpose, ctx.destination, ...(id ? [id] : []));
   if (!row) return null;
   const request = exchange.parse(row);
-  const stage =
-    request.outcome === 'sending' && request.deadline <= ctx.now ? 'unknown' : request.outcome;
+  const audit =
+    ctx.purpose === 'audit'
+      ? ctx.db
+          .prepare('SELECT status,confirmed_at FROM audit_events WHERE reference=? AND grant_id=?')
+          .get(request.id, request.grant_id)
+      : undefined;
+  const verified = audit?.status === 'confirmed';
+  const stage = verified
+    ? 'complete'
+    : audit?.status === 'failed'
+      ? 'failed'
+      : audit?.status === 'unknown'
+        ? 'unknown'
+        : request.outcome === 'sending' && request.deadline <= ctx.now
+          ? 'unknown'
+          : request.outcome;
   return {
     id: request.id,
     reference: request.reference,
@@ -126,16 +140,19 @@ function lastRequest(ctx: Context, id?: string) {
     purpose: ctx.purpose,
     recipient: request.recipient,
     version: request.version,
-    at: request.finished ?? request.started,
+    at: verified ? String(audit?.confirmed_at) : (request.finished ?? request.started),
     currentGrant: request.grant_id === ctx.grant,
     stage,
     attempts: 1,
-    destinationState:
-      stage === 'sending'
-        ? ('pending' as const)
-        : stage === 'response'
-          ? ('response' as const)
-          : stage,
+    destinationState: verified
+      ? ('confirmed' as const)
+      : audit?.status === 'accepted'
+        ? ('accepted' as const)
+        : stage === 'sending'
+          ? ('pending' as const)
+          : stage === 'response'
+            ? ('response' as const)
+            : stage,
     retryEligible: false,
     retryAt: null,
     revision: null,

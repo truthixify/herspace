@@ -120,7 +120,9 @@ export function ServiceState({
           <dt>Destination</dt>
           <dd>
             {displayed
-              ? (destinations[displayed.destinationState] ?? 'Unknown')
+              ? service.purpose === 'audit' && displayed.destinationState === 'confirmed'
+                ? 'Confirmed by matching a WorkOS event'
+                : (destinations[displayed.destinationState] ?? 'Unknown')
               : 'No evidence of delivery'}
           </dd>
         </div>

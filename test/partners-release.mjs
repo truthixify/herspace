@@ -228,6 +228,12 @@ test('connection manifests check privacy, reviewed scopes, downstream pinning an
   };
   const cfg = loadConfig(env);
   const calls = [];
+  const beforeRegion = process.env.SPRITE_REGION;
+  process.env.SPRITE_REGION = 'ord';
+  t.after(() => {
+    if (beforeRegion === undefined) delete process.env.SPRITE_REGION;
+    else process.env.SPRITE_REGION = beforeRegion;
+  });
   const owner = new OwnerProviders(a.service.binding, cfg, async (value, init) => {
     assert.equal(init.redirect, 'error');
     calls.push(value);

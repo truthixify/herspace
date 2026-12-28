@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PersonalGate, ProviderTerms } from '../access/sessions.js';
 import { spriteGateway, type Config } from '../config.js';
 import {
+  auditRegion,
   connectorKey,
   endpoints,
   recipient,
@@ -80,6 +81,7 @@ function term(receipt: ScopeReceipt, r: ReviewedRoute): ProviderTerms {
     version: r.version,
     account: r.role === 'box' ? r.account : undefined,
     recipient: recipient(r),
+    actions: r.role === 'workos' ? r.actions : undefined,
     detail: routeDetails(r),
     commitment: stamp([receipt.assignment.job, receipt.assignment.sprite, r]),
     checkedAt: new Date(receipt.observed).toISOString(),
@@ -193,7 +195,11 @@ export class OwnerProviders {
       if (!active() || receipt.until <= Date.now()) throw denied();
       if (list) {
         for (const route of a.roles)
-          if (list.get(route.connection) === connectorKey(route)) approved.push(route);
+          if (
+            list.get(route.connection) === connectorKey(route) &&
+            (route.role !== 'workos' || auditRegion(process.env))
+          )
+            approved.push(route);
       }
       if (approved.length !== a.roles.length) this.retryAt = Date.now() + 15000;
     }

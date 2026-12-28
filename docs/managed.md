@@ -105,7 +105,7 @@ The manifest has an `organization` and an array of `assignments`. Use the regist
 | `deepgram` | `speech` model ID                                                               | Deepgram transcription and speech                                     |
 | `pinecone` | `index` and `kind` of `documents` or `vectors`                                  | Personal namespace using the assigned environment                     |
 | `llm`      | One `provider` and `model`. Only OpenRouter takes a required `downstream` slug. | OpenAI, Anthropic, Google Gemini or OpenRouter                        |
-| `workos`   | `organization` matching the identity deployment                                 | Custom API with base `https://api.workos.com` limited to audit events |
+| `workos`   | `organization` matching the identity deployment and approved `actions`          | Custom API with base `https://api.workos.com` limited to audit events |
 
 Give the connector a Fly access policy requiring the unique `allocation=<job>` label, exactly one admitted Sprite and the explicit endpoint set for its role. Broad organization or name prefix access is refused. A connector ID stays reserved to the first verified role and allocation. Changing a recipient, role details or terms requires a new review version. Lock [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection) to a single approved downstream and disable fallback. Independent provider qualification is still required.
 
@@ -114,6 +114,23 @@ Run `npm run start:provisioner -- --connections` for one authorized read of Fly'
 The managed service carries a signed assignment to `POST /internal/connections` after checking the private owner binding. Assignment metadata expires within three minutes, earlier at service end or review expiry. The owner checks the usable [Sprite gateway list](https://docs.fly.io/sprites/sprites-2/connectors) on receipt and immediately before each transfer. A restricted, stale, unrecognized or unassigned service stays unavailable. The command used for scheduled preparation takes no partner assignments.
 
 `GET /api/consents` reports current recipient, service details and inventory time. Grant sharing using `PUT /api/consents/:purpose` with the exact current `approval`, `version` and `granted: true`. Clients without a current approval must refresh before enabling a destination. Withdrawal remains possible without the approval value. A changed destination invalidates prior permissions. Never migrate old jobs to the replacement. The live runtime excludes legacy development audit labels.
+
+## Optional activity audit
+
+Use a dedicated [WorkOS Audit Logs](https://workos.com/docs/audit-logs/events) organization matching the AuthKit deployment. Have the responsible operator register and independently review schema version 1 for the selected actions, with actor type `user` and one target of type `resource`. Put the selected names in the reviewed WorkOS role's `actions` array. Configure only the `/audit_logs/events` path in the Fly custom API policy. Keep the external write credential there. No identity or audit credential belongs on the Sprite.
+
+| Action             | Eligible owner action                                                                                                  |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `resource.created` | A new document was generated locally.                                                                                  |
+| `resource.saved`   | An approved document pair was saved to the connected account. Reopening an existing pair cannot trigger another event. |
+
+The service uses an organization-specific opaque actor, a random target, the action time and the runtime's region from `SPRITE_REGION` or `FLY_REGION`. It suppresses optional audit without a verified assignment, a recognized region, the applicable action or current consent. It never accepts a location from the device. The resource reference is also the [idempotency key](https://workos.com/docs/reference/audit-logs/event/create). Text, file names, patient details, app mode, warnings and sign-in actions are excluded. Granting audit does not submit prior actions. Event timing can still reveal activity.
+
+Configure the organization's [Generic HTTPS log stream](https://workos.com/docs/audit-logs/log-streams) for JSON batches at the managed HTTPS origin's `POST /api/integrations/workos/audit`. Provision a unique high-entropy bearer value of 43–128 URL-safe characters in the stream's authorization header and as `WORKOS_AUDIT_STREAM_SECRET` in the managed secret manager. Set `WORKOS_AUDIT_STREAM_SOURCE` to the corresponding source. Use a separate secret per organization. Preserve authorization at the trusted proxy and disable body and header logs. Keep the stream separate from browser, device and SDK sign-in routes. Without this configuration, audit remains unavailable.
+
+A successful write only records acceptance. The managed receiver checks the authenticated source, organization and opaque actor, then sends only the permitted receipt fields through a signed `POST /internal/audit-receipt`. The owner matches action, target, actor, service region and exact occurrence time to an outstanding event. SQLite retains an organization-scoped digest of the remote event ID and the match time. A duplicate receipt cannot create a second effect. Ambiguous delivery can reconcile after restart. A failed write never rolls back a saved document. Withdrawing permission suppresses new sends and stops receipt reconciliation for that grant.
+
+For authorized qualification, compare the provider dashboard's precise UTC event time and action, target, organization and event ID against the private operation. Check the audit row's provider digest using SHA-256 over UTF-8 JSON of the two-element array containing organization ID and event ID. Keep identifiers out of evidence logs. Check another save after withdrawal and compare the stream and dashboard while verifying that sign-in still works. A matching isolated transport test cannot establish provider-side delivery.
 
 ## Service status
 

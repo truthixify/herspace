@@ -30,6 +30,8 @@
 
 **Partner authorization.** [Reviewed connection assignments](managed.md#reviewed-connection-assignments) bind Fly access policy, owner, runtime, purpose, version and recipient. Enabling live sharing also requires the current `approval` value from `GET /api/consents`. A changed disclosure must be reviewed again.
 
+**Optional audit.** SQLite schema 12 retains content-free event evidence. The [audit contract](managed.md#optional-activity-audit) separates creation, provider response and independent receipt through `POST /api/integrations/workos/audit`. An owner may decline or withdraw audit and still sign in.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

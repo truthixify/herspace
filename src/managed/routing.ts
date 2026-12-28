@@ -118,7 +118,9 @@ export async function dispatch(
     (response.headers.has('content-encoding') &&
       response.headers.get('content-encoding') !== 'identity') ||
     ((typeof role !== 'string' ||
-      ['/internal/rights', '/internal/connections'].includes(target.path)) &&
+      ['/internal/rights', '/internal/connections', '/internal/audit-receipt'].includes(
+        target.path,
+      )) &&
       response.headers.get(proofResponse) !== sha(signed))
   ) {
     await response.body?.cancel().catch(() => undefined);

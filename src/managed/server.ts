@@ -1,3 +1,4 @@
+import { receiveAudit } from './audit-stream.js';
 import { ManagedRights } from './rights.js';
 import { managedSession } from './capabilities.js';
 import { DeviceSessions } from './devices.js';
@@ -78,6 +79,8 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         if (req.method !== 'GET' || url.search) throw new HTTPError(404, 'Page unavailable.');
         return associations(c, path, res);
       }
+      if (req.method === 'POST' && req.url === '/api/integrations/workos/audit')
+        return sendJson(res, await receiveAudit(req, c, ledger));
       if (req.method === 'GET' && path === '/api/health' && !url.search)
         return sendJson(res, { ok: true, mode: 'live' });
       if (!path.startsWith('/api/')) {

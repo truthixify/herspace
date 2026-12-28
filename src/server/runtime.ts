@@ -1,3 +1,4 @@
+import { documentAudit } from '../connectors/audit.js';
 import { verifyFixture } from '../vault/review.js';
 import { ConsentLedger } from '../domain/consent.js';
 import type { PersonalGate } from '../access/sessions.js';
@@ -108,5 +109,13 @@ export function createRuntime(options: Options) {
       ids,
     );
   };
-  return { ...services, demo, forProfile, clock, removeMemory };
+  return {
+    ...services,
+    demo,
+    forProfile,
+    clock,
+    removeMemory,
+    audit: (action: 'resource.created' | 'resource.saved', source: string) =>
+      documentAudit(db, gateway, action, source),
+  };
 }

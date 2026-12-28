@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+export const auditAction = z.enum(['resource.created', 'resource.saved']);
+export const auditRegion = (env: NodeJS.ProcessEnv) =>
+  z
+    .string()
+    .regex(/^[a-z]{3}$/)
+    .safeParse(env.SPRITE_REGION ?? env.FLY_REGION).data;
 export const inventoryLife = 180000;
 const reviewedCopy = z
   .string()
@@ -49,6 +55,11 @@ export const reviewedRoute = z
     z.strictObject({
       ...common,
       role: z.literal('workos'),
+      actions: z
+        .array(auditAction)
+        .min(1)
+        .max(2)
+        .refine((entries) => new Set(entries).size === entries.length),
       organization: z.string().regex(/^org_[A-Za-z0-9]{1,96}$/),
     }),
   ])
@@ -122,7 +133,9 @@ export function recipient(r: ReviewedRoute) {
 export function routeDetails(r: ReviewedRoute) {
   switch (r.role) {
     case 'workos':
-      return 'Activity events for the HerSpace organization';
+      return r.actions
+        .map((a) => (a === 'resource.created' ? 'Creating a document' : 'Saving a document'))
+        .join(' · ');
     case 'deepgram':
       return 'nova-3 · ' + r.speech;
     case 'box':

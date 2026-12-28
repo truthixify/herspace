@@ -37,6 +37,14 @@ const settings = z.object({
     .transform((value) => value.split(','))
     .pipe(z.array(fingerprint).nonempty())
     .optional(),
+  WORKOS_AUDIT_STREAM_SECRET: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43,128}$/)
+    .optional(),
+  WORKOS_AUDIT_STREAM_SOURCE: z
+    .string()
+    .regex(/^[\w.-]{1,128}$/)
+    .optional(),
   WORKOS_CLIENT_ID: z.string().regex(/^client_[A-Za-z0-9]+$/),
   WORKOS_ORG_ID: z.string().regex(/^org_[A-Za-z0-9]+$/),
   WORKOS_ISSUER: address,
@@ -60,7 +68,10 @@ export function routingSettings(env: NodeJS.ProcessEnv) {
     key,
     token: v.SPRITES_ROUTE_TOKEN,
     organization: v.HERSPACE_SPRITES_ORG,
-    auditOrganization: env.WORKOS_ORG_ID,
+    auditOrganization:
+      env.WORKOS_AUDIT_STREAM_SECRET && env.WORKOS_AUDIT_STREAM_SOURCE
+        ? env.WORKOS_ORG_ID
+        : undefined,
     image: v.HERSPACE_OWNER_IMAGE,
     keyId: authorityId(publicKey, v.HERSPACE_SCHEDULER_PUBLIC_KEY),
   };
@@ -74,6 +85,17 @@ export function managedSettings(env: NodeJS.ProcessEnv): Settings {
       'Check managed access settings: ' + parsed.error.issues.map((i) => i.path[0]).join(', '),
     );
   const c = parsed.data;
+  if (
+    !!c.WORKOS_AUDIT_STREAM_SECRET !== !!c.WORKOS_AUDIT_STREAM_SOURCE ||
+    (c.WORKOS_AUDIT_STREAM_SECRET &&
+      [
+        c.HERSPACE_ACCESS_SECRET,
+        c.WORKOS_API_KEY,
+        env.HERSPACE_AUTHORITY_PRIVATE_KEY,
+        env.SPRITES_ROUTE_TOKEN,
+      ].includes(c.WORKOS_AUDIT_STREAM_SECRET))
+  )
+    throw new Error('Use a distinct stream secret and a dedicated source.');
   if (
     Object.keys(env).some((k) =>
       /^SPRITES_PROVISION_|^HERSPACE_IMAGE_|^HERSPACE_SCHEDULER_PRIVATE/.test(k),

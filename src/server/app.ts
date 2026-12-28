@@ -81,6 +81,7 @@ export function createApp(options: Options) {
   const runtime = createRuntime(options);
   // An interrupted transfer must reconcile the existing files before sending either half again.
   db.prepare("UPDATE brief_files SET destination='failed' WHERE destination='sending'").run();
+  db.prepare("UPDATE audit_events SET status='unknown' WHERE status='sending'").run();
   const { events, access, store, demo, clock, consent } = runtime;
   const streams = new Set<ServerResponse>();
   const exports = globalThis.__HERSPACE_DEV__
@@ -676,6 +677,13 @@ export function createApp(options: Options) {
           throw new HTTPError(422, 'Review a local preview and select it to share with Box.');
         if (!saveToBox && previewId)
           throw new HTTPError(422, 'Choose an existing preview only when saving to Box.');
+        const previouslySaved =
+          previewId &&
+          db
+            .prepare(
+              "SELECT 1 FROM brief_files WHERE profile_id=? AND source_id=? AND destination='box'",
+            )
+            .get(id, previewId);
         const { record, markdown, pdf, destination } = previewId
           ? await confirmBrief(store, box, id, previewId)
           : await generateVisitBrief(
@@ -687,6 +695,18 @@ export function createApp(options: Options) {
         events.emit({ type: 'brief_ready', profileId: id, id: record.id });
         if (globalThis.__HERSPACE_DEV__)
           await access.audit('vault.brief_generated', now).catch(() => undefined);
+        else if (
+          consent.allows('audit') &&
+          !previouslySaved &&
+          (destination === 'local' || destination === 'box')
+        ) {
+          void track(
+            runtime
+              .audit(destination === 'local' ? 'resource.created' : 'resource.saved', record.id)
+              .then(() => events.emit({ type: 'consents_changed', profileId: id }))
+              .catch(() => consent.report('workos', false)),
+          );
+        }
         return sendJson(res, {
           record: { ...record, ...recordView(store, record) },
           markdown,

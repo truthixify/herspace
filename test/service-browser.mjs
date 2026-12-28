@@ -123,3 +123,81 @@ test('an owner reviews the actual model and must reapprove a changed recipient b
   assert.deepEqual(requests(), []);
   await context.close();
 });
+
+test('audit status distinguishes acceptance from a matched receipt with no activity text or identifiers in the UI', async (t) => {
+  const { withPartners, qualify } = await import('./partner-harness.mjs');
+  const { secret } = await import('./identity-harness.mjs');
+  const s = await browserService(t, await privateServices(t));
+  s.config.WORKOS_AUDIT_STREAM_SOURCE = 'isolated';
+  s.config.WORKOS_AUDIT_STREAM_SECRET = secret();
+  const a = await s.account();
+  const p = await withPartners(s, a);
+  const url = s.config.HERSPACE_ACCESS_ORIGIN;
+  const role = p.roles.find((r) => r.role === 'workos');
+  p.write(p.roles, {
+    ['/v1/gateway/custom_api/' + role.connection + '/audit_logs/events']: {
+      status: 201,
+      body: { success: true },
+    },
+  });
+  assert.equal((await qualify(s, [p.settings])).issues, 0);
+  assert.equal((await a.web.captured('profile/setup', {}, randomUUID(), 'PUT')).status, 200);
+  const context = await s.browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 390, height: 844 },
+    reducedMotion: 'reduce',
+  });
+  await context.addCookies([
+    {
+      name: '__Host-herspace_device',
+      value: a.web.token,
+      httpOnly: true,
+      sameSite: 'Strict',
+      secure: true,
+      url,
+    },
+  ]);
+  const page = await context.newPage();
+  await installAccessibilityChecks(page);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const review = async () => {
+    await page.goto(url + '/app');
+    await button('Account & privacy').click();
+    await button('Sharing choices').click();
+    await page.getByRole('button', { name: /Keep an external activity audit/ }).click();
+  };
+  await review();
+  await button('Allow this use').click();
+  await button('Disconnect WorkOS Audit Logs').waitFor();
+  const saved = await a.web.send('vault/visit-brief', {
+    method: 'POST',
+    body: { saveToBox: false },
+  });
+  assert.equal(saved.status, 200);
+  await review();
+  await page
+    .getByText('Provider accepted the request · delivery unverified', { exact: true })
+    .waitFor();
+  const event = { ...p.requests()[0].body.event, id: randomUUID() };
+  const result = await s.perform('/api/integrations/workos/audit', {
+    navigation: true,
+    body: [{ source: 'isolated', timestamp: new Date().toISOString(), event }],
+    headers: { authorization: 'Bearer ' + s.config.WORKOS_AUDIT_STREAM_SECRET },
+  });
+  assert.equal(result.body.matched, 1);
+  await button('Check latest job').click();
+  await page.getByText('Confirmed by matching a WorkOS event', { exact: true }).waitFor();
+  const content = await page.locator('body').innerText();
+  for (const hidden of [
+    event.actor.id,
+    event.targets[0].id,
+    event.id,
+    saved.body.record.filename,
+    role.connection,
+  ])
+    assert.ok(!content.includes(hidden));
+  await auditScreen(page, 'light', 'audit status');
+  await button('Disconnect WorkOS Audit Logs').click();
+  await button('Reauthorize sharing').waitFor();
+  await context.close();
+});

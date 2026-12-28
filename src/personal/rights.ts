@@ -21,6 +21,7 @@ const command = z.discriminatedUnion('action', [
   }),
 ]);
 const clearTables = [
+  'audit_events',
   'preparations',
   'wake_runs',
   'wake_policy',

@@ -16,6 +16,7 @@ interface GatewayRequest {
   headers?: Record<string, string>;
   body?: RequestInit['body'];
   timeoutMs?: number;
+  auditId?: string;
   preview?: PreviewConnectorMode;
 }
 
@@ -169,6 +170,16 @@ export class SpritesConnectorClient {
       if (!allowedHeaders.has(key.toLowerCase())) throw new Error('Unsupported connector header');
       headers.set(key, value);
     }
+    if (input.auditId) {
+      if (
+        provider !== 'workos' ||
+        pathname !== 'audit_logs/events' ||
+        method !== 'POST' ||
+        !/^[-a-f0-9]{36}$/.test(input.auditId)
+      )
+        throw new Error('Invalid audit operation.');
+      headers.set('idempotency-key', input.auditId);
+    }
     const base = this.config.HERSPACE_GATEWAY_BASE_URL;
     const url = `${base}/${gatewayProvider}/${connection}/${path}`;
     if (!globalThis.__HERSPACE_DEV__ && !this.gate?.verifyConnector)
@@ -181,7 +192,7 @@ export class SpritesConnectorClient {
     );
     verify?.();
     this.consent?.authorize(provider);
-    const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000);
+    const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000, input.auditId);
     const started = performance.now();
     let response: Response | undefined;
     try {

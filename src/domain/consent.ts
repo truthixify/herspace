@@ -73,7 +73,8 @@ const policies: Record<
   audit: {
     provider: 'workos',
     title: 'Keep an external activity audit',
-    fields: 'Action names and times without health content.',
+    fields:
+      'Document creation and save events, time, service region and opaque actor and resource references. No text or filenames.',
     decline: 'Sign-in and device control still work.',
   },
 };
@@ -257,7 +258,7 @@ export class ConsentLedger {
     if (extra) this.require(extra);
     this.require(operation[provider]);
   }
-  beginRequest(provider: Provider, timeout: number) {
+  beginRequest(provider: Provider, timeout: number, operationId?: string) {
     if (
       globalThis.__HERSPACE_DEV__ &&
       (this.demonstration || this.config.HERSPACE_CONNECTOR_MODE === 'preview')
@@ -276,6 +277,7 @@ export class ConsentLedger {
       version,
       timeout,
       this.clock,
+      operationId,
     );
     return (status: number) => {
       finish(status);
@@ -302,6 +304,9 @@ export class ConsentLedger {
       if (result) return result;
     }
     return null;
+  }
+  approvedAuditAction(action: string) {
+    return this.gate?.providers?.workos?.actions?.includes(action) && this.grant('audit');
   }
   report(provider: Provider, success: boolean) {
     if (success) this.failures.delete(provider);

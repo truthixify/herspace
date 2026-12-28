@@ -62,6 +62,7 @@ export interface ProviderTerms {
   recipient?: string;
   detail?: string;
   commitment?: string;
+  actions?: string[];
   checkedAt?: string;
   until?: number;
   version: number;

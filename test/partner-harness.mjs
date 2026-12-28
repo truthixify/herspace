@@ -18,7 +18,12 @@ export function rolesFor(s) {
     { ...base(), role: 'box', account: '8120303' },
     { ...base(), role: 'llm', provider: 'openai', model: 'isolated-model' },
     { ...base(), role: 'pinecone', index: 'private-index', kind: 'documents' },
-    { ...base(), role: 'workos', organization: s.config.WORKOS_ORG_ID },
+    {
+      ...base(),
+      role: 'workos',
+      actions: ['resource.created', 'resource.saved'],
+      organization: s.config.WORKOS_ORG_ID,
+    },
   ];
 }
 export function grants(row, roles) {
@@ -85,6 +90,7 @@ export async function withPartners(s, a, roles = rolesFor(s)) {
     });
   write();
   await a.service.stop();
+  a.service.env.SPRITE_REGION = 'ord';
   a.service.env.NODE_OPTIONS =
     '--import=' + new URL('./partner-transport.mjs', import.meta.url).href;
   await a.service.start();

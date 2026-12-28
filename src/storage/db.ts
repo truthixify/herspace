@@ -211,6 +211,13 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         `);
       if (version < 10) createOperations(db);
       if (version < 11) createPreparation(db);
+      if (version < 12)
+        db.exec(`CREATE TABLE audit_events(
+      reference TEXT PRIMARY KEY,resource TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN('resource.created','resource.saved')),
+      grant_id INTEGER NOT NULL,occurred_at TEXT NOT NULL,region TEXT NOT NULL,actor TEXT NOT NULL,organization TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN('sending','accepted','failed','unknown','confirmed')),
+      provider_digest TEXT UNIQUE,confirmed_at TEXT,UNIQUE(action,resource)
+      ) STRICT;`);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

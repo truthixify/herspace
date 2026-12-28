@@ -134,7 +134,7 @@ function provider(config, mode = {}) {
       const report = {
         owner: body.env.HERSPACE_OWNER_ID,
         environment: body.env.HERSPACE_ENVIRONMENT_ID,
-        schema: mode.schema ?? 11,
+        schema: mode.schema ?? 12,
         private: true,
         empty: !mode.seed,
         ready: body.argv.at(-1) === '--check-service',
@@ -371,7 +371,7 @@ test('compiled owner initialization is idempotent and never reassigns an existin
   assert.deepEqual(JSON.parse(one.stdout), {
     owner: env.HERSPACE_OWNER_ID,
     environment: env.HERSPACE_ENVIRONMENT_ID,
-    schema: 11,
+    schema: 12,
     private: true,
     empty: true,
     ready: false,

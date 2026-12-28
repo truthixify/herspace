@@ -1,3 +1,4 @@
+import { matchEvent } from '../connectors/audit.js';
 import { OwnerProviders } from './providers.js';
 import { delegationField, sha } from './delegation.js';
 import { wakePolicy, scheduledPreparation } from './wake.js';
@@ -116,6 +117,15 @@ function startPersonal(env: NodeJS.ProcessEnv) {
         ready: true,
         connections: gate.connections.current,
       });
+    }
+    if (req.method === 'POST' && req.url === '/internal/audit-receipt' && gate.active()) {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      if (typeof proof !== 'string') throw new HTTPError(403, 'Receipt unavailable.');
+      res.setHeader('x-herspace-response', sha(proof));
+      const matched = matchEvent(db, await jsonBody(req));
+      if (matched) gate.connections.onChange?.();
+      return sendJson(res, { matched });
     }
     if (req.method === 'POST' && req.url === '/internal/connections' && gate.active()) {
       await gate.control(req);
