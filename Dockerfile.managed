@@ -1,0 +1,27 @@
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS dependencies
+WORKDIR /opt/herspace
+COPY --chmod=0644 package.json package-lock.json ./
+RUN node --input-type=commonjs -e "const fs=require('node:fs');const p=require('./package.json');const lock=require('./package-lock.json');const dependencies=Object.fromEntries(['@workos-inc/node','pdfkit','unpdf','zod'].map(k=>[k,p.dependencies[k]]));fs.writeFileSync('package.json',JSON.stringify({name:p.name,version:p.version,type:'module',private:true,dependencies}));lock.packages['']={name:p.name,version:p.version,dependencies};fs.writeFileSync('package-lock.json',JSON.stringify(lock))" \
+    && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && npm prune --omit=dev --ignore-scripts --offline --no-audit --no-fund \
+    && test ! -d node_modules/@capacitor/core
+
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS links
+WORKDIR /opt/herspace
+ENV NODE_ENV=production
+COPY --from=dependencies /opt/herspace/node_modules ./node_modules
+COPY --from=dependencies /opt/herspace/package.json ./
+COPY --chmod=0644 dist/release/access/server.js ./dist/release/access/
+COPY --chmod=0644 scripts/managed-host.mjs ./scripts/
+RUN chmod -R a+rX scripts dist && test -r scripts/managed-host.mjs
+EXPOSE 8080
+USER node
+CMD ["node","scripts/managed-host.mjs","links"]
+
+FROM links AS access
+USER root
+COPY --chmod=0644 dist/release/provisioner/worker.js ./dist/release/provisioner/
+COPY www/dist/ ./www/dist/
+COPY dist/release/site/ ./dist/release/site/
+RUN chmod -R a+rX www dist && install -d -m 0700 -o node -g node /data
+CMD ["node","scripts/managed-host.mjs","access"]

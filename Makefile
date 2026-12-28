@@ -1,4 +1,4 @@
-.PHONY: ios-simulator-entry-test owner-image-check owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
+.PHONY: managed-image-check ios-simulator-entry-test owner-image-check owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
 
 setup:
 	npm ci
@@ -14,6 +14,11 @@ build dev lint fmt fmt-check:
 
 ci: fmt-check lint test build mobile-assets-check
 	node --import tsx --test test/*-release.mjs
+
+managed-image-check: build
+	docker build --platform linux/amd64 -f Dockerfile.managed --target links --iidfile dist/release/links-image.id .
+	docker build --platform linux/amd64 -f Dockerfile.managed --target access --iidfile dist/release/access-image.id .
+	ACCESS_IMAGE="$$(cat dist/release/access-image.id)" LINKS_IMAGE="$$(cat dist/release/links-image.id)" node --import tsx --test test/managed-image.mjs
 
 owner-image-check: owner-image
 	node --import tsx test/owner-image.mjs

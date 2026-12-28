@@ -19,6 +19,8 @@ import { authKit, type HostedIdentity } from './authkit.js';
 import { Attempts, type Client } from './attempts.js';
 import { associations, canSignIn, identityRoute } from './identity.js';
 
+export { associations } from './identity.js';
+
 function checkedUrl(req: IncomingMessage, c: Settings) {
   const target = req.url ?? '';
   const host = req.headers.host;
@@ -249,9 +251,10 @@ if (import.meta.main) {
       console.error('Could not start managed access.');
       process.exitCode = 1;
     });
-    server.listen(settings.PORT, '127.0.0.1', () =>
-      console.log('Managed access is listening behind the HTTPS proxy.'),
-    );
+    server.listen(settings.PORT, '127.0.0.1', () => {
+      process.send?.('ready');
+      console.log('Managed access is listening behind the HTTPS proxy.');
+    });
     for (const signal of ['SIGTERM', 'SIGINT'])
       process.once(signal, () => {
         server.stopPersonalRequests();

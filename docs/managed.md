@@ -35,6 +35,16 @@ Configure `HERSPACE_MOBILE_ORIGIN` to the access origin during `make mobile-sync
 
 Run `make ci` for isolated protocol checks. With Chrome and OpenSSL installed, `node --import tsx --test test/identity-browser.mjs` exercises the bundled app via a local HTTPS proxy with a test issuer. Neither test qualifies a live account, production distribution, or a device return.
 
+### Restricted hosting check
+
+`make managed-image-check` builds separate Linux images for the access service and the mobile return host. It exercises their HTTP behavior with temporary storage and external networking disabled. Use `Dockerfile.managed` targets `access` and `links` behind HTTPS on port 8080. Keep request and query logging off. Limit ingress to the trusted TLS edge that sets the original Host and protocol. The access host limits new sign-in attempts per forwarded client address.
+
+The return host receives only `HERSPACE_LINK_ORIGIN`, the approved Apple prefix or Android fingerprints and the optional host expiry. It serves the association documents and the return instructions. It has no access to the registry or provider credentials.
+
+Use a dedicated encrypted volume mounted at `/data` on a single access Machine. The launcher creates a private registry directory there, passes each child its separate settings, waits for the loopback listener and starts the provisioning worker when configured. Keep the host restricted to trusted operators. Both children use the same Unix account to share the SQLite files. This host has no dispatcher, audit stream or processor grants. Supply a separate private deployment for those services before any broader rollout.
+
+For a time-limited, single-member check, supply `HERSPACE_HOST_UNTIL` as a UTC timestamp to both hosts. The access host requires `HERSPACE_RESTRICTED_MEMBER` and at most one place. Set the service term to end before host shutdown so the worker can retire background work. Restrict the Sprites authorities to the approved label and name prefix, cap new allocations, and expire them. At the end verify actual schedule retirement, machine state, residual volumes, billing and the approved retention or deletion decision separately. Expiry only stops the host processes.
+
 ## Owner provisioning
 
 An explicit offer is required for new reservations. Configure `HERSPACE_PILOT_START` and `HERSPACE_PILOT_END` (UTC), `HERSPACE_PILOT_SUPPORT` (monitored address), `HERSPACE_PILOT_REVISION`, `HERSPACE_PILOT_CAPACITY`, `HERSPACE_PILOT_BUDGET_CENTS` and `HERSPACE_OWNER_RESERVE_CENTS`. Set capacity to zero to close intake without losing existing assignments. Publish the approved terms before enabling registration. This pilot is operator-funded. A reservation is an internal commitment of operating budget. The user is never billed.
