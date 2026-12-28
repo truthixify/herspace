@@ -5,7 +5,14 @@ import {
   higherSafety,
   urgentAssessment,
 } from '../../../src/domain/safety-rules';
-import { useEffect, type ReactNode, useRef, useState, type FormEvent } from 'react';
+import {
+  useLayoutEffect,
+  useEffect,
+  type ReactNode,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import {
   ArrowUp,
   AudioLines,
@@ -24,6 +31,7 @@ import {
   useApi,
   ApiFailure,
   errorMessage,
+  interruptedRequest,
   shortDate,
   type Activity,
   type State,
@@ -40,6 +48,7 @@ import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
+  draft: { text: string; uncertain: string };
   vault: (id?: string) => void;
   history: (entry: HistoryItem | null | 'calendar') => void;
   alert?: ReactNode;
@@ -274,16 +283,34 @@ function Sources({
   );
 }
 
-export function FriendScreen({ data, refresh, care, alert, warn, checkIn, history, vault }: Props) {
+export function FriendScreen({
+  draft,
+  data,
+  refresh,
+  care,
+  alert,
+  warn,
+  checkIn,
+  history,
+  vault,
+}: Props) {
   const api = useApi();
-  const [text, setText] = useState('');
+  const [text, setText] = useState(draft.text);
   const [error, setError] = useState('');
   const [reviewing, reviewMessage] = useState<Conversation>();
+  const [uncertainText, verifyMessage] = useState(draft.uncertain);
   const [pending, setPending] = useState<{
     message: string;
     previous?: string;
     corrected?: boolean;
   }>();
+  useLayoutEffect(() => {
+    draft.text = text;
+    draft.uncertain =
+      pending && !pending.corrected && text.trim() === pending.message
+        ? pending.message
+        : uncertainText;
+  }, [draft, text, uncertainText, pending]);
   const [latest, setLatest] = useState<Turn>();
   const [unassessed, setUnassessed] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
@@ -396,7 +423,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
     )
       return;
     const message = typeof body === 'string' ? body.trim() : preview ? sample : 'Voice message';
-    if (!message) return;
+    if (!message || (typeof body === 'string' && !correction && message === uncertainText)) return;
     const local = evaluateClinicalSafety({
       mode: data.profile.mode,
       currentOrRecentPregnancy: data.currentOrRecentPregnancy,
@@ -424,7 +451,6 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
           minimumLevel: local.level,
           spoken: voiceEnabled,
         });
-        setText('');
       } else {
         const form = new FormData();
         const extension = body.type.split(';')[0]?.split('/')[1] ?? 'webm';
@@ -440,7 +466,12 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
         !['caution', 'normal', 'urgent'].includes(turn.safety.level)
       ) {
         warn(urgentAssessment('unassessed'));
+        if (typeof body === 'string' && !correction) verifyMessage(message);
         throw new Error('No confirmed assessment was received.');
+      }
+      if (typeof body === 'string' && !correction) {
+        setText('');
+        verifyMessage('');
       }
       const checked = higherSafety(
         local,
@@ -481,7 +512,15 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
       if (signal?.aborted) return;
       if (e instanceof ApiFailure && e.urgentAction) warn(urgentAssessment(e.urgentAction));
       setUnassessed(typeof body !== 'string' && !(e instanceof ApiFailure && e.urgentAction));
-      setError(errorMessage(e));
+      if (interruptedRequest(e)) {
+        if (typeof body === 'string' && !correction) verifyMessage(message);
+        else
+          setError(
+            errorMessage(e) +
+              ' This request may have reached your conversation. Check History before sending again.',
+          );
+        void refresh();
+      } else setError(errorMessage(e));
     } finally {
       setPending(undefined);
     }
@@ -550,7 +589,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
                   ? 'Talk or type, at your own pace.'
                   : 'Type at your own pace. Voice is off.'}
             </p>
-            {!testing && (
+            {!testing && !uncertainText && (
               <button
                 className="prompt"
                 disabled={busy || occupied}
@@ -681,6 +720,39 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
         />
       )}
       <div className="compose">
+        {uncertainText && (
+          <div className="interrupted-message">
+            <p role="alert" className="muted">
+              Your message may have arrived. Check History before sending it again. It won’t be
+              resent automatically.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" className="text-btn" onClick={() => history(null)}>
+                Check History
+              </button>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  verifyMessage('');
+                  input.current?.focus();
+                }}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  setText('');
+                  verifyMessage('');
+                }}
+              >
+                Discard draft
+              </button>
+            </div>
+          </div>
+        )}
         {error && (
           <p className="muted" role="alert">
             {error}{' '}
@@ -752,7 +824,10 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
             ref={input}
             placeholder="Write a message…"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (e.target.value.trim() !== uncertainText) verifyMessage('');
+            }}
             disabled={!!pending || occupied}
             required
             maxLength={4000}
@@ -761,7 +836,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
           <button
             type="submit"
             aria-label="Send message"
-            disabled={busy || occupied || !text.trim()}
+            disabled={busy || occupied || !text.trim() || text.trim() === uncertainText}
             className="icon-btn"
           >
             <ArrowUp size={20} />

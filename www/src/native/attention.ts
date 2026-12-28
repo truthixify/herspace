@@ -7,6 +7,9 @@ export function requiresAttention(pending?: ReturnType<DraftQueue['read']>) {
     status === 'storage' ||
     book.items.length === 100 ||
     (book.items.length > 0 &&
-      (status === 'review' || status === 'unverified' || book.items.some((item) => item.review)))
+      (status === 'review' ||
+        status === 'stalled' ||
+        status === 'unverified' ||
+        book.items.some((item) => item.review)))
   );
 }

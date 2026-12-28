@@ -265,7 +265,7 @@ export function useDraftSync(
     window.addEventListener('online', retry);
     window.addEventListener('herspace-resume', retry);
     const timer =
-      status === 'syncing'
+      status === 'syncing' || status === 'stalled'
         ? undefined
         : window.setTimeout(
             () => {
@@ -281,7 +281,8 @@ export function useDraftSync(
     };
   }, [count, status, queue, sync]);
   useEffect(() => {
-    if (connected && queue?.read().status === 'offline') void sync();
+    const current = queue?.read().status;
+    if (connected && (current === 'offline' || current === 'stalled')) void sync();
   }, [connected, queue, sync]);
   return sync;
 }

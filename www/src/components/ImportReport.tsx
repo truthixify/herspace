@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FilePlus2, FolderLock } from 'lucide-react';
 import { fileProblem, uploadBytes } from '../../../src/vault/documents';
-import { useApi, errorMessage } from '../api';
+import { useApi, interruptedRequest, errorMessage } from '../api';
 import { downloadBlob } from '../access/Export';
 import { Sheet } from './Sheet';
 import type { BoxListing } from './BoxFolders';
@@ -85,7 +85,15 @@ export function ImportReport({
         throw new Error('Couldn’t verify the saved report. Check your Vault before trying again.');
       open(record);
     } catch (reason) {
-      if (!signal.aborted) report(errorMessage(reason));
+      if (!signal.aborted)
+        report(
+          errorMessage(reason) +
+            (interruptedRequest(reason)
+              ? destination
+                ? ' Check Vault and Box for a saved copy before retrying.'
+                : ' Check Vault for a saved copy before retrying.'
+              : ''),
+        );
     } finally {
       if (!signal.aborted) progress('');
     }

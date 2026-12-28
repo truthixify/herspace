@@ -119,6 +119,12 @@ Leave `HERSPACE_OFFLINE_MINUTES` unset to require a connection for new native en
 
 Deploy the personal service before the client. Captured `POST /api/logs` responses include the persisted `origin`, `timeZone` and nullable `episodeId` for both the first commit and an idempotent replay. A client with an older response keeps the entry pending until the service can confirm these fields. Review [device storage and recovery](mobile.md#app-lock-and-private-entries) before enabling offline access.
 
+### Restoring a connection
+
+The signed-in companion reads `GET /api/state` after a new event stream opens. Fifteen-second stream comments let the client distinguish inactivity from a stalled connection. It closes an unresponsive stream after 35 seconds and retries with a new authorization check. An open History record is fetched again, while a correction in progress retains its original revision for comparison.
+
+A keyed History correction records the operation and version change atomically. An identical retry checks the persisted receipt without publishing the change or initiating indexing again. If another correction has already superseded it, fetch the current record and compare before saving. The entry keeps its original capture time and time zone even when the correction is submitted from another device.
+
 ## Personal entry
 
 The personal clients require `surface: "managed"` and `synthetic: false` from `GET /api/session`. Signed-out capabilities distinguish device verification, enrollment and reconnection. An open offer with budget and capacity is necessary for new reservations. The client displays the actual free service term and availability before accepting its revision. Closed enrollment still permits a configured reconnect. A failed or interrupted request can be retried with the original verification operation until it expires. After expiry, sign in again with the same account.

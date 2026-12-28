@@ -686,6 +686,7 @@ export function createApp(options: Options) {
           : gate && options.removalLedger
             ? { environment: gate.environment, ledger: options.removalLedger }
             : undefined,
+        req.method === 'PATCH' ? req.headers['idempotency-key'] : undefined,
       );
       return sendJson(res, {
         ...result,

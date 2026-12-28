@@ -5,7 +5,17 @@ import { DeclinedAnswers, declinedFields } from './DeclinedAnswers';
 import { useState, useRef, useLayoutEffect, type FormEvent } from 'react';
 import type { HistoryItem } from '../../../src/server/history';
 import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
-import { ApiFailure, errorMessage, shortDate, useApi, type Safety, type State } from '../api';
+import {
+  ApiFailure,
+  interruptedRequest,
+  errorMessage,
+  shortDate,
+  useApi,
+  type Safety,
+  type State,
+} from '../api';
+import { receiptSchema } from '../logReceipt';
+import { validateSpace } from '../access/session';
 import { entryLabels } from '../access/Removal';
 
 export function EntryFacts({ item }: { item: HistoryItem }) {
@@ -292,6 +302,38 @@ function applyChanges(form: HTMLFormElement, draft: DraftChanges) {
     }
   }
 }
+async function confirmCorrection<T>(
+  submit: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+) {
+  const delays = [1000, 3000];
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await submit(AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+    } catch (error) {
+      if (!interruptedRequest(error)) throw error;
+      if (attempt >= delays.length || document.hidden || !navigator.onLine)
+        throw new Error(
+          'The save may have reached HerSpace. Reconnect and use Save correction again to confirm it.',
+        );
+      await new Promise<void>((resolve, reject) => {
+        const stop = () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        };
+        const timer = window.setTimeout(() => {
+          signal.removeEventListener('abort', stop);
+          resolve();
+        }, delays[attempt]);
+        signal.addEventListener('abort', stop, { once: true });
+        if (signal.aborted) stop();
+      });
+      if (document.hidden) throw new Error('Reopen the correction to check whether it was saved.');
+    }
+  }
+}
+
 export function Correction({
   item,
   data,
@@ -320,6 +362,9 @@ export function Correction({
   const base = useRef<DraftChanges>({});
   const initial = useRef(data);
   const restored = useRef(false);
+  const operation = useRef<{ changes: string; id: string } | undefined>(undefined);
+  const pending = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
   useLayoutEffect(() => {
     if (!form.current || restored.current) return;
     restored.current = true;
@@ -332,7 +377,7 @@ export function Correction({
   }, [conflict, review, warning, error]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || conflict) return;
+    if (busy || pending.current || conflict) return;
     report('');
     if (!review) {
       const patch = fields(e.currentTarget);
@@ -379,29 +424,73 @@ export function Correction({
       show(changes);
       return;
     }
+    const changes = JSON.stringify(review);
+    if (operation.current?.changes !== changes)
+      operation.current = { changes, id: crypto.randomUUID() };
+    const key = operation.current.id;
+    const controller = new AbortController();
+    pending.current = controller;
     setBusy(true);
     try {
       const {
         item: next,
         state,
         safety,
-      } = await api<{ item: HistoryItem; state: State; safety?: Safety }>(url, review, 'PATCH', {
-        'If-Match': '"' + item.revision + '"',
-      });
+        receipt,
+      } = await confirmCorrection(
+        (signal) =>
+          api<{ item: HistoryItem; state: State; safety?: Safety; receipt: unknown }>(
+            url,
+            review,
+            'PATCH',
+            {
+              'If-Match': '"' + item.revision + '"',
+              'Idempotency-Key': key,
+            },
+            signal,
+          ),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       if (safety) warn(safety);
-      if (next?.id !== item.id || next.kind !== item.kind || next.revision !== item.revision + 1)
+      const proof = receiptSchema.safeParse(receipt);
+      if (
+        !proof.success ||
+        proof.data.clientEventId !== key ||
+        proof.data.entryId !== item.id ||
+        proof.data.revision !== item.revision + 1 ||
+        next?.id !== item.id ||
+        next.kind !== item.kind ||
+        next.revision !== proof.data.revision ||
+        next.episodeId !== item.episodeId ||
+        next.origin !== item.origin ||
+        next.occurredAt !== item.occurredAt ||
+        next.timeZone !== item.timeZone ||
+        next.localDate !== (review.start_date ?? review.log_date ?? item.localDate)
+      )
         throw new Error('Couldn’t confirm the new version. Check History before saving again.');
+      if (!__HERSPACE_DEV__) validateSpace(state, true);
       done(next, state, initial.current);
     } catch (e) {
+      if (controller.signal.aborted) return;
       if (e instanceof ApiFailure && e.status === 412) {
         try {
-          set(await api<HistoryItem>(url));
+          const saved = await api<HistoryItem>(url, undefined, 'GET', {}, controller.signal);
+          if (
+            saved.id !== item.id ||
+            saved.kind !== item.kind ||
+            saved.episodeId !== item.episodeId ||
+            saved.revision <= item.revision
+          )
+            throw new Error('Couldn’t confirm the saved version. Check History.');
+          set(saved);
         } catch (error) {
           report(errorMessage(error));
         }
       } else report(errorMessage(e));
     } finally {
-      setBusy(false);
+      pending.current = undefined;
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
   return (
@@ -469,7 +558,7 @@ export function Correction({
       </fieldset>
       {!conflict && (
         <button className="primary" disabled={busy}>
-          {review ? 'Save correction' : 'Review changes'}
+          {busy ? 'Confirming your correction…' : review ? 'Save correction' : 'Review changes'}
         </button>
       )}
       <button className="text-btn" type="button" disabled={busy} onClick={cancel}>

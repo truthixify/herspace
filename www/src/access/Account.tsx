@@ -81,7 +81,8 @@ export function Account({
           ? 'status'
           : undefined,
   );
-  const pending = usePending()?.book.items.length;
+  const queue = usePending();
+  const pending = queue?.book.items.length;
   const api = useApi();
   const [devices, list] = useState<Device[]>();
   const [removing, remove] = useState<Device>();
@@ -344,14 +345,18 @@ export function Account({
             <PendingEntries exit />
             {draft && (
               <strong>
-                There’s an unsaved check-in on this page. Go back to save it or discard it when
-                signing out.
+                You have an unsaved check-in or message on this device. Go back to review it or
+                discard it when signing out.
               </strong>
             )}
             <button className="secondary" disabled={busy} onClick={back}>
               {pending ? 'Cancel' : 'Go back'}
             </button>
-            <button className="primary" disabled={busy} onClick={exit}>
+            <button
+              className="primary"
+              disabled={busy || queue?.status === 'syncing'}
+              onClick={exit}
+            >
               {draft || pending ? 'Discard and sign out' : 'Confirm sign out'}
             </button>
           </>

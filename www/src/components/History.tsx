@@ -270,6 +270,7 @@ export function History({
   const [removing, remove] = useState(false);
   const [receipt, show] = useState<RemovalStatus>();
   const [notice, say] = useState('');
+  const [unconfirmed, warnStale] = useState(false);
   const [days, counts] = useState<Page['days']>([]);
   const [episodes, remember] = useState<Page['episodes']>([]);
   const pane = useRef<HTMLDivElement>(null);
@@ -293,32 +294,52 @@ export function History({
     pane.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
   }, [item, receipt, editing, removing, cursor]);
   useEffect(() => {
-    if (!item || item.kind !== 'conversation' || !item.review || removing) return;
-    let active = true;
-    const id = item.id;
-    api<HistoryItem>('history/conversation/' + id)
+    warnStale(false);
+    if (!item || removing || editing || receipt) return;
+    const { id, kind } = item;
+    const controller = new AbortController();
+    api<HistoryItem>(
+      'history/' + kind + '/' + encodeURIComponent(id),
+      undefined,
+      'GET',
+      {},
+      controller.signal,
+    )
       .then((row) => {
-        if (!active) return;
-        if (row.id !== id || row.kind !== 'conversation' || !row.review)
-          throw new Error('Couldn’t verify this message.');
+        if (controller.signal.aborted) return;
+        if (
+          row.id !== id ||
+          row.kind !== kind ||
+          row.episodeId !== item.episodeId ||
+          row.revision < item.revision ||
+          (item.review && !row.review)
+        )
+          throw new Error('Couldn’t verify this entry.');
+        if (row.revision > item.revision) {
+          say('This entry changed on another device. Showing the saved version.');
+          if (day) select(row.localDate);
+        }
         choose((saved) =>
           saved?.id === id &&
           saved.revision <= row.revision &&
-          (saved.revision !== row.revision || saved.review?.stage !== row.review?.stage)
+          (saved.revision < row.revision ||
+            saved.review?.stage !== row.review?.stage ||
+            saved.reviewStatus !== row.reviewStatus ||
+            saved.timer?.changedAt !== row.timer?.changedAt)
             ? row
             : saved,
         );
       })
       .catch((e) => {
-        if (active) {
+        if (controller.signal.aborted) return;
+        if (e instanceof ApiFailure && [401, 403, 404, 410].includes(e.status)) {
+          drafts.current.delete(id);
           back();
-          say(errorMessage(e));
-        }
+          say('This entry is no longer available. Check your current history.');
+        } else warnStale(true);
       });
-    return () => {
-      active = false;
-    };
-  }, [item?.id, data.syncedAt, api, removing]);
+    return () => controller.abort();
+  }, [item?.id, item?.kind, data, api, removing, editing, receipt]);
   useEffect(() => {
     if (item || receipt || review) return;
     let current = true;
@@ -427,6 +448,14 @@ export function History({
                   {entryLabels[item.kind]} · {shortDate(item.localDate, true)}
                 </h3>
               </div>
+              {unconfirmed && (
+                <div className="access-note" role="status">
+                  Couldn’t check for a newer version. These are the last details you opened.
+                  <button className="text-btn" onClick={() => void refresh()}>
+                    Check again
+                  </button>
+                </div>
+              )}
               <EntryFacts item={item} />
               {item.review && !data.demo && 'transcript' in item.value && (
                 <>

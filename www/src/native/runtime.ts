@@ -149,7 +149,7 @@ export class PhoneTransport {
   private recovery?: string;
   async needsRecovery() {
     if (!this.installed || this.grant) return false;
-    await this.cleanup;
+    await this.finishCleanup();
     return !!(await this.protectedTarget?.());
   }
   private renewal?: Promise<Response>;
@@ -167,7 +167,24 @@ export class PhoneTransport {
   private approved: string[] = [];
   private base = '';
   private cleanup?: Promise<void>;
-  onForget?: (preserve: boolean) => Promise<void>;
+  private erase?: () => Promise<void>;
+
+  get cleanupPending() {
+    return !!this.erase;
+  }
+  private async finishCleanup() {
+    if (!this.cleanup && this.erase) {
+      this.cleanup = this.erase()
+        .then(() => {
+          this.erase = undefined;
+        })
+        .finally(() => {
+          this.cleanup = undefined;
+        });
+    }
+    await this.cleanup;
+  }
+  onForget?: (preserve: boolean, target?: { scope: string; endpoint: string }) => Promise<void>;
   protectedTarget?: () => Promise<{ scope: string; endpoint: string; pending: number } | undefined>;
   get alternatives() {
     return this.approved.filter((address) => address !== this.endpoint);
@@ -191,6 +208,7 @@ export class PhoneTransport {
 
   async prepare() {
     if (!this.installed) return;
+    await this.finishCleanup();
     this.ready ??= this.bridge
       .open()
       .then(async (device) => {
@@ -235,7 +253,10 @@ export class PhoneTransport {
     return this.ready;
   }
   async confirmExit(discard: boolean) {
-    if (!discard && (await this.protectedTarget?.())?.pending)
+    const target = await this.protectedTarget?.();
+    if (target && (target.scope !== this.grant?.scope || target.endpoint !== this.endpoint))
+      throw new Error('Reconnect to the original account and service to manage these entries.');
+    if (!discard && target?.pending)
       throw new Error('Sync or explicitly discard your pending entries before leaving.');
   }
   async changeEndpoint(
@@ -318,21 +339,31 @@ export class PhoneTransport {
     return this.base === this.endpoint;
   }
   async forget(owner?: Device, preserve = false) {
-    if (!this.installed || (owner && this.grant && !matches(this.grant, owner))) return;
+    if (!this.installed || (owner && (!this.grant || !matches(this.grant, owner)))) return;
+    if (this.erase) return this.finishCleanup();
+    const target = this.grant
+      ? { scope: this.grant.scope, endpoint: this.grant.origin }
+      : undefined;
     this.version++;
     this.recovery = preserve ? (this.grant?.recovery ?? this.recovery) : undefined;
     this.grant = undefined;
     this.policy = undefined;
     this.sample = undefined;
-    this.cleanup = Promise.all([
-      this.bridge.store(
-        this.atDefault && !this.recovery
-          ? {}
-          : { session: JSON.stringify({ origin: this.endpoint, recovery: this.recovery }) },
-      ),
-      this.onForget?.(preserve),
-    ]).then(() => {});
-    await this.cleanup;
+    const session =
+      this.atDefault && !this.recovery
+        ? {}
+        : { session: JSON.stringify({ origin: this.endpoint, recovery: this.recovery }) };
+    this.erase = async () => {
+      const results = await Promise.allSettled([
+        this.bridge.store(session),
+        this.onForget?.(preserve, target),
+      ]);
+      if (results.some((r) => r.status === 'rejected'))
+        throw new Error(
+          'Protected data may remain on this device. Unlock it, check storage and try again to finish disconnecting.',
+        );
+    };
+    await this.finishCleanup();
   }
   async send(path: string, init: RequestInit, owner?: Device): Promise<Response> {
     if (this.renewal) {
@@ -363,7 +394,7 @@ export class PhoneTransport {
       return res;
     };
     if (!this.installed) return checkRenewal(await fetch('/api/' + path, init));
-    await this.cleanup;
+    await this.finishCleanup();
     if (this.suspended && path !== 'session') throw new Error('Unlock this phone to continue.');
     await this.prepare();
     if (!this.endpoint) throw new Error('Personal enrollment is closed for this build.');

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { appointmentBrief, Selection } from '../../../src/vault/appointment-brief';
-import { errorMessage, useApi } from '../api';
+import { interruptedRequest, errorMessage, useApi } from '../api';
 import { BriefText, type Brief } from './RecordViewer';
 
 type Preview = Extract<Awaited<ReturnType<typeof appointmentBrief>>, { preview: true }>;
@@ -44,7 +44,12 @@ export function VisitBriefPreview({
         throw new Error('The saved files could not be verified. Check the brief in Vault.');
       kept(saved);
     } catch (e) {
-      report(errorMessage(e));
+      report(
+        errorMessage(e) +
+          (interruptedRequest(e)
+            ? ' Check Vault for this brief. A retry will check the same preview before saving.'
+            : ''),
+      );
     } finally {
       save(false);
       lock(false);

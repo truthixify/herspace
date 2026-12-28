@@ -77,7 +77,8 @@ type Sync = {
   send(body: Omit<Draft, 'payload' | 'review'> & LogInput, signal: AbortSignal): Promise<unknown>;
   accepted(safety: Safety): void;
 };
-export type Status = 'ready' | 'syncing' | 'offline' | 'review' | 'storage' | 'unverified';
+export type Status =
+  'ready' | 'syncing' | 'offline' | 'stalled' | 'review' | 'storage' | 'unverified';
 const wrongSpace =
   'These drafts belong to another space. Reconnect the original account and service.';
 const storageError = 'Protected storage is unavailable. Check free space and try again.';
@@ -146,9 +147,15 @@ export class DraftFile {
     this.version++;
     return this.writes;
   }
-  clear() {
+  clear(target?: Target) {
     void this.seal();
-    return this.serial(() => this.store.saveDrafts({}));
+    return this.serial(async () => {
+      if (target) {
+        const { value } = await this.store.drafts();
+        if (value !== undefined && !matches(decode(value), target)) throw new Error(wrongSpace);
+      }
+      await this.store.saveDrafts({});
+    });
   }
   open(target: Target, platform?: Draft['origin']) {
     void this.seal();
@@ -202,6 +209,7 @@ export class DraftFile {
 export class DraftQueue {
   private work: Promise<void> = Promise.resolve();
   private running?: Promise<void>;
+  private interruptions = 0;
   private abort = new AbortController();
   private listeners = new Set<() => void>();
   private snapshot: { book: Book; status: Status };
@@ -387,9 +395,11 @@ export class DraftQueue {
             ...book,
             items: book.items.map((row) => (row === first ? { ...row, review: true } : row)),
           })).catch(() => {});
-        } else this.show(status === 401 ? 'unverified' : 'offline');
+        } else if (status === 401) this.show('unverified');
+        else this.show(++this.interruptions >= 4 ? 'stalled' : 'offline');
         return;
       }
+      this.interruptions = 0;
       const safety = higherSafety(localSafety(first), reply.safety);
       service.accepted(safety);
       try {

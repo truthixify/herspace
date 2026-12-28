@@ -344,6 +344,7 @@
   min-width: 0;
   max-width: 100%;
 }
+.compose:has(.interrupted-message),
 .compose:has(.voice-panel) {
   min-height: 0;
   max-height: max(168px, min(63dvh, 514px));

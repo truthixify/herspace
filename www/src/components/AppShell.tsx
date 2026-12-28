@@ -10,6 +10,7 @@ import { phoneNavigation } from '../native/lifecycle';
 import type { CloseAccount } from '../access/RemovalReceipt';
 import { useVerification } from '../access/FreshVerification';
 import { Account } from '../access/Account';
+import { validateSpace } from '../access/session';
 import { RetrySync, useDraftSync } from '../native/drafts';
 import { PendingEntries } from '../native/PendingEntries';
 import { Writes } from '../hooks/useWrite';
@@ -102,7 +103,8 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     const ticket = ++sequence.current;
     const load = async () => {
       try {
-        const next = await api<State>('state');
+        const next = await api<State>('state', undefined, 'GET', {}, AbortSignal.timeout(20000));
+        if (!__HERSPACE_DEV__ && api.owner) validateSpace(next, true);
         if (ticket === sequence.current) {
           setData((current) =>
             current?.profile.id === next.profile.id &&
@@ -136,15 +138,17 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [selectedDay, selectDay] = useState<string>();
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
+  const messageDraft = useMemo(() => ({ text: '', uncertain: '' }), [data?.profile.id, api]);
   useEffect(() => {
-    if (!draft || phone.installed) return;
+    if (phone.installed) return;
     const protect = (event: BeforeUnloadEvent) => {
+      if (!draft && !messageDraft.text.trim()) return;
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener('beforeunload', protect);
     return () => window.removeEventListener('beforeunload', protect);
-  }, [draft]);
+  }, [draft, messageDraft]);
   const remote = useRemoteUpdates(refresh, !!active);
   const [browserSettings, browserOpen] = useState(false);
   const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn, remote.enabled);
@@ -431,6 +435,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                   {tab === 'Friend' && (
                     <FriendScreen
+                      draft={messageDraft}
                       vault={(id) => {
                         navigate('Vault');
                         openReport(id);
@@ -694,7 +699,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             signOut={signOut}
             closeAccount={closeAccount}
             reload={refresh}
-            draft={draft}
+            draft={draft || !!messageDraft.text.trim()}
             inspect={inspect}
             close={() => {
               verification?.clear();

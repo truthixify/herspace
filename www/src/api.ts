@@ -66,24 +66,29 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
   ) {
     if (lifetime.signal.aborted) throw new ApiFailure(401, 'This device session ended.');
     const form = body instanceof FormData;
-    const res = await phone.send(
-      url,
-      {
-        method,
-        cache: 'no-store',
-        signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
-        headers: {
-          ...headers,
-          'X-HerSpace-Request': '1',
-          ...(owner
-            ? { 'X-HerSpace-Scope': owner.scope, 'X-HerSpace-Device': owner.deviceId }
-            : {}),
-          ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+    const res = await phone
+      .send(
+        url,
+        {
+          method,
+          cache: 'no-store',
+          signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
+          headers: {
+            ...headers,
+            'X-HerSpace-Request': '1',
+            ...(owner
+              ? { 'X-HerSpace-Scope': owner.scope, 'X-HerSpace-Device': owner.deviceId }
+              : {}),
+            ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: form ? body : body ? JSON.stringify(body) : undefined,
         },
-        body: form ? body : body ? JSON.stringify(body) : undefined,
-      },
-      owner,
-    );
+        owner,
+      )
+      .catch((reason: unknown) => {
+        if (owner && phone.installed && !phone.paired && !lifetime.signal.aborted) onLoss?.();
+        throw reason;
+      });
     if (
       owner &&
       phone.installed &&
@@ -145,6 +150,14 @@ export const api = clientFor();
 export const Requests = createContext(api);
 export function useApi() {
   return useContext(Requests);
+}
+export function interruptedRequest(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    error instanceof SyntaxError ||
+    (error instanceof DOMException && ['TimeoutError', 'NetworkError'].includes(error.name)) ||
+    (error instanceof ApiFailure && [408, 429, 500, 502, 503, 504].includes(error.status))
+  );
 }
 export function errorMessage(error: unknown) {
   return error instanceof Error && !(error instanceof TypeError)

@@ -547,3 +547,50 @@ it('retains a local capture when the receipt has a different zone, origin, revis
   expect(accepted).toHaveBeenCalledOnce();
   expect(queue.read().book.items).toHaveLength(0);
 });
+
+it('blocks cleanup of a different account or endpoint even when the clear was delayed', async () => {
+  const storage = new DeviceFile();
+  const file = new DraftFile(storage);
+  await (await file.open(target, 'ios')).append(original);
+  const saved = storage.value;
+  for (const request of [
+    { ...target, scope: randomUUID() },
+    { ...target, endpoint: 'https://elsewhere.invalid' },
+  ]) {
+    await expect(file.clear(request)).rejects.toThrow(/original/);
+    expect(storage.value).toBe(saved);
+    expect((await file.open(target, 'ios')).read().book.items[0]).toMatchObject(original);
+  }
+  await file.clear(target);
+  expect(storage.value).toBeUndefined();
+});
+it('backs off repeated interruptions without passing later entries or accepting a lost save', async () => {
+  const storage = new DeviceFile();
+  const file = new DraftFile(storage);
+  const queue = await file.open(target, 'ios');
+  await queue.append(original);
+  const next = { ...original, clientEventId: randomUUID() };
+  await queue.append(next);
+  const keys: string[] = [];
+  let down = true;
+  const sink: Sink = {
+    verify: async () => target,
+    send: async (body) => {
+      keys.push(body.clientEventId);
+      if (down) throw Object.assign(new TypeError('Unavailable'), { status: 503 });
+      return response(body.clientEventId);
+    },
+    accepted: vi.fn(),
+  };
+  for (let i = 0; i < 4; i++) await queue.sync(sink);
+  expect(queue.read().status).toBe('stalled');
+  expect(requiresAttention(queue.read())).toBe(true);
+  expect(keys).toEqual(Array(4).fill(original.clientEventId));
+  expect((await file.binding())?.pending).toBe(2);
+  down = false;
+  await queue.sync(sink);
+  expect(keys.slice(-2)).toEqual([original.clientEventId, next.clientEventId]);
+  expect(sink.accepted).toHaveBeenCalledTimes(2);
+  expect(queue.read().book.items).toHaveLength(0);
+  expect(requiresAttention(queue.read())).toBe(false);
+});

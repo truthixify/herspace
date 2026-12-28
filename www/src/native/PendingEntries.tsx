@@ -174,18 +174,30 @@ export function PendingEntries({ exit = false }: { exit?: boolean }) {
       ready: 'Saved on this phone',
       syncing: 'Syncing…',
       offline: 'Waiting for connection',
+      stalled: 'Sync paused',
       review: 'Review needed',
       unverified: 'Verify this phone',
       storage: 'Check storage',
     }[status];
   const controls = (
     <div className="form-stack">
+      {status === 'stalled' && (
+        <p role="alert">
+          We couldn’t confirm these entries after several attempts. They’re still on this phone.
+          Check your connection, then choose Sync now.
+        </p>
+      )}
       {status === 'storage' && (
         <p role="alert">
           Couldn’t update protected storage. Check free space. Unsaved changes may be lost.
         </p>
       )}
-      {exit && <strong>{label}. Leaving will discard unsynced entries from this phone.</strong>}
+      {exit && (
+        <strong>
+          {label}. Leaving will discard unsynced entries from this phone. Anything already accepted
+          stays in History.
+        </strong>
+      )}
       {status !== 'review' && (
         <button
           type="button"

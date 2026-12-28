@@ -143,10 +143,14 @@ function source(scope: JobContext, job: Job): Memory | null {
   return null;
 }
 
-export async function committedMemory(scope: JobContext, sourceId: string) {
-  if (!scope.queueMemory) return processMemory(scope, sourceId);
+export function memoryStatus(
+  scope: JobContext,
+  sourceId: string,
+  revision?: number,
+  schedule?: () => void,
+) {
   const job = jobFor(scope, sourceId);
-  if (!job) return 'off' as const;
+  if (!job || (revision !== undefined && job.revision !== revision)) return 'off' as const;
   if (
     job.grant_id !== scope.consent.grant('memory') ||
     (job.document_grant_id !== null &&
@@ -155,8 +159,13 @@ export async function committedMemory(scope: JobContext, sourceId: string) {
     return 'cancelled' as const;
   if (job.status === 'complete' && !scope.consent.canRecall(sourceId, false, job.revision))
     return 'uncertain' as const;
-  if (!['complete', 'cancelled', 'failed'].includes(job.status)) scope.queueMemory();
+  if (!['complete', 'cancelled', 'failed'].includes(job.status)) schedule?.();
   return job.status;
+}
+
+export async function committedMemory(scope: JobContext, sourceId: string) {
+  if (!scope.queueMemory) return processMemory(scope, sourceId);
+  return memoryStatus(scope, sourceId, undefined, scope.queueMemory);
 }
 
 export async function processMemory(scope: JobContext, sourceId: string) {

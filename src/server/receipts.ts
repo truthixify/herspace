@@ -55,7 +55,7 @@ export function oncePerEvent<T>(
   { db, profile, now }: Context,
   operation: string,
   data: unknown,
-  capture: Capture | undefined,
+  capture: Capture | Pick<Capture, 'clientEventId'> | undefined,
   write: () => { id: string; value: T; existing?: boolean; receiptRevision?: number },
   recover: (id: string) => T | undefined,
 ) {
@@ -84,7 +84,10 @@ export function oncePerEvent<T>(
         .prepare('SELECT revision,removed_at FROM entry_sources WHERE profile_id=? AND source_id=?')
         .get(profile.id, id);
       if (source && (source.removed_at || source.revision !== previous.source_revision))
-        throw new HTTPError(409, 'The saved version has changed. Review your history.');
+        throw new HTTPError(
+          operation === 'correction' ? 412 : 409,
+          'The saved version has changed. Review your history.',
+        );
       const value = recover(id);
       if (!value) throw new HTTPError(409, 'This entry is no longer available.');
       return {
@@ -100,7 +103,12 @@ export function oncePerEvent<T>(
     }
     const { id, value, existing, receiptRevision } = write();
     const receivedAt = now.toISOString();
-    if (!existing && capture && ['log', 'period', 'start', 'setup'].includes(operation)) {
+    if (
+      !existing &&
+      capture &&
+      'occurredAt' in capture &&
+      ['log', 'period', 'start', 'setup'].includes(operation)
+    ) {
       db.prepare(
         "UPDATE entry_sources SET occurred_at=?,received_at=?,time_zone=?,origin=?,local_date=CASE WHEN kind='care' THEN herspace_day(?,?) ELSE local_date END WHERE profile_id=? AND source_id=?",
       ).run(

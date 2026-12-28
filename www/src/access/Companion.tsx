@@ -194,6 +194,11 @@ function Private({
       clear('Signed out on this device.');
     } catch (e) {
       ending.current = false;
+      if (phone.installed && !phone.paired) {
+        client.close();
+        clear('Signed out on this device.');
+        return;
+      }
       if (e instanceof Error && 'status' in e && e.status === 401) {
         client.close();
         clear('Signed out on this device.');
@@ -394,6 +399,11 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
   };
   return (
     <Frame>
+      {notice && screen !== 'receipt' && (failure || unconfigured) && (
+        <p className="access-note" role="status">
+          {notice}
+        </p>
+      )}
       {screen === 'receipt' ? (
         <>
           <h1>Check a request</h1>
@@ -418,7 +428,9 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
               </p>
             </>
           )}
-          <h1>Can’t reach HerSpace</h1>
+          <h1>
+            {phone.cleanupPending ? 'Finish disconnecting this device' : 'Can’t reach HerSpace'}
+          </h1>
           {(!phone.installed || !phone.paired) && <HelpButton label />}
           <p role="alert">{failure}</p>
           <button className="primary" onClick={() => void refresh()}>

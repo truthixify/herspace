@@ -43,28 +43,43 @@ export function useRealtimeEvents(
     setNotifications(enabled(preference));
     setReminder(undefined);
     setMessage('');
-    let disconnect: () => void;
+    let disconnect: (() => void) | undefined;
     let retry: number | undefined;
+    let watchdog: number | undefined;
     let delay = 1000;
     let stopped = false;
-    let reconnecting = false;
+    let generation = 0;
+    function stop() {
+      generation++;
+      clearTimeout(retry);
+      clearTimeout(watchdog);
+      disconnect?.();
+      disconnect = undefined;
+      setConnected(false);
+    }
     function connect() {
+      if (stopped || phone.suspended) return;
+      const ticket = ++generation;
+      const current = () => !stopped && generation === ticket;
       const opened = () => {
-        if (stopped) return;
+        if (!current()) return;
         setConnected(true);
         delay = 1000;
-        if (reconnecting) void refresh();
+        void refresh();
       };
       const interrupted = () => {
-        disconnect();
-        if (stopped) return;
-        setConnected(false);
-        reconnecting = true;
+        if (!current()) return;
+        stop();
         retry = window.setTimeout(connect, delay);
         delay = Math.min(30000, delay * 2);
       };
+      const heartbeat = () => {
+        clearTimeout(watchdog);
+        // The service sends a comment every 15 seconds, even when no records change.
+        watchdog = window.setTimeout(interrupted, 35000);
+      };
       const receive = (data: CareEvent) => {
-        if (stopped || data.profileId !== profileId) return;
+        if (!current() || data.profileId !== profileId) return;
         if (data.type === 'safety_alert') {
           paused.current = true;
           latest.current(data.safety);
@@ -103,6 +118,7 @@ export function useRealtimeEvents(
         const controller = new AbortController();
         disconnect = () => controller.abort();
         async function listen() {
+          heartbeat();
           const response = await api.raw(
             'events?schedule=1',
             undefined,
@@ -115,14 +131,19 @@ export function useRealtimeEvents(
             !response.headers.get('content-type')?.startsWith('text/event-stream')
           )
             throw new Error('Reconnecting…');
-          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder('utf-8', { fatal: true });
           opened();
           let tail = '';
-          while (!stopped) {
+          while (current()) {
             const { value, done } = await reader.read();
-            if (done) return;
-            const parts = (tail + value).split('\n\n');
+            if (done || !current()) return;
+            const parts = (tail + decoder.decode(value, { stream: true }))
+              .replaceAll('\r\n', '\n')
+              .split('\n\n');
             tail = parts.pop()!;
+            if (tail.length > 65536) throw new Error('Incomplete update.');
+            if (parts.length) heartbeat();
             for (const frame of parts) {
               const raw = frame.split('\n').find((line) => line.startsWith('data: '));
               if (raw) receive(JSON.parse(raw.slice(6)));
@@ -142,18 +163,30 @@ export function useRealtimeEvents(
       }
     }
     connect();
+    const reconnect = () => {
+      stop();
+      if (phone.suspended || stopped) return;
+      delay = 1000;
+      connect();
+    };
     const resume = () => {
-      if (!document.hidden) void refresh();
+      if (document.hidden || phone.suspended) return;
+      if (!disconnect) reconnect();
+      else void refresh();
     };
     document.addEventListener('visibilitychange', resume);
-    window.addEventListener('online', resume);
+    window.addEventListener('online', reconnect);
+    window.addEventListener('offline', stop);
+    window.addEventListener('herspace-pause', stop);
+    window.addEventListener('herspace-resume', reconnect);
     return () => {
       stopped = true;
-      disconnect();
-      clearTimeout(retry);
-      setConnected(false);
+      stop();
       document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('online', resume);
+      window.removeEventListener('online', reconnect);
+      window.removeEventListener('offline', stop);
+      window.removeEventListener('herspace-pause', stop);
+      window.removeEventListener('herspace-resume', reconnect);
     };
   }, [api, profileId, preference, refresh]);
 

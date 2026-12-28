@@ -325,7 +325,9 @@ export function Removal({
             phones can clear data only after reconnecting. Unsynced entries may be lost.
           </p>
           <PendingEntries exit />
-          {draft && <p className="access-error">You have an unsaved check-in on this device.</p>}
+          {draft && (
+            <p className="access-error">You have an unsaved check-in or message on this device.</p>
+          )}
           <p>
             We aim to remove active records within 24 hours and expire backups within 30 days. Keep
             the receipt to check progress. You can export a copy before closing.

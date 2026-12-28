@@ -55,11 +55,11 @@ export function launchPhone() {
   if (!phone.installed) return;
   const protectedFile = async () => (await import('./drafts')).draftsOnPhone();
   phone.protectedTarget = async () => (await protectedFile()).binding();
-  phone.onForget = async (preserve) => {
+  phone.onForget = async (preserve, target) => {
     queued = undefined;
     reminder = undefined;
     const draftFile = await protectedFile();
-    await Promise.all([stopDelivery(), preserve ? draftFile.seal() : draftFile.clear()]);
+    await Promise.all([stopDelivery(), preserve ? draftFile.seal() : draftFile.clear(target)]);
   };
   void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
     const stamp: unknown = notification.extra?.stamp;

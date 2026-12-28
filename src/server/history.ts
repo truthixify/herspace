@@ -30,7 +30,13 @@ import { schemas, type Store, type DailyLog } from '../storage/repositories.js';
 import { evaluateClinicalSafety, type Safety } from '../domain/safety.js';
 import { schedulePainCheck } from '../domain/scheduler.js';
 import type { EventBus } from '../domain/events.js';
-import { enqueueMemory, committedMemory, type JobContext } from '../agent/jobs.js';
+import { oncePerEvent } from './receipts.js';
+import {
+  enqueueMemory,
+  committedMemory,
+  memoryStatus as currentMemoryStatus,
+  type JobContext,
+} from '../agent/jobs.js';
 import { recordView } from '../vault/review.js';
 import { checkRevision } from './pregnancies.js';
 import { HTTPError } from './http.js';
@@ -440,9 +446,10 @@ export async function changeHistory(
   expected: string | undefined,
   deleting = false,
   rights?: { ledger: RemovalLedger; environment: string; operation?: string },
+  correctionId?: string | string[],
 ) {
   const { store, db, profile, now, events } = scope;
-  const changed = transaction(db, () => {
+  const apply = () => {
     const source = sourceFor(scope, kind, id);
     checkRevision(source.revision, expected);
     const existing = readSource(store, source);
@@ -565,17 +572,51 @@ export async function changeHistory(
       );
     if (index) enqueueMemory(scope, id, source.occurred_at);
     return { item: item(store, findSource(db, profile.id, id)!), safety, cleanup, index };
-  });
+  };
+  if (
+    correctionId !== undefined &&
+    (typeof correctionId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(correctionId))
+  )
+    throw new HTTPError(422, 'Use the same operation ID when retrying this correction.');
+  const { value: changed, receipt } =
+    !deleting && correctionId
+      ? oncePerEvent<ReturnType<typeof apply>>(
+          scope,
+          'correction',
+          { kind, id, expected, body },
+          { clientEventId: correctionId },
+          () => ({ id, value: apply() }),
+          (entry) => {
+            const saved = historyEntry(scope, kind, entry);
+            const pending = db
+              .prepare(
+                "SELECT 1 FROM derivative_cleanup WHERE profile_id=? AND source_id=? AND revision=? AND status='pending'",
+              )
+              .get(profile.id, entry, saved.revision - 1);
+            return {
+              item: saved,
+              safety: null,
+              cleanup: pending ? 'pending' : 'none',
+              index: false,
+            };
+          },
+        )
+      : { value: transaction(db, apply), receipt: undefined };
   if (changed.safety?.level === 'urgent')
     events.emit({ type: 'safety_alert', profileId: profile.id, safety: changed.safety });
-  events.emit({ type: 'history_changed', profileId: profile.id });
+  if (!receipt?.replayed) events.emit({ type: 'history_changed', profileId: profile.id });
   let removal;
   if (rights && changed.receipt) {
     rights.ledger.active(rights.environment, changed.receipt, true);
     removal = await rights.ledger.deliver(rights.environment, changed.receipt);
   }
-  const memoryStatus = changed.index ? await committedMemory(scope, id) : 'off';
+  const memoryStatus = receipt?.replayed
+    ? currentMemoryStatus(scope, id, receipt.revision)
+    : changed.index
+      ? await committedMemory(scope, id)
+      : 'off';
   return {
+    ...(receipt ? { receipt } : {}),
     item: changed.item,
     safety: changed.safety,
     removed: changed.item === null,
