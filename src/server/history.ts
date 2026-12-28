@@ -65,7 +65,8 @@ function readSource(store: Store, source: Source) {
 function item(store: Store, source: Source) {
   const row = readSource(store, source);
   if (!row || row.profile_id !== source.profile_id) throw new HTTPError(404, 'Entry unavailable.');
-  const report = 'record_kind' in row ? recordView(store, row) : null;
+  const value = 'record_kind' in row ? recordView(store, row) : row;
+  const report = 'record_kind' in value ? value : null;
   const units =
     source.kind === 'movement' || source.kind === 'log'
       ? {
@@ -92,10 +93,23 @@ function item(store: Store, source: Source) {
     reviewStatus: report?.reviewStatus ?? 'none',
     units,
     recordUrl: report ? '/api/vault/records?id=' + encodeURIComponent(row.id) : null,
-    value: report ?? row,
+    value,
   };
 }
 export type HistoryItem = ReturnType<typeof item>;
+function sourceFor({ db, profile }: Pick<Scope, 'db' | 'profile'>, kind: string, id: string) {
+  const source = findSource(db, profile.id, id);
+  if (!source || source.kind !== kind || id.startsWith('checkin-'))
+    throw new HTTPError(404, 'Entry unavailable.');
+  return source;
+}
+export function historyEntry(
+  scope: Pick<Scope, 'db' | 'store' | 'profile'>,
+  kind: string,
+  id: string,
+) {
+  return item(scope.store, sourceFor(scope, kind, id));
+}
 export function history(
   { db, store, profile }: Pick<Scope, 'db' | 'store' | 'profile'>,
   query: URLSearchParams,
@@ -329,9 +343,7 @@ export async function changeHistory(
 ) {
   const { store, db, profile, now, events } = scope;
   const changed = transaction(db, () => {
-    const source = findSource(db, profile.id, id);
-    if (!source || source.kind !== kind || id.startsWith('checkin-'))
-      throw new HTTPError(404, 'Entry unavailable.');
+    const source = sourceFor(scope, kind, id);
     checkRevision(source.revision, expected);
     const existing = readSource(store, source);
     if (!existing || existing.profile_id !== profile.id)

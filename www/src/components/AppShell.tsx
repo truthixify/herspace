@@ -216,6 +216,8 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   {tab === 'Today' && (
                     <TodayScreen
                       data={data}
+                      warn={warn}
+                      warning={active}
                       connected={feed.connected}
                       refresh={refresh}
                       alert={alert}

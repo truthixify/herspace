@@ -9,6 +9,7 @@ import { Urgent } from './Urgent';
 const moods = ['Calm', 'Happy', 'Sensitive', 'Anxious', 'Low', 'Exhausted'];
 const options = [
   'Cramps',
+  'Cravings',
   'Lower back pain',
   'Bloating',
   'Headache',
@@ -66,6 +67,7 @@ function fields(element: HTMLFormElement) {
   const form = new FormData(element);
   const number = (key: string) => (form.get(key) ? Number(form.get(key)) : null);
   return {
+    ...(form.get('recordedDay') ? { log_date: String(form.get('recordedDay')) } : {}),
     pain_level: number('pain') ?? 0,
     mood: form.get('mood')?.toString() ?? null,
     symptoms: form.getAll('symptoms').map(String),
@@ -80,6 +82,7 @@ function fields(element: HTMLFormElement) {
 export function CheckIn({ data, close, refresh, warn, warning, open, changed }: Props) {
   const write = useWrite(data);
   const draft = useRef<ReturnType<typeof fields> | undefined>(undefined);
+  const draftEpisode = useRef<string | null | undefined>(undefined);
   const [pain, setPain] = useState(data.todayLog?.pain_level ?? 0);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Safety>();
@@ -96,6 +99,7 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
     });
   function update(event: FormEvent<HTMLFormElement>) {
     const entry = fields(event.currentTarget);
+    if (!draft.current) draftEpisode.current = data.episodeId;
     draft.current = entry;
     changed(true);
     setRecent(entry.currentOrRecentPregnancy);
@@ -127,6 +131,13 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
     const entry = fields(event.currentTarget);
     const local = assess(entry, true);
     warn(local);
+    if (draft.current && draftEpisode.current !== data.episodeId) {
+      setError(
+        'Tracking changed. Review this draft and choose whether to keep it in the current timeline.',
+      );
+      return;
+    }
+    draftEpisode.current = data.episodeId;
     draft.current = entry;
     changed(true);
     setError('');
@@ -160,6 +171,20 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
           {error}
         </p>
       )}
+      {saved && draftEpisode.current !== data.episodeId && (
+        <div className="form-stack">
+          <p role="alert">This draft started in a different timeline. It hasn’t been saved.</p>
+          <button
+            className="secondary"
+            onClick={() => {
+              draftEpisode.current = data.episodeId;
+              setError('Review the details, then save to your current timeline.');
+            }}
+          >
+            Use current timeline
+          </button>
+        </div>
+      )}
       {result ? (
         <div className="form-stack">
           <p role="status">
@@ -192,7 +217,7 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
               </div>
             </fieldset>
             <PainScale value={pain} onChange={setPain} label="Pain right now" />
-            {!pregnancy && (
+            {!pregnancy && !data.currentOrRecentPregnancy && (
               <label className="recent-check">
                 <input name="recent" type="checkbox" defaultChecked={recent} /> I’m pregnant or have
                 been pregnant in the past year
@@ -207,14 +232,10 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
                   'Severe abdominal pain',
                   'Heavy bleeding',
                   ...(pregnancy || recent
-                    ? [
-                        'Spotting',
-                        'Reduced fetal movement',
-                        'Fluid leakage',
-                        'Vision changes',
-                        'Severe headache',
-                        'High fever',
-                      ]
+                    ? ['Spotting', 'Reduced fetal movement', 'Fluid leakage']
+                    : []),
+                  ...(pregnancy || recent || data.currentOrRecentPregnancy
+                    ? ['Vision changes', 'Severe headache', 'High fever']
                     : []),
                 ].map((s) => {
                   const value = s.toLowerCase().replaceAll(' ', '_');
@@ -276,6 +297,19 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
                 />
               </label>
             </div>
+            {!data.demo && (
+              <label>
+                Check-in date
+                <input
+                  name="recordedDay"
+                  type="date"
+                  defaultValue={saved?.log_date ?? data.date}
+                  max={data.date}
+                  required
+                />
+                <small>Earlier check-ins stay in this timeline.</small>
+              </label>
+            )}
             <label>
               Notes
               <textarea

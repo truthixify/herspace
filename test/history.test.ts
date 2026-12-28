@@ -112,6 +112,13 @@ it('pages equal timestamps with a stable tie-breaker and scopes calendar days, c
   expect(page.parse(await other.request('history')).items).toEqual([]);
   await other.request('history' + param + '&cursor=' + key, undefined, 400);
   await client.request('history?cursor=' + key, undefined, 400);
+  expect(await client.request('history/log/' + late)).toMatchObject({
+    id: late,
+    kind: 'log',
+    revision: 1,
+  });
+  await other.request('history/log/' + late, undefined, 404);
+  await client.request('history/period/' + late, undefined, 404);
   await client.request('history?cursor=bad', undefined, 400);
   await client.request('history?from=2026-12-28&to=2026-12-01', undefined, 422);
   await client.request('history/log/' + late, { log_date: '2026-12-27' }, 412, 'PATCH');

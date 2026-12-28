@@ -1,0 +1,441 @@
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import {
+  ArrowLeft,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
+import type { HistoryItem, history } from '../../../src/server/history';
+import type { RemovalStatus } from '../../../src/access/removals';
+import { errorMessage, shortDate, useApi, type State, type Safety } from '../api';
+import { ReceiptChecker } from '../access/RemovalReceipt';
+import { DeleteEntry, entryLabels, entryLabel } from '../access/Removal';
+import { EntryFacts, Correction } from './Correction';
+import { Sheet } from './Sheet';
+import { Urgent } from './Urgent';
+import '../styles/history.css';
+
+type Page = ReturnType<typeof history>;
+function Calendar({
+  today,
+  selected,
+  days,
+  pick,
+}: {
+  today: string;
+  selected: string;
+  days: Page['days'];
+  pick: (date: string) => void;
+}) {
+  const [month, open] = useState(() => (selected || today).slice(0, 7));
+  const first = new Date(month + '-01T12:00:00Z');
+  const count = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const byDay = new Map(days.map((day) => [day.date, day.count]));
+  function move(by: number) {
+    first.setUTCMonth(first.getUTCMonth() + by);
+    open(first.toISOString().slice(0, 7));
+  }
+  return (
+    <div className="history-calendar">
+      <div className="section-head">
+        <button className="icon-btn" aria-label="Previous month" onClick={() => move(-1)}>
+          <ChevronLeft size={18} />
+        </button>
+        <h3 aria-live="polite">
+          {first.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}
+        </h3>
+        <button
+          className="icon-btn"
+          aria-label="Next month"
+          disabled={month >= today.slice(0, 7)}
+          onClick={() => move(1)}
+        >
+          <ChevronRight size={18} />
+        </button>
+      </div>
+      <div className="calendar-days">
+        {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => (
+          <span aria-hidden="true" key={day}>
+            {day}
+          </span>
+        ))}
+        {Array.from({ length: count }, (_, i) => {
+          const day = i + 1;
+          const date = month + '-' + String(day).padStart(2, '0');
+          const n = byDay.get(date) ?? 0;
+          return (
+            <button
+              key={date}
+              style={i ? undefined : { gridColumnStart: first.getUTCDay() + 1 }}
+              disabled={!n}
+              aria-current={date === today ? 'date' : undefined}
+              aria-label={shortDate(date, true) + ' · ' + n + (n === 1 ? ' entry' : ' entries')}
+              aria-pressed={date === selected}
+              onClick={() => pick(selected === date ? '' : date)}
+            >
+              {day}
+              {n > 0 && <small aria-hidden="true" data-count={n} />}
+            </button>
+          );
+        })}
+      </div>
+      <p className="muted">The number below a day counts matching entries.</p>
+    </div>
+  );
+}
+function Effect({ data, vault }: { data: State; vault: () => void }) {
+  const count = data.records.filter((r) => r.outdated).length;
+  return (
+    <div className="flow history-effect">
+      {data.cycle && (
+        <>
+          <strong>Estimated cycle day {data.cycle.cycleDay}</strong>
+          <p>
+            Next period estimate · {shortDate(data.cycle.nextPeriodDate, true)}. Based on your
+            latest start on {shortDate(data.cycle.lastPeriodStart)} and an estimated{' '}
+            {data.cycle.cycleLength}-day cycle.
+          </p>
+          <small>
+            Dates can vary. These estimates can’t confirm ovulation or prevent pregnancy.
+          </small>
+        </>
+      )}
+      {data.episode?.status === 'active' && (
+        <p>
+          {data.kicksToday} {data.kicksToday === 1 ? 'movement' : 'movements'} reported today
+        </p>
+      )}
+      {count > 0 && (
+        <>
+          <p>
+            {count} {count === 1 ? 'brief is' : 'briefs are'} out of date. Earlier downloads and Box
+            copies haven’t changed.
+          </p>
+          <button className="text-btn" onClick={vault}>
+            Prepare a new brief <ChevronRight size={16} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+interface Options {
+  data: State;
+  close: () => void;
+  vault: () => void;
+  refresh: () => Promise<void>;
+  warn: (s: Safety) => void;
+  warning?: string;
+}
+export function History({ data, close, vault, refresh, warn, warning }: Options) {
+  const api = useApi();
+  const [calendar, toggle] = useState(false);
+  const [kind, filter] = useState('');
+  const [episode, scope] = useState('');
+  const [day, select] = useState('');
+  const [cursor, move] = useState('');
+  const [page, set] = useState<Page>();
+  const [error, report] = useState('');
+  const [version, reload] = useState(0);
+  const [item, choose] = useState<HistoryItem>();
+  const [editing, edit] = useState(false);
+  const [removing, remove] = useState(false);
+  const [receipt, show] = useState<RemovalStatus>();
+  const [notice, say] = useState('');
+  const [days, counts] = useState<Page['days']>([]);
+  const [episodes, remember] = useState<Page['episodes']>([]);
+  const pane = useRef<HTMLDivElement>(null);
+  function clear() {
+    move('');
+    select('');
+    counts([]);
+    say('');
+  }
+  function back() {
+    choose(undefined);
+    edit(false);
+    remove(false);
+    show(undefined);
+    move('');
+    reload((n) => n + 1);
+  }
+  useLayoutEffect(() => {
+    pane.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
+  }, [item, receipt, editing, removing, cursor]);
+  useEffect(() => {
+    if (item || receipt) return;
+    let current = true;
+    const query = new URLSearchParams({ limit: '20' });
+    if (kind) query.set('kind', kind);
+    if (episode) query.set('episodeId', episode);
+    if (day) {
+      query.set('from', day);
+      query.set('to', day);
+    }
+    if (cursor) query.set('cursor', cursor);
+    report('');
+    set(undefined);
+    api<Page>('history?' + query)
+      .then((value) => {
+        if (!current) return;
+        set(value);
+        if (!day) counts(value.days);
+        remember(value.episodes);
+      })
+      .catch((e) => {
+        if (current) report(errorMessage(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, kind, episode, day, cursor, version, item, receipt, data.syncedAt]);
+  const openVault = () => {
+    close();
+    vault();
+  };
+  return (
+    <Sheet title="History" onClose={close}>
+      <div className="form-stack history-pane" ref={pane}>
+        {warning && !editing && <Urgent message={warning} />}
+        {notice && (
+          <div className="access-note" role="status">
+            {notice}
+          </div>
+        )}
+        {receipt ? (
+          <ReceiptChecker initial={{ reference: receipt.id, receipt }} done={back} />
+        ) : item ? (
+          editing ? (
+            <Correction
+              item={item}
+              data={data}
+              warn={warn}
+              warning={warning}
+              cancel={() => edit(false)}
+              latest={(value) => {
+                choose(value);
+                edit(false);
+                say('Showing the saved version.');
+              }}
+              done={(next, state) => {
+                choose(next);
+                edit(false);
+                say(
+                  'Correction saved.' +
+                    (state.cycle ? ' Now on estimated day ' + state.cycle.cycleDay + '.' : ''),
+                );
+                void refresh();
+              }}
+            />
+          ) : removing ? (
+            <DeleteEntry
+              entry={item}
+              cancel={() => {
+                remove(false);
+                back();
+              }}
+              removed={(result) => {
+                back();
+                show(result);
+                say('Entry removed.');
+                void refresh();
+              }}
+            />
+          ) : (
+            <>
+              <button
+                className="text-btn rights-back"
+                onClick={() => {
+                  back();
+                  say('');
+                }}
+              >
+                <ArrowLeft size={16} />
+                All entries
+              </button>
+              <div>
+                <p className="eyebrow">
+                  {item.evidence === 'document' ? 'Document' : 'Reported'} · {item.origin}
+                </p>
+                <h3>
+                  {entryLabels[item.kind]} · {shortDate(item.localDate, true)}
+                </h3>
+              </div>
+              <EntryFacts item={item} />
+              <small>
+                Captured{' '}
+                {new Date(item.occurredAt).toLocaleString(undefined, {
+                  timeZone: item.timeZone,
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })}{' '}
+                · {item.timeZone} · Version {item.revision}
+              </small>
+              <Effect data={data} vault={openVault} />
+              {item.kind === 'report' ? (
+                <button className="secondary" onClick={openVault}>
+                  Review in Vault
+                </button>
+              ) : (
+                item.kind !== 'conversation' && (
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      edit(true);
+                      say('');
+                    }}
+                  >
+                    <Pencil size={17} />
+                    Edit entry
+                  </button>
+                )
+              )}
+              <button
+                className="text-btn"
+                onClick={() => {
+                  remove(true);
+                  say('');
+                }}
+              >
+                <Trash2 size={16} />
+                Remove entry
+              </button>
+            </>
+          )
+        ) : (
+          <>
+            <div className="segments" aria-label="History view">
+              <button
+                onClick={() => {
+                  toggle(false);
+                  select('');
+                  move('');
+                }}
+                aria-pressed={!calendar}
+              >
+                <List />
+                List
+              </button>
+              <button onClick={() => toggle(true)} aria-pressed={calendar}>
+                <CalendarDays />
+                Calendar
+              </button>
+            </div>
+            <label>
+              Entry type
+              <select
+                value={kind}
+                onChange={(e) => {
+                  clear();
+                  filter(e.target.value);
+                }}
+              >
+                <option value="">All entries</option>
+                {Object.entries(entryLabels).map(([kind, title]) => (
+                  <option key={kind} value={kind}>
+                    {title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {episodes.length > 0 && (
+              <label>
+                Timeline
+                <select
+                  value={episode}
+                  onChange={(e) => {
+                    clear();
+                    scope(e.target.value);
+                  }}
+                >
+                  <option value="">All timelines</option>
+                  <option value="cycle">Outside pregnancy tracking</option>
+                  {episodes.map((row, i) => (
+                    <option value={row.id} key={row.id}>
+                      Pregnancy {episodes.length - i} · {shortDate(row.startedAt, true)} ·{' '}
+                      {row.status}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {calendar && (
+              <Calendar
+                today={data.date}
+                selected={day}
+                days={days}
+                pick={(date) => {
+                  select(date);
+                  move('');
+                }}
+              />
+            )}
+            {day && (
+              <button
+                className="text-btn"
+                onClick={() => {
+                  select('');
+                  move('');
+                }}
+              >
+                Clear {shortDate(day, true)} filter
+              </button>
+            )}
+            {error ? (
+              <>
+                <p role="alert">{error}</p>
+                <button className="secondary" onClick={back}>
+                  Reload history
+                </button>
+              </>
+            ) : !page ? (
+              <p role="status">Reading your history…</p>
+            ) : page.items.length === 0 ? (
+              <p role="status">No entries for this view.</p>
+            ) : (
+              <>
+                <div className="rights-menu">
+                  {page.items.map((row) => (
+                    <button
+                      key={row.id}
+                      onClick={() => {
+                        choose(row);
+                        say('');
+                      }}
+                    >
+                      <span>
+                        {entryLabels[row.kind]} · {shortDate(row.localDate, true)}
+                        <small>
+                          {row.evidence === 'document' ? 'Document' : 'Reported'} ·{' '}
+                          {row.kind === 'movement' && 'fetal_kicks' in row.value
+                            ? row.value.fetal_kicks + ' logged'
+                            : entryLabel(row).slice(0, 72)}
+                          {row.revision > 1 ? ' · Updated' : ''}
+                        </small>
+                      </span>
+                      <ChevronRight size={17} />
+                    </button>
+                  ))}
+                </div>
+                {page.nextCursor && (
+                  <button className="secondary" onClick={() => move(page.nextCursor!)}>
+                    Older entries
+                  </button>
+                )}
+              </>
+            )}
+            {cursor && (
+              <button className="text-btn" onClick={() => move('')}>
+                Newest entries
+              </button>
+            )}
+            <Effect data={data} vault={openVault} />
+          </>
+        )}
+      </div>
+    </Sheet>
+  );
+}

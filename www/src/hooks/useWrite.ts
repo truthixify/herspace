@@ -9,7 +9,7 @@ export function useWrite(data: State) {
   const outstanding = useContext(Writes);
   return async function write<T>(path: string, payload: object): Promise<T> {
     if (!outstanding) throw new Error('Reopen your space before saving.');
-    const key = JSON.stringify([data.profile.id, path, payload]);
+    const key = JSON.stringify([data.profile.id, data.episodeId, path, payload]);
     const capture = outstanding.get(key) ?? {
       clientEventId: crypto.randomUUID(),
       occurredAt: new Date().toISOString(),

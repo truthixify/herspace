@@ -1,0 +1,357 @@
+import { useState, useRef, useLayoutEffect, type FormEvent } from 'react';
+import type { HistoryItem } from '../../../src/server/history';
+import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
+import { ApiFailure, errorMessage, shortDate, useApi, type Safety, type State } from '../api';
+import { entryLabels } from '../access/Removal';
+import { Urgent } from './Urgent';
+
+export function EntryFacts({ item }: { item: HistoryItem }) {
+  const v = item.value;
+  const rows: [string, string | number | null | undefined][] = [];
+  if ('start_date' in v)
+    rows.push(
+      ['First day', shortDate(v.start_date, true)],
+      ['Last day', v.end_date ? shortDate(v.end_date, true) : 'No end logged'],
+      ['Flow', v.flow_intensity],
+      ['Notes', v.notes],
+    );
+  else if ('log_date' in v)
+    rows.push(
+      ['Day', shortDate(v.log_date, true)],
+      ['Mood', v.mood],
+      ['Energy', v.energy_level === null ? null : v.energy_level + '/5'],
+      ['Pain', v.pain_level === null ? null : v.pain_level + '/10'],
+      ['Sleep', v.sleep_hours === null ? null : v.sleep_hours + ' h'],
+      ['Hydration', v.hydration_glasses === null ? null : v.hydration_glasses + ' glasses'],
+      ['Symptoms', v.symptoms_json.map((s) => s.replaceAll('_', ' ')).join(', ')],
+      ['Movements', v.fetal_kicks],
+      ['Notes', v.free_text],
+    );
+  else if ('activity_id' in v)
+    rows.push(
+      ['Activity', v.activity_title],
+      ['Pain before', v.pain_before === null ? null : v.pain_before + '/10'],
+      ['Pain after', v.pain_after === null ? null : v.pain_after + '/10'],
+      [
+        'How it felt',
+        v.helped === null
+          ? null
+          : v.helped === 1
+            ? 'Helped'
+            : v.helped === -1
+              ? 'Didn’t help'
+              : 'Unsure',
+      ],
+      ['Notes', v.notes],
+    );
+  else if ('transcript' in v) rows.push(['Message', v.transcript], ['Reply', v.reply_text]);
+  else
+    rows.push(
+      ['Document', v.filename],
+      ['Review', item.reviewStatus],
+      ['Summary', v.summary],
+      ['Brief', v.outdated ? 'Out of date' : null],
+    );
+  return (
+    <dl className="entry-facts">
+      {rows.map(([key, value]) =>
+        value != null && value !== '' ? (
+          <div key={key}>
+            <dt>{key}</dt>
+            <dd>{value}</dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
+  );
+}
+
+function Fields({ item, date }: { item: HistoryItem; date: string }) {
+  const v = item.value;
+  const notes = (text: string, field = 'notes') => (
+    <label>
+      Notes
+      <textarea name={field} defaultValue={text} maxLength={4000} rows={3} />
+    </label>
+  );
+  const pain = (label: string, key: string, value: number | null) => (
+    <label>
+      {label}
+      <input
+        type="number"
+        inputMode="numeric"
+        name={key}
+        min="0"
+        max="10"
+        defaultValue={value ?? ''}
+      />
+    </label>
+  );
+  if ('start_date' in v)
+    return (
+      <>
+        <label>
+          First day
+          <input type="date" name="start_date" required defaultValue={v.start_date} max={date} />
+        </label>
+        <label>
+          Last day
+          <input type="date" name="end_date" defaultValue={v.end_date ?? ''} max={date} />
+        </label>
+        <label>
+          Flow
+          <select name="flow_intensity" defaultValue={v.flow_intensity}>
+            {['spotting', 'light', 'medium', 'heavy'].map((f) => (
+              <option key={f}>{f}</option>
+            ))}
+          </select>
+        </label>
+        {notes(v.notes)}
+      </>
+    );
+  if ('log_date' in v)
+    return (
+      <>
+        <label>
+          Date of entry
+          <input type="date" name="log_date" required defaultValue={v.log_date} max={date} />
+        </label>
+        {item.kind === 'movement' ? (
+          <label>
+            Movements
+            <input
+              type="number"
+              inputMode="numeric"
+              name="fetal_kicks"
+              defaultValue={v.fetal_kicks ?? ''}
+              min="1"
+              required
+            />
+          </label>
+        ) : (
+          <>
+            <label>
+              Mood
+              <select name="mood" defaultValue={v.mood ?? ''}>
+                <option value="">No mood logged</option>
+                {['calm', 'happy', 'sensitive', 'anxious', 'low', 'exhausted'].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              {pain('Pain out of 10', 'pain_level', v.pain_level)}
+              <label>
+                Energy out of 5
+                <input
+                  name="energy_level"
+                  type="number"
+                  min="1"
+                  max="5"
+                  defaultValue={v.energy_level ?? ''}
+                />
+              </label>
+              <label>
+                Hours of sleep
+                <input
+                  name="sleep_hours"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  max="24"
+                  step="any"
+                  defaultValue={v.sleep_hours ?? ''}
+                />
+              </label>
+              <label>
+                Glasses of water
+                <input
+                  name="hydration_glasses"
+                  type="number"
+                  min="0"
+                  defaultValue={v.hydration_glasses ?? ''}
+                />
+              </label>
+            </div>
+            <label>
+              Symptoms, separated by commas
+              <textarea
+                rows={2}
+                name="symptoms"
+                defaultValue={v.symptoms_json.map((s) => s.replaceAll('_', ' ')).join(', ')}
+              />
+            </label>
+            {v.fetal_kicks !== null && (
+              <label>
+                Movements
+                <input type="number" name="fetal_kicks" min="0" defaultValue={v.fetal_kicks} />
+              </label>
+            )}
+            {notes(v.free_text, 'free_text')}
+          </>
+        )}
+      </>
+    );
+  if ('activity_id' in v)
+    return (
+      <>
+        {pain('Pain before, out of 10', 'pain_before', v.pain_before)}
+        {v.completed_at && (
+          <>
+            {pain('Pain after, out of 10', 'pain_after', v.pain_after)}
+            <label>
+              How did it feel?
+              <select name="helped" defaultValue={v.helped ?? ''}>
+                <option value="">No feedback</option>
+                <option value="1">Helped</option>
+                <option value="0">Unsure</option>
+                <option value="-1">Didn’t help</option>
+              </select>
+            </label>
+          </>
+        )}
+        {notes(v.notes)}
+      </>
+    );
+  return null;
+}
+function fields(form: HTMLFormElement) {
+  const values = new FormData(form);
+  const result: Record<string, string | number | string[] | null> = {};
+  for (const [key, field] of values) {
+    const value = String(field);
+    const control = form.elements.namedItem(key);
+    if (key === 'symptoms')
+      result[key] = value
+        .split(',')
+        .map((v) => v.trim().replaceAll(' ', '_'))
+        .filter(Boolean);
+    else if (key === 'notes' || key === 'free_text') result[key] = value;
+    else if (key === 'helped' || (control instanceof HTMLInputElement && control.type === 'number'))
+      result[key] = value ? Number(value) : null;
+    else result[key] = value || null;
+  }
+  return result;
+}
+
+export function Correction({
+  item,
+  data,
+  cancel,
+  latest,
+  done,
+  warn,
+  warning,
+}: {
+  item: HistoryItem;
+  data: State;
+  cancel: () => void;
+  latest: (next: HistoryItem) => void;
+  done: (next: HistoryItem, state: State) => void;
+  warn: (s: Safety) => void;
+  warning?: string;
+}) {
+  const api = useApi();
+  const [error, report] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [conflict, set] = useState<HistoryItem>();
+  const [review, show] = useState<ReturnType<typeof fields>>();
+  const form = useRef<HTMLFormElement>(null);
+  const url = 'history/' + item.kind + '/' + encodeURIComponent(item.id);
+  useLayoutEffect(() => {
+    form.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
+  }, [conflict, review, warning, error]);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy || conflict) return;
+    report('');
+    if (!review) {
+      const patch = fields(e.currentTarget);
+      const safety = evaluateClinicalSafety({
+        mode: data.profile.mode,
+        currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
+        symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
+        painLevel: typeof patch.pain_level === 'number' ? patch.pain_level : null,
+        text: String(patch.free_text ?? patch.notes ?? ''),
+      });
+      warn(safety);
+      show(patch);
+      return;
+    }
+    setBusy(true);
+    try {
+      const {
+        item: next,
+        state,
+        safety,
+      } = await api<{ item: HistoryItem; state: State; safety?: Safety }>(url, review, 'PATCH', {
+        'If-Match': '"' + item.revision + '"',
+      });
+      if (safety) warn(safety);
+      done(next, state);
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 412) {
+        try {
+          set(await api<HistoryItem>(url));
+        } catch (error) {
+          report(errorMessage(error));
+        }
+      } else report(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="form-stack" ref={form} onSubmit={submit} autoComplete="off">
+      {warning && <Urgent message={warning} />}
+      {error && (
+        <p className="access-error" role="alert">
+          {error}
+        </p>
+      )}
+      {conflict ? (
+        <>
+          <p role="alert" className="access-note">
+            This entry changed while you were editing. Nothing was overwritten. Compare the saved
+            entry with your changes below.
+          </p>
+          <h3>Saved version {conflict.revision}</h3>
+          <EntryFacts item={conflict} />
+          <button type="button" className="secondary" onClick={() => latest(conflict)}>
+            Use saved version
+          </button>
+          <h3>Your changes</h3>
+        </>
+      ) : review ? (
+        <>
+          <h3>Review your changes</h3>
+          <p>
+            Updating this {entryLabels[item.kind].toLowerCase()} can change estimates, totals,
+            reminders and future visit briefs. Downloaded copies stay as they were.
+          </p>
+          <button
+            className="secondary"
+            type="button"
+            disabled={busy}
+            onClick={() => show(undefined)}
+          >
+            Keep editing
+          </button>
+        </>
+      ) : (
+        <h3>Edit {entryLabels[item.kind].toLowerCase()}</h3>
+      )}
+      <fieldset className="form-stack" disabled={!!review || busy}>
+        <Fields item={item} date={data.date} />
+      </fieldset>
+      {!conflict && (
+        <button className="primary" disabled={busy}>
+          {review ? 'Save correction' : 'Review changes'}
+        </button>
+      )}
+      <button className="text-btn" type="button" disabled={busy} onClick={cancel}>
+        Cancel
+      </button>
+    </form>
+  );
+}

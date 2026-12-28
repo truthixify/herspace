@@ -16,15 +16,24 @@ export const entryLabels = {
   movement: 'Movement',
 };
 export function entryLabel({ kind, value }: HistoryItem) {
-  return 'filename' in value
-    ? value.filename
-    : 'free_text' in value && value.free_text
-      ? value.free_text
-      : 'transcript' in value
-        ? value.transcript
-        : 'activity_id' in value
-          ? value.activity_id
-          : entryLabels[kind];
+  if ('filename' in value) return value.filename;
+  if ('start_date' in value)
+    return value.flow_intensity + ' flow' + (value.notes ? ' · ' + value.notes : '');
+  if ('free_text' in value) {
+    return (
+      value.free_text ||
+      [
+        value.mood,
+        ...value.symptoms_json.map((s) => s.replaceAll('_', ' ')),
+        value.pain_level != null ? 'pain ' + value.pain_level + '/10' : '',
+        value.fetal_kicks != null ? value.fetal_kicks + ' movements' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') ||
+      entryLabels[kind]
+    );
+  }
+  return 'transcript' in value ? value.transcript : value.activity_title;
 }
 export function DeleteEntry({
   entry,

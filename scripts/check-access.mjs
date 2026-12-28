@@ -16,13 +16,14 @@ export async function withAccountService(directory, label, run, options = {}) {
     await app.close();
   }
 }
-export async function accountPage(browser, base, theme = 'light', width = 375) {
+export async function accountPage(browser, base, theme = 'light', width = 375, timezoneId) {
   const page = await browser.newPage({
     viewport: { width, height: width >= 1024 ? 900 : 812 },
     hasTouch: width < 640,
     isMobile: width < 640,
     reducedMotion: 'reduce',
     colorScheme: theme,
+    timezoneId,
   });
   const errors = [];
   const paths = [];

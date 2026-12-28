@@ -1,6 +1,6 @@
 import { setUpProfile, setupFor } from './setup.js';
 import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
-import { history, changeHistory } from './history.js';
+import { history, changeHistory, historyEntry } from './history.js';
 import { startPregnancy, modifyPregnancy } from './pregnancies.js';
 import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
@@ -183,6 +183,8 @@ export function createApp(options: Options) {
     if (key === 'GET /api/history')
       return sendJson(res, history(scope, searchParams, gate?.environment));
     const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);
+    if (edit && req.method === 'GET')
+      return sendJson(res, historyEntry(scope, edit[1]!, decodeURIComponent(edit[2]!)));
     if (edit && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const body = await readJson();
       const result = await changeHistory(

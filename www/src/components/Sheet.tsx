@@ -34,6 +34,7 @@ export function Sheet({
       aria-labelledby={label}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }}
       onClick={(event) => {

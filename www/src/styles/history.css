@@ -1,0 +1,98 @@
+.history-link {
+  margin: -12px auto 2px;
+  display: flex;
+}
+.tracking,
+.history-pane {
+  overflow-wrap: anywhere;
+}
+.tracking {
+  padding: 16px 0 4px;
+  border-block: 1px solid var(--border);
+}
+.movement-panel,
+.history-effect:not(:empty) {
+  background: var(--glass);
+  border-radius: var(--radius-control);
+  margin-top: 6px;
+  padding: 12px;
+  font-size: 14px;
+}
+.movement-panel .section-head {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.history-effect:empty {
+  display: none;
+}
+.history-pane .form-stack label input[type='date'] {
+  max-width: 100%;
+}
+.entry-facts > div {
+  display: grid;
+  grid-template-columns: minmax(78px, 30%) 1fr;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.entry-facts dt {
+  font-size: 14px;
+  color: var(--ink-secondary);
+}
+.entry-facts dd {
+  white-space: pre-line;
+}
+.history-calendar {
+  display: grid;
+  gap: 10px;
+}
+.history-calendar .section-head {
+  justify-content: space-between;
+}
+.calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  align-items: stretch;
+  gap: 3px 0;
+}
+.calendar-days span {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.calendar-days button {
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 550;
+  border-radius: var(--radius-control);
+}
+.calendar-days button:enabled {
+  color: var(--accent-sage);
+  background: var(--glass);
+}
+.calendar-days button:disabled {
+  color: var(--ink-secondary);
+  cursor: default;
+  opacity: 1;
+}
+.calendar-days button[aria-current='date'] {
+  box-shadow: inset 0 0 0 1.5px var(--accent-sage);
+}
+.calendar-days button[aria-pressed='true'] {
+  background: var(--accent-sage);
+  color: var(--on-action);
+}
+.calendar-days small::before {
+  content: attr(data-count);
+}
+.calendar-days small {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+}
+.history-pane fieldset[disabled] :is(input, select, textarea) {
+  opacity: 1;
+  color: var(--ink);
+  -webkit-text-fill-color: var(--ink);
+  background-color: var(--glass);
+}

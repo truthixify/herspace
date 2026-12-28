@@ -1,3 +1,4 @@
+import { History } from '../components/History';
 import { timeLabel } from '../access/Account';
 import { useWrite } from '../hooks/useWrite';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -13,7 +14,7 @@ import {
   CalendarDays,
   Leaf,
 } from 'lucide-react';
-import { errorMessage, shortDate, type State, type Activity } from '../api';
+import { errorMessage, shortDate, type State, type Activity, type Safety } from '../api';
 import { CycleRing } from '../components/CycleRing';
 import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
@@ -21,6 +22,8 @@ import { Sprig } from '../components/Botanical';
 interface Props {
   data: State;
   connected: boolean;
+  warn: (s: Safety) => void;
+  warning?: string;
   alert?: ReactNode;
   checkIn: () => void;
   draft: boolean;
@@ -32,6 +35,8 @@ interface Props {
 export function TodayScreen({
   data,
   connected,
+  warn,
+  warning,
   refresh,
   talk,
   care,
@@ -41,7 +46,7 @@ export function TodayScreen({
   draft,
 }: Props) {
   const write = useWrite(data);
-  const [dialog, setDialog] = useState<'dates'>();
+  const [dialog, setDialog] = useState<'dates' | 'history'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { profile, cycle, pregnancy } = data;
@@ -128,6 +133,22 @@ export function TodayScreen({
           </small>
         </div>
       )}
+      {!data.demo && (
+        <button className="text-btn history-link" onClick={() => setDialog('history')}>
+          <CalendarDays size={17} />
+          History <ChevronRight size={15} />
+        </button>
+      )}
+      {dialog === 'history' && (
+        <History
+          data={data}
+          close={close}
+          warning={warning}
+          warn={warn}
+          refresh={refresh}
+          vault={vault}
+        />
+      )}
       {draft && <p role="status">Check-in unsaved. Resume before leaving this page.</p>}
       {!alert &&
         (reminder ? (
@@ -206,7 +227,7 @@ export function TodayScreen({
         </section>
       )}
 
-      {dialog === 'dates' && (
+      {dialog === 'dates' && !data.trackingPrompt && (
         <Sheet title={pregnancy ? 'This week' : 'Your cycle'} onClose={close}>
           {pregnancy ? (
             <div className="form-stack">
@@ -249,7 +270,8 @@ export function TodayScreen({
                     </div>
                   </dl>
                   <p className="muted">
-                    Calendar estimates can shift. Don’t use them as contraception.
+                    Estimates use up to six period starts, or your preferred length if there’s only
+                    one. Calendar estimates can shift. Don’t use them as contraception.
                   </p>
                 </>
               )}

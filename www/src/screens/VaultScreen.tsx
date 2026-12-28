@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { ChevronRight, FileText, FolderLock, RefreshCw, Settings2, Upload } from 'lucide-react';
 import { useApi, errorMessage, shortDate, type State } from '../api';
+import { Tracking } from '../components/Tracking';
 import { ModeSettings, ProfileSettings } from '../components/ProfileSettings';
 import { Biomarkers, RecordViewer, type Brief, type VaultRecord } from '../components/RecordViewer';
 import '../styles/vault.css';
@@ -77,6 +78,7 @@ export function VaultScreen({ data, refresh, choose }: Props) {
               <FileText size={21} />
               <span>
                 {record.filename}
+                {record.outdated && <small>Out of date · Prepare a new brief</small>}
                 <small>{shortDate(record.recorded_date, true)}</small>
               </span>
               <ChevronRight size={18} />
@@ -115,7 +117,11 @@ export function VaultScreen({ data, refresh, choose }: Props) {
           <Settings2 size={21} />
         </button>
       </div>
-      {data.demo && <ModeSettings data={data} refresh={refresh} />}
+      {data.demo ? (
+        <ModeSettings data={data} refresh={refresh} />
+      ) : (
+        <Tracking data={data} refresh={refresh} />
+      )}
       <section className="vault-actions">
         <div className="section-head">
           <h2>
