@@ -1,0 +1,200 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { evaluateClinicalSafety, sanitizeCompanionReply } from '../src/domain/safety.js';
+import { isQuiet, runSchedulerTick } from '../src/domain/scheduler.js';
+import { EventBus, type CareEvent } from '../src/domain/events.js';
+import { openDatabase } from '../src/storage/db.js';
+import { repositories, type Store } from '../src/storage/repositories.js';
+import { log, profile, now } from './fixtures.js';
+
+describe('safety escalation', () => {
+  it.each([
+    'I have vaginal bleeding and cramps',
+    'Heavy bleeding',
+    'spotting with pain',
+    'severe one-sided abdominal pain',
+    'sudden severe headache and blurry vision',
+    'seeing spots with a severe headache',
+    'My hands are suddenly swollen',
+    'my face is swelling',
+    'I’m leaking fluid at week 32',
+    'my water broke',
+    'fluid leaking',
+    'noticeably decreased fetal movement',
+    'reduced fetal movement',
+    'my baby is moving less than usual',
+    'I haven’t felt my baby kick today',
+    'baby stopped moving',
+    'fewer kicks',
+    '38°C',
+    'a temperature of 100.4 F',
+    'a high fever',
+    'shortness of breath',
+    'I cannot keep fluids down',
+    'chest pain',
+    'I fainted',
+  ])('gives immediate pregnancy guidance for %s', (text) => {
+    const result = evaluateClinicalSafety({ mode: 'pregnancy', text });
+    expect(result.level).toBe('urgent');
+    expect(result.bannerBody).toMatch(/OB-GYN.+immediately/);
+    expect(result.actionAdvice.join(' ')).toMatch(/emergency services/);
+    expect(sanitizeCompanionReply('Have some tea. Relax. Take 400 mg ibuprofen.', result)).toBe(
+      result.bannerBody,
+    );
+  });
+  it.each([
+    'I passed out',
+    'passing out',
+    'I’m fainting',
+    'chest pain',
+    'Sudden severe pelvic pain',
+    'sudden severe abdominal pain',
+    'fever with severe cramps',
+    'I’m soaking through a pad every hour for two hours',
+    'I have been soaking tampons hourly for 2+ hours',
+    'I am suicidal',
+    'I feel like hurting myself',
+    'I might kill myself',
+    'self-harm thoughts',
+    'I don’t want to live',
+    'I want to die',
+    'I’m pregnant and bleeding',
+    'My chest hurts',
+    'I can’t breathe',
+  ])('prioritises emergency care for %s', (text) => {
+    const result = evaluateClinicalSafety({ mode: 'cycle', text });
+    expect(result.level).toBe('urgent');
+    expect(result.bannerBody).toMatch(/emergency services/);
+    expect(result.reasons.length).toBeGreaterThan(0);
+  });
+  it('recognises structured symptoms and respects ordinary cramps', () => {
+    for (const symptom of [
+      'chest_pain',
+      'reduced_fetal_movement',
+      'vision_changes',
+      'fluid_leak',
+      'severe_abdominal_pain',
+      'high_fever',
+    ]) {
+      expect(
+        evaluateClinicalSafety({ mode: 'pregnancy', symptoms: [symptom] }).level,
+        symptom,
+      ).toBe('urgent');
+    }
+    expect(
+      evaluateClinicalSafety({
+        mode: 'cycle',
+        text: 'Day 2, lower back cramps and tired',
+        painLevel: 5,
+      }).level,
+    ).toBe('normal');
+    expect(
+      evaluateClinicalSafety({ mode: 'pregnancy', text: 'No bleeding or chest pain. 37.9°C.' })
+        .level,
+    ).toBe('normal');
+  });
+  it.each([
+    'new recurring dizziness',
+    'my pain is still 8/10',
+    'low hemoglobin',
+    'high TSH',
+    'missed period with positive test',
+  ])('adds %s to the visit brief', (text) => {
+    expect(evaluateClinicalSafety({ mode: 'cycle', text })).toMatchObject({
+      level: 'caution',
+      addToVisitBrief: true,
+    });
+  });
+  it('recognises abnormal labs and removes diagnosis and dosage assertions', () => {
+    const safety = evaluateClinicalSafety({
+      mode: 'cycle',
+      biomarkers: [{ name: 'Ferritin', value: 9, unit: 'ng/mL', flag: 'low' }],
+    });
+    expect(safety).toMatchObject({ level: 'caution', addToVisitBrief: true });
+    const reply = sanitizeCompanionReply(
+      'I hear you. You have endometriosis. Take 400 mg ibuprofen twice daily. You are diagnosed with anemia.',
+      safety,
+    );
+    expect(reply).toContain('I hear you.');
+    expect(reply).toContain('clinician');
+    expect(reply).not.toMatch(/diagnos|endometriosis|anemia|400|ibuprofen/);
+  });
+});
+
+describe('scheduled care', () => {
+  let db: ReturnType<typeof openDatabase>;
+  let store: Store;
+  let bus: EventBus;
+  let events: CareEvent[];
+  const tick = (at: string) => runSchedulerTick(new Date(at), db, bus);
+  beforeEach(() => {
+    db = openDatabase(':memory:');
+    store = repositories(db);
+    bus = new EventBus();
+    events = [];
+    bus.subscribe(profile.id, (event) => events.push(event));
+    store.profiles.create({ ...profile, last_period_start: '2026-12-02' });
+  });
+  afterEach(() => db.close());
+  it('delivers one period nudge per cycle and checks back precisely two hours after high pain', () => {
+    store.logs.create({ ...log, pain_level: 6 });
+    expect(
+      tick(now)
+        .map((r) => r.kind)
+        .sort(),
+    ).toEqual(['hydration', 'period_upcoming']);
+    expect(store.reminders.list({ kind: 'relief_checkin' })[0]).toMatchObject({
+      status: 'scheduled',
+      due_at: '2026-12-28T14:00:00.000Z',
+    });
+    expect(tick(now)).toEqual([]);
+    expect(tick('2026-12-28T13:59:59Z')).toEqual([]);
+    expect(tick('2026-12-28T14:00:00Z').map((r) => r.kind)).toEqual(['relief_checkin']);
+    expect(tick('2026-12-28T14:00:01Z')).toEqual([]);
+    expect(events).toHaveLength(3);
+    expect(
+      events.every(
+        (event) => event.type === 'reminder_due' && event.reminder.status === 'delivered',
+      ),
+    ).toBe(true);
+    expect(tick('2026-12-29T10:00:00Z').map((r) => r.kind)).toEqual(['hydration']);
+  });
+  it('does not schedule casual follow-ups for urgent symptoms or low pain', () => {
+    store.logs.create({ ...log, free_text: 'fainting', pain_level: 8 });
+    store.logs.create({ ...log, id: 'low' });
+    tick(now);
+    expect(store.reminders.list({ kind: 'relief_checkin' })).toEqual([]);
+  });
+  it('respects local quiet hours across midnight and retries delayed reminders on waking', () => {
+    store.profiles.update(profile.id, { timezone: 'Africa/Lagos' });
+    store.logs.create({ ...log, pain_level: 7, created_at: '2026-12-28T20:00:00.000Z' });
+    expect(tick('2026-12-28T21:00:00Z')).toEqual([]);
+    expect(tick('2026-12-29T05:59:59Z')).toEqual([]);
+    expect(events).toHaveLength(0);
+    expect(
+      tick('2026-12-29T06:00:00Z')
+        .map((r) => r.kind)
+        .sort(),
+    ).toEqual(['period_upcoming', 'relief_checkin']);
+    expect(
+      isQuiet({ ...profile, quiet_hours_start: '12:00', quiet_hours_end: '14:00' }, '13:00'),
+    ).toBe(true);
+    expect(isQuiet({ ...profile, quiet_hours_start: '07:00' }, '07:00')).toBe(false);
+  });
+  it('tracks new pregnancy weeks, daily routines and isolated subscribers', () => {
+    store.profiles.update(profile.id, { mode: 'pregnancy', lmp_date: '2026-08-21' });
+    const other: CareEvent[] = [];
+    const unsubscribe = bus.subscribe('other', (event) => other.push(event));
+    expect(
+      tick(now)
+        .map((r) => r.kind)
+        .sort(),
+    ).toEqual(['appointment_prep', 'hydration', 'prenatal_vitamin']);
+    expect(store.reminders.list({ kind: 'appointment_prep' })[0]?.title).toContain('week 18');
+    expect(tick('2026-12-28T19:00:00Z').map((r) => r.kind)).toEqual(['gentle_checkin']);
+    expect(tick('2026-12-29T09:00:00Z').map((r) => r.kind)).toEqual(['prenatal_vitamin']);
+    expect(tick('2027-01-01T08:00:00Z')[0]?.title).toContain('week 19');
+    expect(other).toEqual([]);
+    unsubscribe();
+    expect(bus.size).toBe(1);
+  });
+});
