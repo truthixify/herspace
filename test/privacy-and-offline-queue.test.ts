@@ -1,0 +1,462 @@
+import { randomUUID } from 'node:crypto';
+import { afterEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { accessFixture, type Fixture } from './access-fixture.js';
+import {
+  DraftFile,
+  localSafety,
+  type Draft,
+  type DraftQueue,
+  type Storage,
+} from '../www/src/native/queue.js';
+import { PhoneTransport } from '../www/src/native/runtime.js';
+
+let fixture: Fixture | undefined;
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await fixture?.close();
+  fixture = undefined;
+});
+class DeviceFile implements Storage {
+  value?: string;
+  full = false;
+  async drafts() {
+    return { value: this.value };
+  }
+  async saveDrafts(input: { value?: string }) {
+    if (this.full) throw new Error('No space');
+    this.value = input.value;
+  }
+}
+const endpoint = 'https://mobile.example.org';
+const target = { scope: randomUUID(), endpoint };
+const original = {
+  clientEventId: randomUUID(),
+  origin: 'ios' as const,
+  occurredAt: '2026-12-28T07:59:59.000Z',
+  timeZone: 'America/Los_Angeles',
+  episodeId: null,
+  payload: {
+    mood: null,
+    energy_level: null,
+    sleep_hours: null,
+    hydration_glasses: null,
+    pain_level: 0,
+    free_text: '',
+    currentOrRecentPregnancy: true,
+    symptoms: ['reduced_fetal_movement'],
+    minimumLevel: 'urgent' as const,
+  },
+};
+const step = (episodeId: string) => ({
+  ...original,
+  episodeId,
+  clientEventId: randomUUID(),
+  origin: 'android' as const,
+  occurredAt: '2026-12-28T08:00:01.000Z',
+  payload: { fetal_kicks: 1 as const },
+});
+const response = (clientEventId: string) => {
+  const id = randomUUID();
+  return {
+    receipt: {
+      entryId: id,
+      clientEventId,
+      receivedAt: new Date().toISOString(),
+      revision: 1,
+      replayed: false,
+    },
+    log: { id },
+    safety: localSafety({ ...original, review: false }),
+  };
+};
+type Sink = Parameters<DraftQueue['sync']>[0];
+async function paired() {
+  fixture = await accessFixture();
+  const client = await fixture.client().pair();
+  const { episodeId } = z.object({ episodeId: z.uuid() }).parse(
+    await client.request(
+      'pregnancies',
+      {
+        lmpDate: '2026-07-20',
+        clientEventId: 'pregnancy-1',
+        occurredAt: '2026-12-27T03:00:00.000Z',
+        timeZone: 'UTC',
+        origin: 'ios',
+      },
+      200,
+      'POST',
+      { 'idempotency-key': 'pregnancy-1' },
+    ),
+  );
+  const store = new DeviceFile();
+  const file = new DraftFile(store);
+  const owner = { endpoint, scope: client.scope };
+  const queue = await file.open(owner);
+  const sink: Sink = {
+    async verify() {
+      const session = z.object({ scope: z.uuid() }).parse(await client.request('session'));
+      return { endpoint, scope: session.scope };
+    },
+    async send(body) {
+      const reply = await client.raw('logs', body, 'POST', {
+        'idempotency-key': body.clientEventId,
+      });
+      if (!reply.ok) throw Object.assign(new Error(), { status: reply.status });
+      return reply.json();
+    },
+    accepted: vi.fn(),
+  };
+  return { client, owner, queue, file, store, episodeId, sink, app: fixture };
+}
+it('preserves event order, original zones and dates across process death and two lost responses per entry', async () => {
+  const { client, owner, queue, store, episodeId, sink, app } = await paired();
+  const check = { ...original, episodeId };
+  const kick = step(episodeId);
+  await Promise.all([queue.append(check), queue.append(kick)]);
+  expect(queue.read().book.alert).toBe(true);
+  const ids: string[] = [];
+  const replayed: boolean[] = [];
+  const intermittent: Sink = {
+    ...sink,
+    async send(body, signal) {
+      ids.push(body.clientEventId);
+      const result = await sink.send(body, signal);
+      replayed.push(
+        z.object({ receipt: z.object({ replayed: z.boolean() }) }).parse(result).receipt.replayed,
+      );
+      if (ids.length % 3 !== 0) throw new TypeError('Lost response');
+      return result;
+    },
+  };
+  await queue.sync(intermittent);
+  expect(queue.read().status).toBe('offline');
+  queue.close();
+  await app.restart();
+  const next = await new DraftFile(store).open(owner);
+  expect(next.read().book.items.map((i) => i.clientEventId)).toEqual([
+    check.clientEventId,
+    kick.clientEventId,
+  ]);
+  await Promise.all([next.sync(intermittent), next.sync(intermittent)]);
+  await next.sync(intermittent);
+  await next.sync(intermittent);
+  await next.sync(intermittent);
+  expect(ids).toEqual([
+    check.clientEventId,
+    check.clientEventId,
+    check.clientEventId,
+    kick.clientEventId,
+    kick.clientEventId,
+    kick.clientEventId,
+  ]);
+  expect(replayed).toEqual([false, true, true, false, true, true]);
+  expect(next.read().book.items).toHaveLength(0);
+  expect(sink.accepted).toHaveBeenCalledTimes(2);
+  expect(sink.accepted).toHaveBeenCalledWith(expect.objectContaining({ level: 'urgent' }));
+  const page = z
+    .object({
+      items: z.array(
+        z.object({
+          kind: z.string(),
+          occurredAt: z.string(),
+          localDate: z.string(),
+          timeZone: z.string(),
+          episodeId: z.string().nullable(),
+        }),
+      ),
+    })
+    .parse(await client.request('history'));
+  expect(page.items.filter((i) => i.kind === 'log' || i.kind === 'movement')).toEqual([
+    {
+      kind: 'movement',
+      occurredAt: kick.occurredAt,
+      localDate: '2026-12-28',
+      timeZone: kick.timeZone,
+      episodeId,
+    },
+    {
+      kind: 'log',
+      occurredAt: check.occurredAt,
+      localDate: '2026-12-27',
+      timeZone: check.timeZone,
+      episodeId,
+    },
+  ]);
+});
+
+it('stops in order on a closed episode, persists the conflict, and never retargets a movement', async () => {
+  const { client, owner, queue, store, episodeId, sink } = await paired();
+  const kick = step(episodeId);
+  await queue.append(kick);
+  await queue.append(original);
+  await client.request('pregnancies/' + episodeId, { action: 'end' }, 200, 'PATCH', {
+    'if-match': '1',
+  });
+  await queue.sync(sink);
+  expect(queue.read().status).toBe('review');
+  expect(queue.read().book.items[0]).toEqual({ ...kick, review: true });
+  const next = await new DraftFile(store).open(owner);
+  const send = vi.fn(sink.send);
+  await next.sync({ ...sink, send });
+  expect(send).not.toHaveBeenCalled();
+  await expect(next.discard(original.clientEventId)).rejects.toThrow(/Review/);
+  await next.discard(kick.clientEventId);
+  await next.sync({ ...sink, send });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(next.read().book.items).toEqual([]);
+  expect(await client.request('history?kind=movement')).toMatchObject({ items: [] });
+});
+
+it('retains the original queue on a failed migration, corrupt file or unknown version', async () => {
+  const store = new DeviceFile();
+  const file = new DraftFile(store);
+  for (const value of [
+    '{',
+    JSON.stringify({ version: 50, ...target, items: [] }),
+    JSON.stringify({ version: 1, ...target, items: [original, original] }),
+  ]) {
+    store.value = value;
+    await expect(file.open(target)).rejects.toThrow(/kept/);
+    expect(store.value).toEqual(value);
+  }
+  const previous = JSON.stringify({ version: 1, ...target, items: [original] });
+  store.value = previous;
+  store.full = true;
+  await expect(file.open(target)).rejects.toThrow(/space/);
+  expect(store.value).toBe(previous);
+  store.full = false;
+  const queue = await file.open(target);
+  expect(queue.read().book).toMatchObject({
+    version: 2,
+    alert: true,
+    items: [{ ...original, review: false }],
+  });
+  expect(JSON.parse(store.value!)).toEqual(queue.read().book);
+});
+
+it('keeps the alert and the last durable copy on a storage failure, bad receipt or full queue', async () => {
+  const device = new DeviceFile();
+  const queue = await new DraftFile(device).open(target);
+  await queue.notice(true);
+  const prior = device.value;
+  device.full = true;
+  await expect(queue.append(original)).rejects.toThrow(/storage/);
+  expect(queue.read()).toMatchObject({ status: 'storage', book: { alert: true, items: [] } });
+  expect(device.value).toBe(prior);
+  device.full = false;
+  await queue.append(original);
+  const service = {
+    verify: async () => target,
+    send: async () => response(randomUUID()),
+    accepted: vi.fn(),
+  };
+  await queue.sync(service);
+  expect(queue.read().status).toBe('unverified');
+  expect(service.accepted).not.toHaveBeenCalled();
+  expect(queue.read().book.items).toHaveLength(1);
+  device.full = true;
+  await queue.sync({ ...service, send: async () => response(original.clientEventId) });
+  expect(queue.read().status).toBe('storage');
+  expect(queue.read().book.items).toHaveLength(1);
+  device.full = false;
+  for (let i = 1; i < 100; i++) await queue.append({ ...original, clientEventId: randomUUID() });
+  await expect(queue.append(step(randomUUID()))).rejects.toThrow(/100/);
+  expect(queue.read().book.items).toHaveLength(100);
+});
+
+it('blocks any change in owner or destination, including a late acknowledgement after revocation', async () => {
+  const storage = new DeviceFile();
+  const file = new DraftFile(storage);
+  const queue = await file.open(target);
+  await queue.append(original);
+  for (const changed of [
+    { ...target, endpoint: 'https://elsewhere.example.org' },
+    { ...target, scope: randomUUID() },
+  ]) {
+    const send = vi.fn();
+    await queue.sync({ verify: async () => changed, send, accepted: vi.fn() });
+    expect(send).not.toHaveBeenCalled();
+    await expect(new DraftFile(storage).open(changed)).rejects.toThrow(/another space/);
+  }
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const accepted = vi.fn();
+  const running = queue.sync({
+    verify: async () => target,
+    async send(body, signal) {
+      started.resolve();
+      await finish.promise;
+      expect(signal.aborted).toBe(true);
+      return response(body.clientEventId);
+    },
+    accepted,
+  });
+  await started.promise;
+  await file.clear();
+  finish.resolve();
+  await running;
+  expect(accepted).not.toHaveBeenCalled();
+  expect(await file.binding()).toBeUndefined();
+  await expect(queue.notice(true)).rejects.toThrow(/ended/);
+  expect(storage.value).toBeUndefined();
+});
+
+it('prevents an unsigned or unrelated payload from entering a clinical draft', async () => {
+  const queue = await new DraftFile(new DeviceFile()).open(target);
+  const body: Draft['payload'] & { audio: string } = { ...original.payload, audio: 'never-queued' };
+  expect(() => queue.append({ ...original, payload: body })).toThrow(/Review/);
+  expect(() => queue.append({ ...original, timeZone: 'GMT/fabricated' })).toThrow(/Review/);
+  expect(queue.read().book.items).toEqual([]);
+});
+
+async function mobile() {
+  const app = (fixture = await accessFixture());
+  const browser = await app.client().pair();
+  const network = globalThis.fetch;
+  const previous = 'http://127.0.0.1:8096';
+  const preview = vi.fn(async (input: string | URL, options: RequestInit) => {
+    const url = new URL(input);
+    const headers = new Headers(options.headers);
+    if (url.origin === endpoint) {
+      expect(options.credentials).toBe('omit');
+      expect(options.redirect).toBe('error');
+      expect([...headers.keys()]).toEqual(['x-herspace-request']);
+      expect(url.pathname).toBe('/api/session');
+      return Response.json({ authenticated: false, surface: 'managed', synthetic: false });
+    }
+    expect(url.origin).toBe(previous);
+    headers.set('Origin', 'capacitor://localhost');
+    headers.set('X-HerSpace-Request', '1');
+    return network(browser.base() + url.pathname, { ...options, headers });
+  });
+  vi.stubGlobal('fetch', (url: URL | string, opts: RequestInit) =>
+    new URL(url).origin === browser.base() ? network(url, opts) : preview(url, opts),
+  );
+  const storage = new DeviceFile();
+  const file = new DraftFile(storage);
+  let session: string | undefined;
+  const bridge = {
+    open: async () => ({ session, debug: true, origin: '', approved: endpoint }),
+    store: async (args: { session?: string }) => {
+      session = args.session;
+    },
+  };
+  const phone = new PhoneTransport('ios', bridge);
+  phone.protectedTarget = () => file.binding();
+  phone.onForget = (preserve) => (preserve ? file.seal() : file.clear());
+  const post = async (path: string, body: object, secret?: string) =>
+    phone.send(path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(secret ? { 'X-HerSpace-Verification': secret } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  async function proof(persona = 'iris') {
+    return z
+      .object({ proof: z.string() })
+      .parse(await (await post('identity/preview', { persona })).json()).proof;
+  }
+  const pair = async (persona = 'iris') => {
+    const secret = await proof(persona);
+    const { pairingToken } = z
+      .object({ pairingToken: z.string() })
+      .parse(await (await post('account/start', { reconnect: true }, secret)).json());
+    return post('devices/pair', { pairingToken, name: 'Offline iPhone' }, secret);
+  };
+  const device = z
+    .object({ deviceId: z.uuid(), scope: z.uuid(), expiresAt: z.string() })
+    .parse(await (await pair()).json());
+  const binding = { scope: device.scope, endpoint: previous };
+  const queue = await file.open(binding);
+  await queue.append(original);
+  return { app, browser, bridge, proof, pair, device, queue, phone, file, binding, preview };
+}
+
+it('requires the same verified owner after expiry but clears the local file on verified revocation', async () => {
+  const { app, phone, pair, device, file, binding, bridge } = await mobile();
+  await app.client().pair('Other phone', 'june');
+  app.advance(12 * 3600000);
+  const current = await phone.send('session', {});
+  expect(current.headers.get('X-HerSpace-Session')).toBe('expired');
+  expect(phone.paired).toBe(false);
+  expect((await bridge.open()).session).toBeUndefined();
+  expect(await file.binding()).toEqual({ ...binding, pending: 1 });
+  expect((await pair('june')).status).toBe(409);
+  expect(phone.paired).toBe(false);
+  expect(await file.binding()).toEqual({ ...binding, pending: 1 });
+  const recovered = z
+    .object({ deviceId: z.uuid(), scope: z.uuid() })
+    .parse(await (await pair()).json());
+  expect(recovered.scope).toBe(device.scope);
+  expect((await file.open(binding)).read().book.items[0]).toMatchObject(original);
+  const other = await app.client().pair('Recovery', 'iris', true);
+  await other.verify();
+  await other.request('devices/' + recovered.deviceId, undefined, 200, 'DELETE');
+  expect(await (await phone.send('session', {})).json()).toMatchObject({ authenticated: false });
+  expect(phone.paired).toBe(false);
+  expect(await file.binding()).toBeUndefined();
+  expect((await bridge.open()).session).toBeUndefined();
+});
+
+it('keeps approved endpoint changes isolated, checked against the original owner and empty before switching', async () => {
+  const { app, phone, proof, device, file, binding, bridge, preview } = await mobile();
+  await app.client().pair('Other phone', 'june');
+  const before = preview.mock.calls.length;
+  phone.suspended = true;
+  await expect(phone.send('state', {}, device)).rejects.toThrow(/Unlock/);
+  phone.suspended = false;
+  await expect(phone.changeEndpoint('https://unexpected.example.org', device, '')).rejects.toThrow(
+    /approved/,
+  );
+  expect(preview.mock.calls.length).toBe(before);
+  await expect(phone.confirmExit(false)).rejects.toThrow(/discard/);
+  await expect(phone.changeEndpoint(endpoint, device, '')).rejects.toThrow(/discard/);
+  expect(preview.mock.calls.length).toBe(before);
+  await expect(phone.changeEndpoint(endpoint, device, await proof('june'), true)).rejects.toThrow(
+    /original/,
+  );
+  expect(await file.binding()).toEqual({ ...binding, pending: 1 });
+  expect(phone.paired).toBe(true);
+  await phone.changeEndpoint(endpoint, device, await proof(), true);
+  expect(phone.paired).toBe(false);
+  expect(phone.origin).toBe(endpoint);
+  expect(await file.binding()).toBeUndefined();
+  expect(await bridge.open()).toMatchObject({ session: JSON.stringify({ origin: endpoint }) });
+  const restarted = new PhoneTransport('ios', bridge);
+  await restarted.prepare();
+  expect(restarted.origin).toBe(endpoint);
+  await expect(restarted.send('logs', {}, device)).rejects.toThrow(/changed/);
+  await restarted.returnToDefault();
+  expect(restarted.origin).toBe(binding.endpoint);
+});
+
+it('cancels a stalled connection without dropping the pending event or requiring AbortSignal.any', async () => {
+  const file = new DraftFile(new DeviceFile());
+  const queue = await file.open(target);
+  await queue.append(original);
+  const send = vi.fn();
+  vi.useFakeTimers();
+  try {
+    const running = queue.sync({
+      verify: (signal) =>
+        new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('Timeout'))),
+        ),
+      send,
+      accepted: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(15000);
+    await running;
+    expect(send).not.toHaveBeenCalled();
+    expect(queue.read()).toMatchObject({
+      status: 'offline',
+      book: { items: [{ clientEventId: original.clientEventId }] },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

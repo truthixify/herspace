@@ -66,6 +66,16 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
       },
       owner,
     );
+    if (
+      owner &&
+      phone.installed &&
+      url === 'session' &&
+      !phone.paired &&
+      !lifetime.signal.aborted
+    ) {
+      onLoss?.();
+      throw new ApiFailure(401, 'This phone is no longer connected.');
+    }
     if (!res.ok) {
       const error: unknown = await res.json().catch(() => null);
       if (

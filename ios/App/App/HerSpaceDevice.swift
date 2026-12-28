@@ -4,11 +4,12 @@ import Security
 import UIKit
 
 struct ProtectedSession {
-    private let query: [String: Any] = [
+    var account = "session"
+    private var query: [String: Any] { [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "xyz.herspace.app",
-        kSecAttrAccount as String: "session"
-    ]
+        kSecAttrAccount as String: account
+    ] }
 
     func read() throws -> String? {
         var request = query
@@ -48,14 +49,26 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "HerSpaceDevice"
     public let jsName = "HerSpaceDevice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "privacy", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "uncover", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "drafts", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveDrafts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "store", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "paint", returnType: CAPPluginReturnPromise)
     ]
     private let session = ProtectedSession()
 
+    private let guardScreen = PrivacyGuard()
+    private let file = DraftFile()
+
     public override func load() {
         let center = NotificationCenter.default
+        guardScreen.onChange = { [weak self] in self?.notifyListeners("privacyChanged", data: [:]) }
+        center.addObserver(self, selector: #selector(cover), name: UIScene.willDeactivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(suspendApp), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(resumeApp), name: UIScene.didActivateNotification, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemTimeZoneDidChange, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: UIApplication.significantTimeChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.interruptionNotification, object: nil)
@@ -78,14 +91,65 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         notifyListeners("interrupted", data: [:])
     }
 
+    @objc private func cover() {
+        guardScreen.cover(bridge?.webView?.window)
+    }
+
+    @objc private func suspendApp() { guardScreen.suspend() }
+    @objc private func resumeApp() { guardScreen.resume() }
+
+    @objc func privacy(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(self.guardScreen.state()) }
+    }
+
+    @objc func authenticate(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.guardScreen.authenticate(call) }
+    }
+
+    @objc func uncover(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let ok = self.guardScreen.reveal(call.getInt("generation"), privateView: call.getBool("privateView") == true)
+            call.resolve(["shown": ok])
+        }
+    }
+
+    @objc func drafts(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.guardScreen.readable else { return call.reject("Unlock this phone first.") }
+            do {
+                var result: JSObject = [:]
+                if let value = try self.file.read() { result["value"] = value }
+                call.resolve(result)
+            } catch { call.reject("Protected drafts are unavailable.") }
+        }
+    }
+
+    @objc func saveDrafts(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let value = call.getString("value")
+            guard value == nil || self.guardScreen.readable else { return call.reject("Unlock this phone first.") }
+            do {
+                try self.file.write(value)
+                call.resolve()
+            } catch { call.reject("Check available space on this phone.") }
+        }
+    }
+
     @objc func open(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.openSession(call) }
+    }
+
+    private func openSession(_ call: CAPPluginCall) {
+        guard guardScreen.readable else { return call.reject("Unlock this phone first.") }
         do {
             // Keychain items can outlive the installation that created them.
             if !UserDefaults.standard.bool(forKey: "installed") {
                 try session.write(nil)
+                try file.write(nil)
                 UserDefaults.standard.set(true, forKey: "installed")
             }
-            var result: JSObject = ["origin": getConfig().getString("origin") ?? ""]
+            var result: JSObject = ["origin": getConfig().getString("origin") ?? "",
+                                    "approved": getConfig().getString("approved") ?? ""]
             #if DEBUG
             result["debug"] = true
             #else

@@ -171,6 +171,16 @@ export class AccessRegistry {
     if (!row) throw denied();
     return device.parse(row);
   }
+  expiredPhone(req: IncomingMessage) {
+    const secret = req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
+    if (!secret) return false;
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM devices d JOIN bindings b USING(environment)
+      WHERE d.digest=? AND d.channel='native' AND d.revoked IS NULL AND d.expires<=? AND b.status='ready'`,
+      )
+      .get(digest(secret), this.now);
+  }
   credentials(req: IncomingMessage) {
     const web = cookie(req, sessionCookie);
     const bearer = req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];

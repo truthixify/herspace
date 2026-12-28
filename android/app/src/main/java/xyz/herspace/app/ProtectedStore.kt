@@ -43,6 +43,10 @@ class ProtectedStore(context: Context, private val name: String) {
         if (value == null) {
             file.delete()
             check(!file.baseFile.exists())
+            KeyStore.getInstance("AndroidKeyStore").apply {
+                load(null)
+                if (containsAlias(alias)) deleteEntry(alias)
+            }
             return
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

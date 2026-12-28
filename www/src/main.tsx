@@ -8,9 +8,11 @@ import { readSetting } from './storage';
 import { boot, phone } from './native/runtime';
 import { launchPhone } from './native/lifecycle';
 const app = boot(location.pathname).companion;
-const Surface = app
-  ? lazy(() => import('./access/Companion'))
-  : lazy(() => import('./site/PublicSite'));
+const Surface = phone.installed
+  ? lazy(() => import('./native/PhoneScreen'))
+  : app
+    ? lazy(() => import('./access/Companion'))
+    : lazy(() => import('./site/PublicSite'));
 document.documentElement.dataset.theme =
   readSetting('herspace-theme') === 'dark' ||
   (phone.installed &&

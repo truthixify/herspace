@@ -1,5 +1,8 @@
 package xyz.herspace.app
 
+import android.app.Activity
+import androidx.activity.result.ActivityResult
+import com.getcapacitor.annotation.ActivityCallback
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -17,6 +20,53 @@ import com.getcapacitor.annotation.CapacitorPlugin
 @CapacitorPlugin(name = "HerSpaceDevice")
 class HerSpaceDevice : Plugin() {
     private val session by lazy { ProtectedStore(context, "session") }
+
+    private val file by lazy { ProtectedStore(context, "drafts") }
+    private val guard by lazy { PrivacyGuard(activity as MainActivity) { notifyListeners("privacyChanged", JSObject()) } }
+
+    override fun handleOnPause() = guard.cover()
+    override fun handleOnStop() = guard.suspendApp()
+    override fun handleOnResume() = guard.resume()
+
+    @PluginMethod
+    fun privacy(call: PluginCall) = activity.runOnUiThread { call.resolve(guard.state()) }
+
+    @PluginMethod
+    fun uncover(call: PluginCall) = activity.runOnUiThread { guard.reveal(call) }
+
+    @PluginMethod
+    fun authenticate(call: PluginCall) = activity.runOnUiThread {
+        guard.authenticate(call) { intent -> startActivityForResult(call, intent, "credentialResult") }
+    }
+
+    @ActivityCallback
+    private fun credentialResult(call: PluginCall?, result: ActivityResult) {
+        guard.finish(call, result.resultCode == Activity.RESULT_OK)
+    }
+
+    @PluginMethod
+    fun drafts(call: PluginCall) = activity.runOnUiThread {
+        if (!guard.readable) return@runOnUiThread call.reject("Unlock this phone first.")
+        try {
+            val result = JSObject()
+            file.read()?.let { result.put("value", it) }
+            call.resolve(result)
+        } catch (_: Exception) {
+            call.reject("Protected drafts are unavailable.")
+        }
+    }
+
+    @PluginMethod
+    fun saveDrafts(call: PluginCall) = activity.runOnUiThread {
+        val value = call.getString("value")
+        if (value != null && !guard.readable) return@runOnUiThread call.reject("Unlock this phone first.")
+        try {
+            file.write(value)
+            call.resolve()
+        } catch (_: Exception) {
+            call.reject("Check available space on this phone.")
+        }
+    }
 
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -37,6 +87,7 @@ class HerSpaceDevice : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        guard.cancel()
         context.unregisterReceiver(changes)
     }
 
@@ -47,10 +98,12 @@ class HerSpaceDevice : Plugin() {
     }
 
     @PluginMethod
-    fun open(call: PluginCall) {
+    fun open(call: PluginCall) = activity.runOnUiThread {
+        if (!guard.readable) return@runOnUiThread call.reject("Unlock this phone first.")
         try {
             val result = JSObject().put("debug", BuildConfig.DEBUG)
                 .put("origin", config.getString("origin", ""))
+                .put("approved", config.getString("approved", ""))
             session.read()?.let { result.put("session", it) }
             call.resolve(result)
         } catch (_: Exception) {

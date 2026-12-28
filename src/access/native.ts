@@ -27,7 +27,10 @@ export function nativeRequest(req: IncomingMessage, res: ServerResponse) {
   if (req.headers.cookie) throw new HTTPError(403, 'Use a paired phone session.');
   res.setHeader('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers');
   res.setHeader('Access-Control-Allow-Origin', req.headers.origin!);
-  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, ETag, X-HerSpace-Sample');
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Disposition, ETag, X-HerSpace-Sample, X-HerSpace-Session',
+  );
   if (req.method === 'OPTIONS') {
     const method = req.headers['access-control-request-method'];
     const requested = String(req.headers['access-control-request-headers'] ?? '')

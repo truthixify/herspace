@@ -42,6 +42,66 @@ final class CompanionTests: XCTestCase {
         XCTAssertTrue(app.buttons["Start privately"].waitForExistence(timeout: 6))
     }
 
+    func testLockedLaunch() {
+        pair()
+        app.terminate()
+        app.launchArguments.append(contentsOf: ["-phoneLockSeconds", "0"])
+        app.launch()
+        XCTAssertTrue(app.buttons["Unlock HerSpace"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Quick check-in"].exists)
+        tap("Get urgent help")
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 4))
+        tap("Close")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["Unlock HerSpace"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Account & privacy"].exists)
+        app.terminate()
+        app.launchArguments = ["-SyntheticMicrophone"]
+        app.launch()
+        leave()
+    }
+
+    func testProtectedDraft() {
+        pair()
+        if app.buttons["Use light theme"].exists { tap("Use light theme") }
+        XCTAssertTrue(app.buttons["Use evening dark theme"].waitForExistence(timeout: 4))
+        app.terminate()
+        app.launchArguments.append("-InterruptLogUpload")
+        app.launch()
+        tap("Quick check-in")
+        let symptom = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Cramps'")).firstMatch
+        XCTAssertTrue(symptom.waitForExistence(timeout: 5))
+        symptom.tap()
+        app.swipeUp()
+        tap("Save check-in")
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved on this phone.'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        tap("Done")
+        let pending = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '1 pending'")).firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(pending.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Use evening dark theme"].exists)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(pending.waitForExistence(timeout: 6))
+        tap("Account & privacy")
+        tap("Sign out")
+        XCTAssertTrue(app.buttons["Discard and sign out"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sync now"].exists)
+        tap("Cancel")
+        tap("Close")
+        app.terminate()
+        app.launchArguments = ["-SyntheticMicrophone"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Quick check-in"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Check-in saved"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 5))
+        leave()
+    }
+
     func testPairAndResume() {
         pair()
         app.terminate()

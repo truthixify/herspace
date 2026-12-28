@@ -7,6 +7,11 @@ if (
 )
   throw new Error('Use an approved HTTPS mobile service origin without paths or credentials.');
 
+const approved = (process.env.HERSPACE_MOBILE_ENDPOINTS ?? '').split(',').filter(Boolean);
+for (const address of approved) {
+  if (!/^https:\/\/[a-z\d.-]+\.[a-z]{2,}$/.test(address) || new URL(address).origin !== address)
+    throw new Error('Approved phone services must be canonical HTTPS origins.');
+}
 const config: CapacitorConfig = {
   appId: 'xyz.herspace.app',
   appName: 'HerSpace',
@@ -17,7 +22,7 @@ const config: CapacitorConfig = {
   server: { hostname: 'localhost', androidScheme: 'https', iosScheme: 'capacitor' },
   plugins: {
     SystemBars: { insetsHandling: 'disable' },
-    HerSpaceDevice: { origin },
+    HerSpaceDevice: { origin, approved: approved.join(',') },
     SplashScreen: { launchAutoHide: false, showSpinner: false, launchFadeOutDuration: 120 },
   },
 };

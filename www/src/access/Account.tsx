@@ -15,6 +15,11 @@ import {
   UserRoundMinus,
   ListChecks,
 } from 'lucide-react';
+import { PendingEntries } from '../native/PendingEntries';
+import { usePending } from '../native/drafts';
+import { AppLock } from '../native/AppLock';
+import { phone } from '../native/runtime';
+import { LockKeyhole } from 'lucide-react';
 import { Sheet } from '../components/Sheet';
 
 type Device = { id: string; name: string; current: boolean; lastUsed: string };
@@ -35,18 +40,19 @@ const menu = [
   ['support', 'Get help', LifeBuoy],
   ['closure', 'Close my account', UserRoundMinus],
 ] as const;
-type Panel = (typeof menu)[number][0] | 'memory';
+type Panel = (typeof menu)[number][0] | 'memory' | 'lock' | 'connection';
 interface Props {
   closeAccount: CloseAccount;
   reload: () => Promise<void>;
   data: State;
   close: () => void;
   inspect: () => void;
-  signOut: () => Promise<void>;
+  signOut: (discard?: boolean) => Promise<void>;
   draft: boolean;
 }
 export function Account({ data, close, inspect, signOut, draft, closeAccount, reload }: Props) {
   const [panel, open] = useState<Panel>();
+  const pending = usePending()?.book.items.length;
   const api = useApi();
   const [devices, list] = useState<Device[]>();
   const [removing, remove] = useState<Device>();
@@ -54,6 +60,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
   const [identity, select] = useState<Identity | ''>('');
   const [error, report] = useState('');
   const [notice, say] = useState('');
+  const [address, choose] = useState('');
   const [busy, pause] = useState(false);
   const refresh = useCallback(async () => {
     report('');
@@ -83,10 +90,29 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
       pause(false);
     }
   }
+  async function changeService(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!api.owner || !identity || busy || !address) return;
+    pause(true);
+    report('');
+    try {
+      const proof = await proofFor(identity);
+      await phone.changeEndpoint(address, api.owner, proof['X-HerSpace-Verification'], !!pending);
+      api.close();
+      location.reload();
+    } catch (error) {
+      if (!phone.paired) {
+        location.reload();
+        return;
+      }
+      report(errorMessage(error));
+      pause(false);
+    }
+  }
   async function exit() {
     pause(true);
     try {
-      await signOut();
+      await signOut(!!pending);
     } catch (e) {
       report(errorMessage(e));
       pause(false);
@@ -99,16 +125,70 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
     report('');
     say('');
   }
-  const done = () => open(undefined);
+  const done = () => {
+    if (!busy) {
+      back();
+      open(undefined);
+    }
+  };
   if (panel)
     return (
-      <Sheet key={panel} title="Account & privacy" onClose={close}>
+      <Sheet
+        key={panel}
+        title="Account & privacy"
+        onClose={() => {
+          if (!busy) close();
+        }}
+      >
         <div className="form-stack account-panel">
           <button className="text-btn rights-back" onClick={done}>
             <ArrowLeft size={16} />
             Back to account
           </button>
-          {panel === 'sharing' ? (
+          {panel === 'connection' ? (
+            <form onSubmit={changeService} className="form-stack">
+              <h3>Change service</h3>
+              <p>
+                Currently connected to {phone.origin}. You’ll sign out here before connecting to
+                another approved service. Verify your account again there. No entries will be moved.
+              </p>
+              {!phone.alternatives.length ? (
+                <p>This build has no other approved services.</p>
+              ) : (
+                <>
+                  <label>
+                    Approved service
+                    <select required value={address} onChange={(e) => choose(e.target.value)}>
+                      <option value="">Choose a service</option>
+                      {phone.alternatives
+                        .filter((origin) => origin.startsWith('https://'))
+                        .map((origin) => (
+                          <option key={origin}>{origin}</option>
+                        ))}
+                    </select>
+                  </label>
+                  <IdentityPicker value={identity} change={select} />
+                  <PendingEntries exit />
+                  {draft && <p role="alert">Your unsaved form will be discarded.</p>}
+                  {error && <p role="alert">{error}</p>}
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={busy || !address || !identity}
+                  >
+                    {pending || draft
+                      ? 'Verify, discard and change service'
+                      : 'Verify and change service'}
+                  </button>
+                </>
+              )}
+              <button className="secondary" type="button" onClick={done}>
+                Cancel
+              </button>
+            </form>
+          ) : panel === 'lock' ? (
+            <AppLock />
+          ) : panel === 'sharing' ? (
             <Sharing data={data} reload={reload} cleanup={() => open('memory')} />
           ) : panel === 'copies' ? (
             <CopiesList data={data} />
@@ -155,6 +235,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
           <>
             <h3>Sign out of this device?</h3>
             <p>Synced entries stay in your account. You’ll need to verify again to return.</p>
+            <PendingEntries exit />
             {draft && (
               <strong>
                 There’s an unsaved check-in on this page. Go back to save it or discard it when
@@ -162,10 +243,10 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               </strong>
             )}
             <button className="secondary" disabled={busy} onClick={back}>
-              Go back
+              {pending ? 'Cancel' : 'Go back'}
             </button>
             <button className="primary" disabled={busy} onClick={exit}>
-              {draft ? 'Discard and sign out' : 'Confirm sign out'}
+              {draft || pending ? 'Discard and sign out' : 'Confirm sign out'}
             </button>
           </>
         ) : removing ? (
@@ -223,6 +304,13 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               ))}
             </section>
             <div className="rights-menu">
+              {phone.installed && (
+                <button onClick={() => open('lock')}>
+                  <LockKeyhole size={18} />
+                  <span>App lock</span>
+                  <ChevronRight size={17} />
+                </button>
+              )}
               {menu.map(([id, label, Icon]) => (
                 <button
                   key={id}
@@ -239,6 +327,18 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
             </div>
             <details>
               <summary>Advanced connection details</summary>
+              {phone.installed && (
+                <button
+                  className="text-btn"
+                  onClick={() => {
+                    back();
+                    open('connection');
+                  }}
+                >
+                  Change service
+                  <ChevronRight size={16} />
+                </button>
+              )}
               <button className="text-btn" onClick={inspect}>
                 <ShieldCheck size={18} />
                 Inspect Sprite

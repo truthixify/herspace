@@ -3,6 +3,8 @@ import { phone } from '../native/runtime';
 import { phoneNavigation } from '../native/lifecycle';
 import type { CloseAccount } from '../access/RemovalReceipt';
 import { Account } from '../access/Account';
+import { RetrySync, useDraftSync } from '../native/drafts';
+import { PendingEntries } from '../native/PendingEntries';
 import { Writes } from '../hooks/useWrite';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -49,7 +51,7 @@ interface Props {
   initial?: State;
   showDevices?: boolean;
   closeAccount?: CloseAccount;
-  signOut?: () => Promise<void>;
+  signOut?: (discard?: boolean) => Promise<void>;
 }
 export function AppShell({ initial, showDevices = false, signOut, closeAccount }: Props) {
   const api = useApi();
@@ -93,6 +95,12 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
   const feed = useRealtimeEvents(data?.profile.id, refresh, !!active);
+  const sync = useDraftSync(warn, refresh, feed.connected);
+  const pendingStrip = phone.installed && (
+    <RetrySync.Provider value={sync}>
+      <PendingEntries />
+    </RetrySync.Provider>
+  );
   const alert = active && (
     <div className="priority-care">
       <Urgent message={active} />
@@ -221,6 +229,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               {!data && <HelpButton label />}
               {active && tab === 'Vault' && <div className="screen">{alert}</div>}
               {!active && notice}
+              {!active && pendingStrip}
               {!data && !error && (
                 <div className="skeleton" role="status">
                   <span className="sr-only">Loading your space</span>
@@ -287,6 +296,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 </>
               )}
               {active && notice}
+              {active && pendingStrip}
               {data && (
                 <CheckIn
                   key={data.profile.id}
@@ -442,15 +452,17 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
         )}
       </div>
       {data && account && signOut && closeAccount && (
-        <Account
-          data={data}
-          signOut={signOut}
-          closeAccount={closeAccount}
-          reload={refresh}
-          draft={draft}
-          inspect={inspect}
-          close={() => showAccount(false)}
-        />
+        <RetrySync.Provider value={sync}>
+          <Account
+            data={data}
+            signOut={signOut}
+            closeAccount={closeAccount}
+            reload={refresh}
+            draft={draft}
+            inspect={inspect}
+            close={() => showAccount(false)}
+          />
+        </RetrySync.Provider>
       )}
       {inspecting && <InspectSpriteDrawer close={() => setInspecting(false)} />}
     </div>

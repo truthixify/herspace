@@ -4,8 +4,18 @@ import Capacitor
 
 final class CompanionController: CAPBridgeViewController {
     #if DEBUG && targetEnvironment(simulator)
-    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
-        let config = super.webViewConfiguration(for: instanceConfiguration)
+    private func configureSimulator(_ controller: WKUserContentController) {
+        if ProcessInfo.processInfo.arguments.contains("-InterruptLogUpload") {
+            let offline = """
+            (() => {
+              const online = window.fetch.bind(window);
+              window.fetch = (input, options) => String(input?.url ?? input).endsWith('/api/logs')
+                ? Promise.reject(new TypeError('Disconnected'))
+                : online(input, options);
+            })();
+            """
+            controller.addUserScript(WKUserScript(source: offline, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if ProcessInfo.processInfo.arguments.contains("-SyntheticMicrophone") {
             let silence = """
             Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
@@ -24,15 +34,19 @@ final class CompanionController: CAPBridgeViewController {
               }
             });
             """;
-            config.userContentController.addUserScript(WKUserScript(source: silence, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            controller.addUserScript(WKUserScript(source: silence, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        return config
     }
     #endif
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(HerSpaceDevice())
+        #if DEBUG && targetEnvironment(simulator)
+        if let controller = webView?.configuration.userContentController {
+            configureSimulator(controller)
+        }
+        #endif
         let canvas = UIColor(named: "Canvas")
         webView?.isOpaque = false
         webView?.backgroundColor = canvas

@@ -1,3 +1,4 @@
+import { useLog } from '../native/drafts';
 import { useState, useRef, type FormEvent } from 'react';
 import { ArrowRight, CalendarDays, Pause, Plus, Settings2 } from 'lucide-react';
 import { ApiFailure, errorMessage, shortDate, useApi, type State } from '../api';
@@ -223,7 +224,7 @@ export function Tracking({ data, refresh }: Options) {
   const { episode, pregnancy, trackingStatus: status } = data;
   const [error, report] = useState('');
   const [busy, pause] = useState(false);
-  const write = useWrite(data);
+  const saveLog = useLog(data);
   const current = episode && episode.status !== 'ended';
   const quiet = status === 'quiet' || status === 'recovery';
   const heading =
@@ -245,8 +246,8 @@ export function Tracking({ data, refresh }: Options) {
     pause(true);
     report('');
     try {
-      await write('logs', { fetal_kicks: 1 });
-      await refresh();
+      const confirmed = await saveLog({ fetal_kicks: 1 });
+      if (confirmed) await refresh();
     } catch (e) {
       report(errorMessage(e));
     } finally {

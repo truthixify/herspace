@@ -301,3 +301,15 @@
   background: var(--accent-sage);
   border-color: var(--accent-sage);
 }
+
+.pending-strip {
+  padding-inline: var(--gutter);
+  background: var(--glass);
+  border-bottom: 1px solid var(--border);
+}
+.pending-strip > button {
+  min-height: 44px;
+}
+.form-stack.access-note {
+  overflow-wrap: anywhere;
+}

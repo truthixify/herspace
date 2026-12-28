@@ -11,11 +11,15 @@ import android.view.View
 import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
+    var canvas: Int = 0
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(HerSpaceDevice::class.java)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (!BuildConfig.DEBUG) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val content = findViewById<View>(android.R.id.content)
         // Older WebViews can drop CSS safe areas after restoring a paired session.
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
@@ -30,6 +34,7 @@ class MainActivity : BridgeActivity() {
     }
 
     fun paintSurface(color: Int) {
+        canvas = color
         window.setBackgroundDrawable(ColorDrawable(color))
         findViewById<View>(android.R.id.content).setBackgroundColor(color)
         bridge.webView.setBackgroundColor(color)

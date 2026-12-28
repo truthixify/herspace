@@ -210,6 +210,7 @@ export function createLocalAccess(options: Options) {
           throw new HTTPError(403, 'Use the original paired device.');
       } catch (error) {
         if (!(error instanceof HTTPError && error.status === 401)) throw error;
+        if (native && registry.expiredPhone(req)) res.setHeader('X-HerSpace-Session', 'expired');
       }
     }
     if (key === 'GET /api/session') {
@@ -267,6 +268,9 @@ export function createLocalAccess(options: Options) {
         .strictObject({ pairingToken: z.string().length(43), name: label })
         .parse(await jsonBody(req));
       const subject = await verified(req, true);
+      const recovery = req.headers['x-herspace-scope'];
+      if (native && recovery !== undefined && registry.lookup(subject)?.environment !== recovery)
+        throw new HTTPError(409, 'Reconnect the original account to recover protected entries.');
       const grant = registry.pair(subject, body.pairingToken, body.name, native ? 'native' : 'web');
       return sendJson(res, registry.deliver(res, grant));
     }
@@ -364,6 +368,12 @@ export function createLocalAccess(options: Options) {
     }
     if (key === 'GET /api/devices') return sendJson(res, { devices: registry.list(device) });
     if (key === 'POST /api/session/logout') {
+      if (native) {
+        const { changeEndpoint } = z
+          .strictObject({ changeEndpoint: z.literal(true).optional() })
+          .parse(await jsonBody(req));
+        if (changeEndpoint) await authority.reverify();
+      }
       registry.revoke(device.environment, device.id);
       environments.revokeSchedule?.(device.environment, device.id);
       if (!native) registry.clearCookie(res);

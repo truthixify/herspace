@@ -3,12 +3,26 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 type Platform = 'web' | 'ios' | 'android';
 type Device = { scope: string; deviceId: string; expiresAt: string };
 type Grant = Device & { token: string; origin: string };
-type Installation = { debug: boolean; origin: string; session?: string };
+type Installation = { debug: boolean; origin: string; approved?: string; session?: string };
+export type PrivacyState = {
+  available: boolean;
+  biometric: boolean;
+  locked: boolean;
+  delay: number;
+  active: boolean;
+  generation: number;
+  checkSession: boolean;
+};
 interface NativeDevice {
+  privacy(): Promise<PrivacyState>;
+  authenticate(options: { delay?: number }): Promise<PrivacyState>;
+  uncover(options: { generation: number; privateView: boolean }): Promise<{ shown: boolean }>;
+  drafts(): Promise<{ value?: string }>;
+  saveDrafts(options: { value?: string }): Promise<void>;
   open(): Promise<Installation>;
   tactile(): Promise<{ enabled: boolean }>;
   addListener(
-    event: 'zoneChanged' | 'interrupted',
+    event: 'zoneChanged' | 'interrupted' | 'privacyChanged',
     listener: () => void,
   ): Promise<{ remove: () => Promise<void> }>;
   store(options: { session?: string }): Promise<void>;
@@ -86,7 +100,15 @@ export class PhoneTransport {
   private ready?: Promise<void>;
   private endpoint = '';
   private version = 0;
-  onForget?: () => Promise<void>;
+  suspended = false;
+  private approved: string[] = [];
+  private base = '';
+  private cleanup?: Promise<void>;
+  onForget?: (preserve: boolean) => Promise<void>;
+  protectedTarget?: () => Promise<{ scope: string; endpoint: string; pending: number } | undefined>;
+  get alternatives() {
+    return this.approved.filter((address) => address !== this.endpoint);
+  }
   constructor(
     readonly platform: Platform,
     private readonly bridge: Pick<NativeDevice, 'open' | 'store'>,
@@ -110,14 +132,27 @@ export class PhoneTransport {
       .open()
       .then(async (device) => {
         const endpoint = verifiedOrigin(device);
+        this.base = endpoint;
+        this.approved = [
+          ...new Set(
+            [
+              endpoint,
+              ...(device.approved ?? '')
+                .split(',')
+                .filter(Boolean)
+                .map((origin) => verifiedOrigin({ debug: false, origin })),
+            ].filter(Boolean),
+          ),
+        ];
         this.endpoint = endpoint;
         if (device.session) {
           const saved: Partial<Grant> = JSON.parse(device.session);
-          if (!endpoint || saved.origin !== endpoint)
+          if (!saved.origin || !this.approved.includes(saved.origin))
             throw new Error(
               'This phone is paired to another service. Return to the original address.',
             );
-          this.grant = readGrant(saved, endpoint);
+          this.endpoint = saved.origin;
+          if (Object.keys(saved).length !== 1) this.grant = readGrant(saved, this.endpoint);
         }
       })
       .catch((error) => {
@@ -126,15 +161,90 @@ export class PhoneTransport {
       });
     return this.ready;
   }
-  async forget(owner?: Device) {
+  async confirmExit(discard: boolean) {
+    if (!discard && (await this.protectedTarget?.())?.pending)
+      throw new Error('Sync or explicitly discard your pending entries before leaving.');
+  }
+  async changeEndpoint(address: string, owner: Device, proof: string, discard = false) {
+    const version = this.version;
+    if (
+      !this.alternatives.includes(address) ||
+      !address.startsWith('https://') ||
+      !this.grant ||
+      !matches(this.grant, owner)
+    )
+      throw new Error('Choose an approved HTTPS service for this build.');
+    await this.confirmExit(discard);
+    const response = await fetch(address + '/api/session', {
+      headers: { 'X-HerSpace-Request': '1' },
+      signal: AbortSignal.timeout(10000),
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+    const service: unknown = response.ok ? await response.json() : null;
+    if (
+      !service ||
+      typeof service !== 'object' ||
+      !('surface' in service) ||
+      service.surface !== 'managed' ||
+      !('synthetic' in service) ||
+      service.synthetic !== false ||
+      !('authenticated' in service) ||
+      service.authenticated !== false ||
+      version !== this.version
+    )
+      throw new Error('The requested service could not be verified. Your connection is unchanged.');
+    const exit = await this.send(
+      'session/logout',
+      {
+        method: 'POST',
+        body: JSON.stringify({ changeEndpoint: true }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-HerSpace-Request': '1',
+          'X-HerSpace-Device': owner.deviceId,
+          'X-HerSpace-Scope': owner.scope,
+          'X-HerSpace-Verification': proof,
+        },
+      },
+      owner,
+    );
+    if (!exit.ok || this.grant || this.version !== version + 1)
+      throw new Error('Verify the original account before changing services.');
+    if (await this.protectedTarget?.())
+      throw new Error('Remove or recover your original space before switching.');
+    await this.bridge.store({ session: JSON.stringify({ origin: address }) });
+    this.endpoint = address;
+  }
+  async returnToDefault() {
+    if (this.grant || this.endpoint === this.base || (await this.protectedTarget?.()))
+      throw new Error('Disconnect and resolve your pending entries before returning.');
+    await this.bridge.store({});
+    this.endpoint = this.base;
+    this.version++;
+  }
+  get atDefault() {
+    return this.base === this.endpoint;
+  }
+  async forget(owner?: Device, preserve = false) {
     if (!this.installed || (owner && this.grant && !matches(this.grant, owner))) return;
     this.version++;
     this.grant = undefined;
     this.sample = undefined;
-    await Promise.all([this.bridge.store({}), this.onForget?.()]);
+    this.cleanup = Promise.all([
+      this.bridge.store(
+        this.atDefault ? {} : { session: JSON.stringify({ origin: this.endpoint }) },
+      ),
+      this.onForget?.(preserve),
+    ]).then(() => {});
+    await this.cleanup;
   }
   async send(path: string, init: RequestInit, owner?: Device) {
     if (!this.installed) return fetch('/api/' + path, init);
+    await this.cleanup;
+    if (this.suspended && path !== 'session') throw new Error('Unlock this phone to continue.');
     await this.prepare();
     if (!this.endpoint) throw new Error('Personal enrollment is closed for this build.');
     if (path.startsWith('identity/preview') && !this.preview)
@@ -148,6 +258,12 @@ export class PhoneTransport {
       throw new Error('This phone session changed.');
     const current = this.grant;
     const version = this.version;
+    const recovery = path === 'devices/pair' ? await this.protectedTarget?.() : undefined;
+    if (recovery) {
+      if (recovery.endpoint !== this.endpoint || version !== this.version)
+        throw new Error('Reconnect the original service for your protected entries.');
+      headers.set('X-HerSpace-Scope', recovery.scope);
+    }
     if (current) headers.set('Authorization', 'Bearer ' + current.token);
     if (!current && this.sample) headers.set('X-HerSpace-Sample', this.sample);
     const res = await fetch(url, {
@@ -167,6 +283,7 @@ export class PhoneTransport {
       if (!data || typeof data !== 'object') throw new Error('The device could not be paired.');
       const next = readGrant({ ...data, origin: this.endpoint }, this.endpoint);
       if (
+        (recovery && recovery.scope !== next.scope) ||
         (owner && !matches(owner, next)) ||
         (current && !matches(current, next)) ||
         version !== this.version
@@ -190,7 +307,8 @@ export class PhoneTransport {
         throw new Error('Please verify this device.');
       if (session.surface === 'development' || (session.synthetic && !this.preview))
         throw new Error('The paired service could not be confirmed.');
-      if (!session.authenticated && current && current === this.grant) await this.forget(current);
+      if (!session.authenticated && current && current === this.grant)
+        await this.forget(current, res.headers.get('X-HerSpace-Session') === 'expired');
       if (session.authenticated && (!current || !hasBinding(session) || !matches(current, session)))
         throw new Error('Check the pairing on this phone.');
     }
@@ -203,7 +321,10 @@ export class PhoneTransport {
           (path === 'devices/' + current.deviceId && init.method === 'DELETE'))) ||
         (res.status === 401 && !headers.has('X-HerSpace-Verification')))
     )
-      await this.forget(current);
+      await this.forget(
+        current,
+        res.status === 401 && res.headers.get('X-HerSpace-Session') === 'expired',
+      );
     return res;
   }
 }

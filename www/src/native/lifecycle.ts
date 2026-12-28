@@ -14,7 +14,7 @@ export function phoneNavigation(back: () => boolean, navigate?: (tab: Tab) => vo
   if (!phone.installed) return;
   goBack = back;
   showTab = navigate;
-  if (queued && navigate) {
+  if (queued && navigate && !phone.suspended) {
     navigate(queued);
     queued = undefined;
   }
@@ -29,7 +29,8 @@ export function phoneNavigation(back: () => boolean, navigate?: (tab: Tab) => vo
 function openLink(url: string) {
   const tab = appLink(url);
   if (!tab) return;
-  if (showTab && !document.hidden && !document.querySelector('dialog[open]')) showTab(tab);
+  if (!phone.suspended && showTab && !document.hidden && !document.querySelector('dialog[open]'))
+    showTab(tab);
   else queued = tab;
 }
 
@@ -43,9 +44,12 @@ export function paintPhone(dark: boolean) {
 
 export function launchPhone() {
   if (!phone.installed) return;
-  phone.onForget = async () => {
+  const protectedFile = async () => (await import('./drafts')).draftsOnPhone();
+  phone.protectedTarget = async () => (await protectedFile()).binding();
+  phone.onForget = async (preserve) => {
     queued = undefined;
-    await stopDelivery();
+    const draftFile = await protectedFile();
+    await Promise.all([stopDelivery(), preserve ? draftFile.seal() : draftFile.clear()]);
   };
   void LocalNotifications.addListener('localNotificationActionPerformed', () =>
     openLink('herspace://app/today'),
@@ -72,15 +76,20 @@ export function launchPhone() {
       }
       if (!goBack?.()) void App.minimizeApp();
     });
-  void App.addListener('pause', () => window.dispatchEvent(new Event('herspace-pause')));
-  void App.addListener('appStateChange', ({ isActive }) => {
-    if (!isActive) return;
-    window.dispatchEvent(new Event('herspace-resume'));
-    if (queued && showTab && !document.querySelector('dialog[open]')) {
-      showTab(queued);
-      queued = undefined;
-    }
+  phone.suspended = true;
+  void App.addListener('pause', () => {
+    phone.suspended = true;
+    window.dispatchEvent(new Event('herspace-pause'));
   });
+}
+
+export function resumePhone(recheck: boolean) {
+  phone.suspended = false;
+  if (recheck) window.dispatchEvent(new Event('herspace-resume'));
+  if (queued && showTab && !document.querySelector('dialog[open]')) {
+    showTab(queued);
+    queued = undefined;
+  }
 }
 
 export function revealPhone() {

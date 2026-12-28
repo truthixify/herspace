@@ -1,4 +1,6 @@
-import { useWrite } from '../hooks/useWrite';
+import { localTime } from '../../../src/domain/dates';
+import { useLog } from '../native/drafts';
+import { phone } from '../native/runtime';
 import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Check } from 'lucide-react';
@@ -67,7 +69,11 @@ function fields(element: HTMLFormElement) {
   const form = new FormData(element);
   const number = (key: string) => (form.get(key) ? Number(form.get(key)) : null);
   return {
-    ...(form.get('recordedDay') ? { log_date: String(form.get('recordedDay')) } : {}),
+    ...(form.get('recordedDay') &&
+    (!phone.installed ||
+      element.querySelector<HTMLInputElement>('[name=recordedDay]')?.dataset.edited === 'yes')
+      ? { log_date: String(form.get('recordedDay')) }
+      : {}),
     pain_level: number('pain') ?? 0,
     mood: form.get('mood')?.toString() ?? null,
     symptoms: form.getAll('symptoms').map(String),
@@ -80,7 +86,7 @@ function fields(element: HTMLFormElement) {
 }
 
 export function CheckIn({ data, close, refresh, warn, warning, open, changed }: Props) {
-  const write = useWrite(data);
+  const saveLog = useLog(data);
   const draft = useRef<ReturnType<typeof fields> | undefined>(undefined);
   const draftEpisode = useRef<string | null | undefined>(undefined);
   const [pain, setPain] = useState(data.todayLog?.pain_level ?? 0);
@@ -125,6 +131,9 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
   }, [open, warning, result, error]);
   if (!open) return null;
   const saved = draft.current;
+  const today = phone.installed
+    ? localTime(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone).date
+    : data.date;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
@@ -143,16 +152,16 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
     setError('');
     setPending(true);
     try {
-      const { safety } = await write<{ safety: Safety }>('logs', {
+      const safety = await saveLog({
         ...entry,
         minimumLevel: local.level,
       });
-      const confirmed = higherSafety(local, safety);
+      const confirmed = safety ? higherSafety(local, safety) : local;
       warn(confirmed);
       setResult(confirmed);
       draft.current = undefined;
       changed(false);
-      await refresh();
+      if (safety) await refresh();
     } catch (error) {
       setError('Check-in unsaved. ' + errorMessage(error));
     } finally {
@@ -188,7 +197,10 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
       {result ? (
         <div className="form-stack">
           <p role="status">
-            Your check-in is saved. {result.level !== 'urgent' && result.actionAdvice.join(' ')}
+            {phone.installed
+              ? 'Saved on this phone. Your check-in will appear in history after sync.'
+              : 'Your check-in is saved.'}{' '}
+            {result.level !== 'urgent' && result.actionAdvice.join(' ')}
           </p>
           <button className="primary" onClick={exit}>
             Done
@@ -303,8 +315,12 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
                 <input
                   name="recordedDay"
                   type="date"
-                  defaultValue={saved?.log_date ?? data.date}
-                  max={data.date}
+                  defaultValue={saved?.log_date ?? today}
+                  data-edited={saved?.log_date ? 'yes' : undefined}
+                  onInput={(event) => {
+                    event.currentTarget.dataset.edited = 'yes';
+                  }}
+                  max={today}
                   required
                 />
                 <small>Earlier check-ins stay in this timeline.</small>

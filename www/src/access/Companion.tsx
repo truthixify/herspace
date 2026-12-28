@@ -1,3 +1,6 @@
+import { urgentHelp } from '../../../src/domain/safety-rules';
+import { Drafts, prepareWrites } from '../native/drafts';
+import type { DraftQueue } from '../native/queue';
 import { phone } from '../native/runtime';
 import { phoneNavigation, revealPhone } from '../native/lifecycle';
 import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from 'react';
@@ -22,7 +25,7 @@ type Session = {
 } & ({ authenticated: false } | ({ authenticated: true } & PairedDevice));
 type Route = 'start' | 'reconnect' | 'sample' | 'welcome' | 'receipt';
 
-function Frame({ children }: { children: ReactNode }) {
+export function Frame({ children }: { children: ReactNode }) {
   const { dark, setDark } = useTheme();
   return (
     <div className="access-wrap">
@@ -60,12 +63,15 @@ function Private({
   leave: (notice: string, receipt?: ReceiptLink) => void;
 }) {
   const [first, ready] = useState<State>();
+  const [queue, setQueue] = useState<DraftQueue>();
+  useEffect(() => () => queue?.close(), [queue]);
+  const prepared = useRef<Promise<DraftQueue> | undefined>(undefined);
   const [error, report] = useState('');
   const [expires, expireAt] = useState(device.expiresAt);
   const ending = useRef(false);
   const clear = useCallback(
-    (notice: string, receipt?: ReceiptLink) => {
-      if (phone.installed && phone.paired) void phone.forget(device).catch(() => {});
+    (notice: string, receipt?: ReceiptLink, preserve = false) => {
+      if (phone.installed && phone.paired) void phone.forget(device, preserve).catch(() => {});
       saveSetting('herspace-notice-' + device.deviceId, null, true);
       saveSetting('herspace-reminders-' + device.deviceId, null);
       leave(notice, receipt);
@@ -86,11 +92,20 @@ function Private({
       const state = await client<State>('state');
       if (state.demo || state.profile.id !== 'owner')
         throw new Error('The private destination could not be confirmed.');
+      if (phone.installed) {
+        prepared.current ??= prepareWrites(device, state).catch(() => {
+          prepared.current = undefined;
+          throw new Error(
+            'Protected drafts or reminders could not be opened. Check device storage and retry. Saved entries stay on this phone.',
+          );
+        });
+        setQueue(await prepared.current);
+      }
       ready(state);
     } catch (e) {
       report(errorMessage(e));
     }
-  }, [client]);
+  }, [client, device]);
   useEffect(() => {
     void load();
     const renew = () => {
@@ -107,7 +122,7 @@ function Private({
       if (remaining <= 0) {
         if (!ending.current) {
           client.close();
-          clear('This session expired. Verify again to continue.');
+          clear('This session expired. Verify the same account to continue.', undefined, true);
         }
         return;
       }
@@ -161,7 +176,8 @@ function Private({
       );
     }
   };
-  async function signOut() {
+  async function signOut(discard = false) {
+    if (phone.installed) await phone.confirmExit(discard);
     ending.current = true;
     try {
       await client('session/logout', {});
@@ -181,12 +197,14 @@ function Private({
     <Requests.Provider value={client}>
       {first ? (
         first.setup ? (
-          <AppShell
-            initial={first}
-            showDevices={recover}
-            signOut={signOut}
-            closeAccount={closeAccount}
-          />
+          <Drafts.Provider value={queue}>
+            <AppShell
+              initial={first}
+              showDevices={recover}
+              signOut={signOut}
+              closeAccount={closeAccount}
+            />
+          </Drafts.Provider>
         ) : (
           <Frame>
             <FirstUse done={ready} signOut={signOut} />
@@ -201,12 +219,14 @@ function Private({
               <button className="primary" onClick={load}>
                 Try again
               </button>
-              <button
-                className="text-btn"
-                onClick={() => signOut().catch((e) => report(errorMessage(e)))}
-              >
-                Sign out
-              </button>
+              {!phone.installed && (
+                <button
+                  className="text-btn"
+                  onClick={() => signOut().catch((e) => report(errorMessage(e)))}
+                >
+                  Sign out
+                </button>
+              )}
             </>
           ) : (
             <p role="status">Opening your space…</p>
@@ -324,6 +344,16 @@ export default function Companion() {
         </>
       ) : failure ? (
         <>
+          {phone.installed && phone.paired && (
+            <>
+              <p role="status">{urgentHelp}</p>
+              <HelpButton label />
+              <p>
+                Saved drafts stay protected on this phone. Reconnect to verify your session before
+                opening history or syncing.
+              </p>
+            </>
+          )}
           <h1>Can’t reach HerSpace</h1>
           <p role="alert">{failure}</p>
           <button className="primary" onClick={refresh}>
@@ -345,6 +375,19 @@ export default function Companion() {
             Personal enrollment is closed for this build. You can still open urgent help on this
             phone.
           </p>
+          {!phone.atDefault && (
+            <button
+              className="secondary"
+              onClick={() =>
+                void phone
+                  .returnToDefault()
+                  .then(refresh)
+                  .catch((e) => report(errorMessage(e)))
+              }
+            >
+              Return to the original service
+            </button>
+          )}
           <HelpButton label />
         </>
       ) : screen === 'sample' ? (

@@ -1,3 +1,4 @@
+import { PendingEntries } from '../native/PendingEntries';
 import { useState, type FormEvent, useEffect } from 'react';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import type { HistoryItem, history } from '../../../src/server/history';
@@ -248,6 +249,7 @@ export function Removal({
             {devices !== undefined ? ' (' + devices + ')' : ''}. Reminders and syncing stop. Offline
             phones can clear data only after reconnecting. Unsynced entries may be lost.
           </p>
+          <PendingEntries exit />
           {draft && <p className="access-error">You have an unsaved check-in on this device.</p>}
           <p>
             We aim to remove active records within 24 hours and expire backups within 30 days. Keep
