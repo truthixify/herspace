@@ -1,3 +1,4 @@
+import { appointments, appointment, retireVisit } from '../storage/appointments.js';
 import { careRecord } from '../storage/care.js';
 import {
   declinedAnswers,
@@ -60,6 +61,8 @@ const fingerprint = (owner: string, value: object) =>
 function readSource(store: Store, source: Source) {
   const id = source.source_id;
   switch (source.kind) {
+    case 'appointment':
+      return appointments(store.profiles.connection(), source.profile_id, id)[0];
     case 'period':
       return store.periods.get(id);
     case 'log':
@@ -136,7 +139,7 @@ export function historyEntry(
   if (
     !record ||
     revision > source.revision ||
-    !['period', 'log', 'movement', 'care'].includes(kind)
+    !['period', 'log', 'movement', 'care', 'appointment'].includes(kind)
   )
     throw new HTTPError(404, 'Version unavailable.');
   const prior = z
@@ -150,11 +153,13 @@ export function historyEntry(
   )
     throw new HTTPError(404, 'Version unavailable.');
   const schema =
-    kind === 'period'
-      ? schemas.cycle_periods
-      : kind === 'care'
-        ? schemas.relief_sessions
-        : schemas.daily_logs;
+    kind === 'appointment'
+      ? appointment
+      : kind === 'period'
+        ? schemas.cycle_periods
+        : kind === 'care'
+          ? schemas.relief_sessions
+          : schemas.daily_logs;
   const row = schema.parse(prior.value);
   if (row.id !== id || row.profile_id !== scope.profile.id)
     throw new HTTPError(404, 'Version unavailable.');
@@ -385,6 +390,9 @@ export function removeSource(scope: RemovalScope, source: Source) {
     case 'period':
       store.periods.delete(id);
       refreshLastPeriod(scope, source.local_date);
+      break;
+    case 'appointment':
+      retireVisit(db, source.profile_id, id);
       break;
     case 'care':
       store.sessions.delete(id);

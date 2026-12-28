@@ -8,3 +8,7 @@ dist/release/*
 !dist/release/owner
 dist/release/owner/*
 !dist/release/owner/owner.js
+!fonts
+fonts/*
+!fonts/Inter-Regular.ttf
+!fonts/Inter-LICENSE.txt

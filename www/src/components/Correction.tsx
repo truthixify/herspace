@@ -11,7 +11,17 @@ import { entryLabels } from '../access/Removal';
 export function EntryFacts({ item }: { item: HistoryItem }) {
   const v = item.value;
   const rows: [string, string | number | null | undefined][] = [];
-  if ('start_date' in v)
+  if ('startsAt' in v)
+    rows.push(
+      ['Visit', v.title],
+      ['Date', shortDate(v.date, true)],
+      ['Time', v.time],
+      ['Time zone', v.zone],
+      ['Status', v.cancelledAt ? 'Cancelled' : 'Planned'],
+      ['Questions', v.questions.join(' · ')],
+      ['Checklist', v.checklist.map((i) => (i.done ? 'Done — ' : '') + i.text).join(' · ')],
+    );
+  else if ('start_date' in v)
     rows.push(
       ['First day', shortDate(v.start_date, true)],
       ['Last day', v.end_date ? shortDate(v.end_date, true) : 'No end logged'],

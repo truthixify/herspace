@@ -9,9 +9,12 @@ RUN node --input-type=commonjs -e "const fs=require('node:fs');const p=require('
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 WORKDIR /opt/herspace
 ENV NODE_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=packages /opt/herspace/node_modules ./node_modules
 COPY --from=packages /opt/herspace/package.json ./
 COPY dist/release/owner/owner.js ./
+COPY fonts/ ./fonts/
 RUN install -d -m 0700 -o node -g node /data
 USER node
 RUN node --input-type=module -e "await import('./owner.js')"

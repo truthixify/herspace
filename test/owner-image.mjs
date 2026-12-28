@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { randomUUID, generateKeyPairSync } from 'node:crypto';
+import { createHash, randomUUID, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { renderPdf } from '../src/vault/pdf.ts';
 import { signRequest } from '../src/managed/sign.ts';
@@ -50,7 +50,36 @@ const entry = {
   headers: { 'content-type': submission.headers.get('content-type') },
 };
 const proof = signRequest(privateKey, entry, principal);
+const range = { from: '2020-01-01', to: '2020-12-31' };
+const stamp = createHash('sha256')
+  .update(JSON.stringify(['owner', range, []]))
+  .digest('hex');
+const printable = {
+  ...target,
+  path: '/api/vault/visit-brief',
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: Buffer.from(
+    JSON.stringify({
+      action: 'preview',
+      selection: {
+        appointmentId: null,
+        appointmentRevision: null,
+        range,
+        includeAppointment: false,
+        questions: ['Discuss the original µg/mL units?'],
+        selected: [],
+        omissions: { count: 0, stamp },
+      },
+    }),
+  ),
+};
+const printProof = signRequest(privateKey, printable, principal);
 const args = {
+  preview: {
+    body: printable.body.toString('base64'),
+    headers: { ...printable.headers, 'x-herspace-delegation': printProof },
+  },
   body: entry.body.toString('base64'),
   headers: { ...entry.headers, 'x-herspace-delegation': proof },
   size: doc.length,
@@ -84,7 +113,11 @@ const res = spawnSync(
 console.log(res.stdout);
 if (res.status !== 0) {
   console.error(
-    res.stderr.replaceAll(signed, '[redacted]').replaceAll(proof, '[redacted]').slice(-600),
+    res.stderr
+      .replaceAll(printProof, '[redacted]')
+      .replaceAll(signed, '[redacted]')
+      .replaceAll(proof, '[redacted]')
+      .slice(-600),
   );
   process.exitCode = 1;
 }

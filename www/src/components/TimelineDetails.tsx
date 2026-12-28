@@ -116,7 +116,11 @@ export function VersionReview({ item }: { item: HistoryItem }) {
   const [busy, setBusy] = useState(false);
   const [error, report] = useState('');
   const position = prior?.revision ?? item.revision;
-  if (item.revision < 2 || !['log', 'movement', 'care', 'period'].includes(item.kind)) return null;
+  if (
+    item.revision < 2 ||
+    !['log', 'movement', 'care', 'period', 'appointment'].includes(item.kind)
+  )
+    return null;
   async function read(version: number) {
     setBusy(true);
     report('');

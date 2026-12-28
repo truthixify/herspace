@@ -10,7 +10,7 @@ import type { Profile, Store } from './repositories.js';
 export const outcome = z.enum(['birth', 'loss', 'other']);
 export const support = z.enum(['quiet', 'recovery', 'postpartum']);
 const optionalDate = z.iso.date().nullable();
-const episode = z.object({
+export const episode = z.object({
   id: z.string(),
   profile_id: z.string(),
   status: z.enum(['active', 'paused', 'ended']),

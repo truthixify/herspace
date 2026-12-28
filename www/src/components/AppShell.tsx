@@ -71,6 +71,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     [data?.profile.id],
   );
   const [tab, setTab] = useState<Tab>('Today');
+  const [visitId, openVisit] = useState<string>();
   const [activity, setActivity] = useState<Activity>();
   const [patterns, showPatterns] = useState(false);
   const [careClock] = useState(() => new CareClock());
@@ -150,6 +151,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const navigate = (next: Tab, selected?: Activity) => {
     showPatterns(false);
     setActivity(selected);
+    openVisit(undefined);
     setTab(next);
   };
   useEffect(
@@ -293,6 +295,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                       draft={draft}
                       talk={() => navigate('Friend')}
                       care={care}
+                      appointment={(id) => {
+                        navigate('Vault');
+                        openVisit(id);
+                      }}
                       vault={() => navigate('Vault')}
                     />
                   )}
@@ -334,6 +340,8 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                   {tab === 'Vault' && (
                     <VaultScreen
+                      warn={warn}
+                      visitId={visitId}
                       key={data.profile.id}
                       data={data}
                       applyTracking={(next) => {

@@ -40,6 +40,17 @@ export async function probe(signed, pdf) {
       assert.equal(state.demo, false);
       assert.deepEqual(state.reminderSchedule.items, []);
     } else {
+      const response = await fetch(base + '/api/vault/visit-brief', {
+        method: 'POST',
+        body: Buffer.from(pdf.preview.body, 'base64'),
+        headers: pdf.preview.headers,
+      });
+      assert.equal(response.status, 200);
+      const image = await response.json();
+      assert.equal(image.preview, true);
+      assert.equal(Buffer.from(image.page, 'base64').readUInt32BE(20), 1684);
+      assert.ok(image.markdown.includes('µg/mL'));
+      console.log('Network-isolated owner rendered a private PDF preview in memory.');
       const upload = await fetch(base + '/api/vault/local', {
         method: 'POST',
         body: Buffer.from(pdf.body, 'base64'),

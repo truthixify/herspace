@@ -441,7 +441,7 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   const path = legacy();
   let db = openDatabase(path);
   db.exec(`
-   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_sections;DROP TABLE box_locations;DROP TABLE report_documents;DROP TABLE audit_events;
+   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_sections;DROP TABLE box_locations;DROP TABLE report_documents;DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE audit_events;
    DROP TABLE wake_policy;
    DROP TABLE wake_runs;
    DROP TABLE preparations;

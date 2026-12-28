@@ -1,3 +1,5 @@
+import { liveVisit, visitPrefix } from '../storage/appointments.js';
+import { outsideQuiet } from '../domain/wall-time.js';
 import { invalidatePatterns } from '../storage/patterns.js';
 import {
   declinedAnswers,
@@ -296,6 +298,17 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
     { id, snoozeMinutes },
     capture,
     () => {
+      if (
+        snoozeMinutes &&
+        id.startsWith(profile.id + visitPrefix) &&
+        !liveVisit(
+          scope.db,
+          profile.id,
+          id,
+          outsideQuiet(profile, new Date(now.getTime() + snoozeMinutes * 60000).toISOString()),
+        )
+      )
+        throw new HTTPError(409, 'Choose a reminder before the visit or dismiss it.');
       if (!saved) store.reminders.create(reminder);
       if (reminder.status === 'acknowledged' && snoozeMinutes)
         throw new HTTPError(409, 'This reminder is no longer active.');

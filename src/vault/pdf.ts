@@ -3,12 +3,17 @@ import PDFDocument from 'pdfkit';
 export function renderPdf(
   title: string,
   render: (document: PDFKit.PDFDocument) => void,
+  creationDate?: Date,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
       margin: 48,
-      info: { Title: title, Author: 'HerSpace' },
+      info: {
+        Title: title,
+        Author: 'HerSpace',
+        ...(creationDate ? { CreationDate: creationDate } : {}),
+      },
     });
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));

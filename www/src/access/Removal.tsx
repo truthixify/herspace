@@ -11,6 +11,7 @@ import { CopiesList } from './Export';
 import { ReceiptChecker, type CloseAccount, Reference } from './RemovalReceipt';
 
 export const entryLabels = {
+  appointment: 'Appointment',
   period: 'Period',
   log: 'Check-in',
   care: 'Care session',
@@ -19,6 +20,7 @@ export const entryLabels = {
   movement: 'Movement',
 };
 export function entryLabel({ kind, value }: HistoryItem) {
+  if ('startsAt' in value) return value.title + (value.cancelledAt ? ' · Cancelled' : '');
   if ('filename' in value) return value.filename;
   if ('start_date' in value)
     return value.flow_intensity + ' flow' + (value.notes ? ' · ' + value.notes : '');

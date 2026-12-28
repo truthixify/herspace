@@ -36,6 +36,7 @@ interface Props {
   talk: () => void;
   care: (activity?: Activity) => void;
   vault: () => void;
+  appointment: (id: string) => void;
 }
 export function TodayScreen({
   patterns,
@@ -47,6 +48,7 @@ export function TodayScreen({
   talk,
   care,
   vault,
+  appointment,
   alert,
   checkIn,
   draft,
@@ -227,6 +229,14 @@ export function TodayScreen({
             <div>
               <h2>{reminder.title}</h2>
               <p>{reminder.message}</p>
+              {data.reminderVisits?.[reminder.id] && (
+                <button
+                  className="text-btn"
+                  onClick={() => appointment(data.reminderVisits[reminder.id]!)}
+                >
+                  Open checklist
+                </button>
+              )}
             </div>
             <div className="nudge-controls">
               <button

@@ -1,0 +1,82 @@
+.visits,
+.visits fieldset,
+.visits .flow,
+.visit-dates label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.visits .flow {
+  display: grid;
+  gap: 10px;
+}
+.visit-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+  gap: 10px;
+}
+.visits input {
+  min-width: 0;
+  max-width: 100%;
+}
+.visit-row,
+.visit-choice {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-height: 48px;
+}
+.visit-row label {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.visit-row input,
+.visit-row button {
+  margin: 0;
+}
+.visit-row .icon-btn {
+  flex-shrink: 0;
+}
+.visit-choices {
+  max-height: 42dvh;
+  overflow: auto;
+  border-block: 1px solid var(--border);
+}
+.visit-choices label {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.visit-choice small {
+  display: block;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--ink-secondary);
+  margin-top: 4px;
+}
+.visit-choices label:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: -3px;
+}
+.visit-page {
+  width: 100%;
+  overflow: auto;
+}
+.visit-page img {
+  width: 100%;
+  height: auto;
+}
+.visit-page.enlarged img {
+  width: 800px;
+  max-width: none;
+}
+.visit-page.enlarged {
+  max-height: 55dvh;
+}
+.visits .text-btn {
+  white-space: normal;
+  text-align: left;
+}
+.visits .open-record {
+  border-block-end: 1px solid var(--border);
+}

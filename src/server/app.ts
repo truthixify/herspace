@@ -7,6 +7,9 @@ import { nativeOrigin } from '../access/native.js';
 import { setUpProfile, setupFor } from './setup.js';
 import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
 import { history, changeHistory, historyEntry } from './history.js';
+import { appointmentBrief } from '../vault/appointment-brief.js';
+import { briefSources } from '../vault/selection.js';
+import { listAppointments, saveAppointment } from './appointments.js';
 import { checkRevision, startPregnancy, modifyPregnancy } from './pregnancies.js';
 import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
@@ -442,6 +445,25 @@ export function createApp(options: Options) {
         throw new HTTPError(409, 'Refresh the reminder schedule before applying it.');
       return sendJson(res, { revision, permission, deviceDelivery: 'unknown' });
     }
+    if (key === 'GET /api/vault/brief-sources')
+      return sendJson(res, briefSources(scope, searchParams));
+    if (key === 'GET /api/appointments') return sendJson(res, listAppointments(scope));
+    const appointmentId = path.match(/^\/api\/appointments\/([a-f0-9-]{36})$/)?.[1];
+    if (key === 'POST /api/appointments' || (req.method === 'PATCH' && appointmentId)) {
+      return sendJson(
+        res,
+        await write((ctx, body, capture) => {
+          authority?.check();
+          return saveAppointment(
+            { ...ctx, now: clock() },
+            appointmentId,
+            req.headers['if-match'],
+            body,
+            capture,
+          );
+        }),
+      );
+    }
     if (key === 'GET /api/patterns')
       return sendJson(res, patterns(scope, searchParams, gate?.environment ?? id));
     const patternId = path.match(/^\/api\/patterns\/([a-f0-9]{64})$/)?.[1];
@@ -819,6 +841,19 @@ export function createApp(options: Options) {
         return sendJson(res, { record: recordView(store, indexed) });
       }
       case 'POST /api/vault/visit-brief': {
+        const request = z.record(z.string(), z.unknown()).parse(await readJson());
+        authority?.check();
+        const prepared =
+          'action' in request
+            ? await appointmentBrief(scope, request, () => authority?.check())
+            : undefined;
+        if (prepared?.preview) {
+          if (prepared.safety.level === 'urgent') {
+            schedule(id);
+            events.emit({ type: 'safety_alert', profileId: id, safety: prepared.safety });
+          }
+          return sendJson(res, prepared);
+        }
         const { saveToBox, previewId } = z
           .strictObject({
             saveToBox: z
@@ -826,28 +861,31 @@ export function createApp(options: Options) {
               .default(demo && globalThis.__HERSPACE_DEV__ && consent.demonstration),
             previewId: z.uuid().optional(),
           })
-          .parse(await readJson());
+          .parse(prepared ? { saveToBox: false } : request);
         if (saveToBox) consent.require('box');
         if (saveToBox && !previewId && !demo)
           throw new HTTPError(422, 'Review a local preview and select it to share with Box.');
         if (!saveToBox && previewId)
           throw new HTTPError(422, 'Choose an existing preview only when saving to Box.');
         const previouslySaved =
-          previewId &&
-          db
-            .prepare(
-              "SELECT 1 FROM brief_files WHERE profile_id=? AND source_id=? AND destination='box'",
-            )
-            .get(id, previewId);
-        const { record, markdown, pdf, destination } = previewId
-          ? await confirmBrief(store, box, id, previewId)
-          : await generateVisitBrief(
-              store,
-              saveToBox ? box : undefined,
-              store.profiles.get(id)!,
-              now,
-            );
-        events.emit({ type: 'brief_ready', profileId: id, id: record.id });
+          prepared?.replayed ||
+          (previewId &&
+            db
+              .prepare(
+                "SELECT 1 FROM brief_files WHERE profile_id=? AND source_id=? AND destination='box'",
+              )
+              .get(id, previewId));
+        const { record, markdown, pdf, destination } =
+          prepared ??
+          (previewId
+            ? await confirmBrief(store, box, id, previewId)
+            : await generateVisitBrief(
+                store,
+                saveToBox ? box : undefined,
+                store.profiles.get(id)!,
+                now,
+              ));
+        if (!prepared?.replayed) events.emit({ type: 'brief_ready', profileId: id, id: record.id });
         if (globalThis.__HERSPACE_DEV__)
           await access.audit('vault.brief_generated', now).catch(() => undefined);
         else if (

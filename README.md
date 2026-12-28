@@ -42,6 +42,8 @@ During setup, skip dates and leave the seven sharing choices undecided or declin
 
 [Urgent guidance](docs/clinical-safety.md) runs on a loaded device and the personal service. The English rules still require qualified review before personal use.
 
+Local owner builds and the full test suite use Poppler’s `pdftoppm` for visit previews. Install `poppler` with Homebrew or `poppler-utils` on Debian or Ubuntu. The owner image includes it and the [Inter 4.1 print font](https://github.com/rsms/inter/releases/tag/v4.1) under the [SIL Open Font License](fonts/Inter-LICENSE.txt).
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.
@@ -98,6 +100,8 @@ HerSpace supports tracking, everyday comfort, and visit preparation. It does not
 In **Vault → Add a private report**, choose a searchable PDF or UTF-8 text or Markdown file. Confirm the filename and size to keep the original and extracted text in your private space. This works with sharing off. **Save to Box** is a separate action for a selected private Records folder. Check the date label when you open a report. You can download the original to a private device.
 
 In **Vault → Review Box access**, check the scope and recipient before continuing to Box. On return, confirm your account and separately allow file access. Choose private Records or VisitBriefs folders under HerSpace. Check the folder numbers and choose a report version to import. Reconnecting requires the same account. Disconnecting leaves local reports and previously saved copies in Box. See [personal Box setup and verification](docs/managed.md#personal-box-connection) for service prerequisites. Live sign-in and file transfer still require independent verification.
+
+In **Vault → Appointments & checklists**, name a visit, choose a date and time zone, and optionally set a private reminder. Edit your checklist and questions, then select the dated entries to include. You can also start a brief without a visit, report or Box connection. Read the PDF and its text version before choosing **Keep privately in Vault**. Your checklist stays out of both files. If a page overflows, choose what to leave out. A changed entry, moved visit or cancellation calls for a new preview. Changing a visit leaves downloaded copies alone.
 
 Open a report in **Vault** to compare each value with its original page and line. Correct, include or exclude each field. A printed flag and a comparison with the printed range are labeled separately. Check **Optional sharing** and confirm the included values and recipients if you want to use this review for memory or model assistance. Leaving both off keeps this review local.
 

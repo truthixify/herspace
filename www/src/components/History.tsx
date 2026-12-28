@@ -375,7 +375,7 @@ export function History({
               </small>
               <VersionReview key={item.revision} item={item} />
               <Effect data={data} vault={openVault} />
-              {item.kind === 'report' ? (
+              {item.kind === 'report' || item.kind === 'appointment' ? (
                 <button className="secondary" onClick={openVault}>
                   Review in Vault
                 </button>

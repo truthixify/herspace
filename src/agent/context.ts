@@ -1,3 +1,4 @@
+import { liveVisit, visitPrefix } from '../storage/appointments.js';
 import { clockView, readTimer } from '../storage/care.js';
 import { hasObservation } from '../domain/check-in.js';
 import { openNotice } from '../storage/notices.js';
@@ -89,7 +90,9 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
         !context.safetyNotice &&
         context.remindersEnabled &&
         (r.kind === 'appointment_prep'
-          ? !!context.pregnancy?.milestone
+          ? r.id.startsWith(profile.id + visitPrefix)
+            ? !!liveVisit(store.profiles.connection(), profile.id, r.id, now.toISOString())
+            : !!context.pregnancy?.milestone
           : r.kind === 'prenatal_vitamin'
             ? context.prenatalEnabled
             : r.kind === 'period_upcoming'
@@ -97,6 +100,11 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
                 r.id === profile.id + ':period_upcoming:' + context.cycle.nextPeriodDate
               : true),
     );
+  const reminderVisits: Record<string, string> = {};
+  for (const r of reminders) {
+    const visit = liveVisit(store.profiles.connection(), profile.id, r.id, now.toISOString());
+    if (visit) reminderVisits[r.id] = String(visit.id);
+  }
   const conversations = store.conversations
     .list(scope, 24)
     .reverse()
@@ -123,5 +131,5 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
             context.care.some((a) => a.id === session.activity_id),
         }
       : null;
-  return { ...context, activeCare, reminders, conversations, sourceDates };
+  return { ...context, activeCare, reminders, reminderVisits, conversations, sourceDates };
 }

@@ -267,6 +267,25 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
       ) STRICT;
       CREATE TRIGGER discard_box_sections BEFORE UPDATE OF revision ON box_locations
         BEGIN DELETE FROM box_sections WHERE revision=OLD.revision; END;`);
+      if (version < 20)
+        db.exec(`
+      CREATE TABLE appointments(
+        profile_id TEXT NOT NULL,id TEXT NOT NULL,plan_json TEXT NOT NULL CHECK(json_valid(plan_json)),
+        starts_at TEXT NOT NULL,remind_at TEXT,occurrence TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,updated_at TEXT NOT NULL,cancelled_at TEXT,PRIMARY KEY(profile_id,id),
+        FOREIGN KEY(profile_id,id) REFERENCES entry_sources(profile_id,source_id) ON DELETE CASCADE,
+        CHECK(remind_at IS NULL OR (remind_at<starts_at AND cancelled_at IS NULL))
+      ) STRICT;
+      CREATE INDEX visit_schedule ON appointments(profile_id,remind_at,starts_at) WHERE cancelled_at IS NULL;
+      CREATE TABLE brief_previews(
+        profile_id TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE, id TEXT NOT NULL,
+        digest TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL,PRIMARY KEY(profile_id,id)
+      ) STRICT;
+      CREATE TABLE brief_selections(
+        profile_id TEXT NOT NULL,source_id TEXT NOT NULL,selection_json TEXT NOT NULL CHECK(json_valid(selection_json)),
+        digest TEXT NOT NULL,previewed_at TEXT NOT NULL,PRIMARY KEY(profile_id,source_id),
+        FOREIGN KEY(profile_id,source_id) REFERENCES brief_files(profile_id,source_id) ON DELETE CASCADE
+      ) STRICT;`);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

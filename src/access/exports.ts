@@ -62,6 +62,8 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
     setup: rows('profile_setup'),
     pregnancies: rows('pregnancies'),
     periods: rows('cycle_periods'),
+    appointments: rows('appointments').map(({ occurrence, ...appointment }) => appointment),
+    brief_selections: rows('brief_selections').map(({ digest, ...selection }) => selection),
     check_ins: rows('daily_logs'),
     care: rows('relief_sessions').map((row) => ({
       ...row,

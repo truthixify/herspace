@@ -1,9 +1,11 @@
+import { Visits } from '../components/Visits';
+import { CalendarDays } from 'lucide-react';
 import { ImportReport } from '../components/ImportReport';
 import type { BoxListing } from '../components/BoxFolders';
 import { BoxAccess } from '../components/BoxAccess';
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { ChevronRight, FileText, FolderLock, RefreshCw, Settings2, Upload } from 'lucide-react';
-import { useApi, errorMessage, shortDate, type State } from '../api';
+import { useApi, errorMessage, shortDate, type Safety, type State } from '../api';
 import { Tracking } from '../components/Tracking';
 import { ModeSettings, ProfileSettings } from '../components/ProfileSettings';
 import { Biomarkers, RecordViewer, type Brief, type VaultRecord } from '../components/RecordViewer';
@@ -13,10 +15,13 @@ interface Props {
   data: State;
   refresh: () => Promise<void>;
   applyTracking: (next: State) => void;
+  warn: (s: Safety) => void;
+  visitId?: string;
   choose?: (id: string) => void;
 }
-export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
+export function VaultScreen({ data, refresh, choose, applyTracking, warn, visitId }: Props) {
   const api = useApi();
+  const [plan, visits] = useState<string | undefined>(visitId ? 'visit:' + visitId : undefined);
   const [destination, selectReport] = useState<BoxListing['selected']>();
   const [preferences, setPreferences] = useState(false);
   const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
@@ -208,7 +213,15 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
             onChange={upload}
           />
         )}
-        <button className="primary" disabled={!!pending} onClick={() => process('brief')}>
+        <button className="secondary" disabled={!!pending} onClick={() => visits('list')}>
+          <CalendarDays size={18} />
+          Appointments &amp; checklists
+        </button>
+        <button
+          className="primary"
+          disabled={!!pending}
+          onClick={() => (__HERSPACE_DEV__ ? process('brief') : visits('brief'))}
+        >
           <FileText size={18} />
           {pending === 'brief' ? 'Preparing your brief…' : 'Generate Next OB-GYN Visit Brief'}
         </button>
@@ -239,6 +252,21 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
           }}
         />
       )}
+      {plan && (
+        <Visits
+          start={plan}
+          data={data}
+          refresh={refresh}
+          warn={warn}
+          close={() => visits(undefined)}
+          kept={(saved) => {
+            visits(undefined);
+            setOpen(saved.record);
+            setBrief(saved);
+            void refresh();
+          }}
+        />
+      )}
       {preferences && (
         <ProfileSettings data={data} refresh={refresh} close={() => setPreferences(false)} />
       )}
@@ -247,8 +275,11 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
           data={data}
           refresh={refresh}
           record={current && current.revision >= open.revision ? current : open}
-          brief={__HERSPACE_DEV__ && data.demo && brief?.record.id === open.id ? brief : undefined}
-          close={() => setOpen(undefined)}
+          brief={brief?.record.id === open.id ? brief : undefined}
+          close={() => {
+            setOpen(undefined);
+            setBrief(undefined);
+          }}
         />
       )}
     </div>

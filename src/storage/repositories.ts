@@ -1,3 +1,4 @@
+import { namedTimeZone } from '../domain/time-zone.js';
 import { declinedAnswers, cravings } from '../domain/check-in.js';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { z } from 'zod';
@@ -22,14 +23,7 @@ export const schemas = {
     id,
     display_name: z.string(),
     mode: z.enum(['cycle', 'pregnancy']),
-    timezone: id.refine((value) => {
-      try {
-        new Intl.DateTimeFormat('en', { timeZone: value });
-        return true;
-      } catch {
-        return false;
-      }
-    }),
+    timezone: namedTimeZone,
     average_cycle_length: z.int().min(21).max(45),
     average_period_length: z.int().min(1).max(14),
     last_period_start: date.nullable(),

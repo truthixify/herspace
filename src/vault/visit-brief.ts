@@ -1,3 +1,4 @@
+import { visitPage } from './visit-page.js';
 import { reviewFor } from './review.js';
 import { transaction } from '../storage/db.js';
 import { HTTPError } from '../server/http.js';
@@ -13,7 +14,7 @@ const title = 'Next OB-GYN Visit Brief';
 type Section = { title: string; lines: string[] };
 function concise(value: string, length = 78) {
   const line = value.replace(/\s+/g, ' ').trim();
-  if (line.length <= length) return line;
+  if (!globalThis.__HERSPACE_DEV__ || line.length <= length) return line;
   const prefix = line.slice(0, length - 3);
   const breakAt = prefix.lastIndexOf(' ');
   return (breakAt > length / 2 ? prefix.slice(0, breakAt) : prefix) + '...';
@@ -30,7 +31,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const periods = store.periods
     .list(scope)
-    .filter((p) => p.start_date <= today)
+    .filter((p) => (globalThis.__HERSPACE_DEV__ ? p.start_date <= today : recent(p.start_date)))
     .sort((a, b) => b.start_date.localeCompare(a.start_date));
   const cycle = cycleFor(store, profile, today, tracking);
   const pregnancy = tracking.pregnancy;
@@ -66,7 +67,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
               : 'Cycle dates not recorded',
             'Recent starts: ' +
               (periods
-                .slice(0, 3)
+                .slice(0, globalThis.__HERSPACE_DEV__ ? 3 : undefined)
                 .map((p) => p.start_date)
                 .join(', ') ||
                 profile.last_period_start ||
@@ -78,7 +79,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
       counts.set(symptom, (counts.get(symptom) ?? 0) + 1);
   const top = [...counts]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
+    .slice(0, globalThis.__HERSPACE_DEV__ ? 4 : undefined)
     .map(([name, n]) => name.replaceAll('_', ' ') + ' (' + n + ')');
   const pain = logs.flatMap((l) => (l.pain_level === null ? [] : [l.pain_level]));
   const painLine =
@@ -106,7 +107,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
             : ''),
       ),
     ),
-  ].slice(0, 3);
+  ].slice(0, globalThis.__HERSPACE_DEV__ ? 3 : undefined);
   const labs = store.records
     .list(scope)
     .filter((row) => row.record_kind !== 'visit_brief')
@@ -119,7 +120,9 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
       })),
     )
     .sort((a, b) => Number(b.flagged) - Number(a.flagged));
-  const highlights = labs.slice(0, 5).map(({ date, b }) => `${date}     ${formatBiomarker(b)}`);
+  const highlights = labs
+    .slice(0, globalThis.__HERSPACE_DEV__ ? 5 : undefined)
+    .map(({ date, b }) => `${date}     ${formatBiomarker(b)}`);
   const caution = store.conversations
     .list({ ...scope, safety_level: 'caution' })
     .filter(
@@ -128,7 +131,9 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
         recent(localTime(new Date(c.created_at), profile.timezone).date),
     );
   const questions = [
-    ...caution.slice(0, 2).map((c) => 'Can we review this? ' + concise(c.transcript, 66)),
+    ...caution
+      .slice(0, globalThis.__HERSPACE_DEV__ ? 2 : undefined)
+      .map((c) => 'Can we review this? ' + concise(c.transcript, 66)),
     ...(labs.some((l) => l.flagged) ? ['Which flagged results need follow-up, and when?'] : []),
     ...(profile.mode === 'pregnancy' && pregnancy?.milestone ? [pregnancy.milestone.question] : []),
     'What changes in these symptoms should prompt a call?',
@@ -145,7 +150,10 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
       title: 'Record highlights',
       lines: highlights.length ? highlights : ['No reviewed results selected for this brief.'],
     },
-    { title: 'Questions for my visit', lines: [...new Set(questions)].slice(0, 4) },
+    {
+      title: 'Questions for my visit',
+      lines: [...new Set(questions)].slice(0, globalThis.__HERSPACE_DEV__ ? 4 : undefined),
+    },
   ];
 }
 
@@ -153,6 +161,12 @@ export async function buildVisitBrief(store: Store, profile: Profile, now: Date)
   const today = localTime(now, profile.timezone).date;
   const sections = briefSections(store, profile, today);
   const range = `${addDays(today, -59)} to ${today}`;
+  if (!globalThis.__HERSPACE_DEV__) {
+    const parts = sections.map((section) => ({ heading: section.title, lines: section.lines }));
+    if (profile.display_name) parts.unshift({ heading: 'Name', lines: [profile.display_name] });
+    const files = await visitPage({ from: addDays(today, -59), to: today }, parts, now);
+    return { today, sections, ...files };
+  }
   const name = concise(profile.display_name, 35);
   const markdown = [
     `# ${title}`,

@@ -91,6 +91,39 @@ final class CompanionTests: XCTestCase {
         leave()
     }
 
+    func testPrivateVisitBrief() {
+        pair()
+        tap("Vault")
+        tap("Appointments & checklists")
+        tap("Brief without an appointment")
+        tap("Write a question")
+        let question = app.textFields["Question 1"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 6))
+        question.tap()
+        question.typeText("How do I track changes?")
+        if app.toolbars.buttons["Done"].firstMatch.exists {
+            app.toolbars.buttons["Done"].firstMatch.tap()
+        }
+        tap("Preview one-page brief")
+        XCTAssertTrue(app.switches["Enlarge PDF"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.images["Single-page visit brief. Full text follows."].exists)
+        app.swipeUp()
+        let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'How do I track changes?'")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 6))
+        tap("Keep privately in Vault")
+        XCTAssertTrue(app.buttons["Download one-page PDF"].waitForExistence(timeout: 6))
+        tap("Close")
+        app.terminate()
+        app.launch()
+        tap("Vault")
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Visit Brief ' AND label CONTAINS '.pdf'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 6))
+        saved.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 6))
+        tap("Close")
+        leave()
+    }
+
     func testProtectedDraft() {
         pair()
         if app.buttons["Use light theme"].exists { tap("Use light theme") }

@@ -1,3 +1,4 @@
+import { liveVisit, visitPrefix } from '../storage/appointments.js';
 import { observationText } from './check-in.js';
 import { openNotice } from '../storage/notices.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -68,6 +69,29 @@ export function recurring(now: Date, store: Store, profile: Profile, through: st
   const base = trackingFor(store, profile, date);
   const cycle = cycleFor(store, profile, date, base);
   if (!base.remindersEnabled) return plans;
+  const visits = store.profiles
+    .connection()
+    .prepare(
+      `SELECT occurrence,remind_at,starts_at FROM appointments
+    WHERE profile_id=? AND cancelled_at IS NULL AND remind_at<=? AND starts_at>?`,
+    )
+    .all(profile.id, through, timestamp);
+  for (const visit of visits) {
+    const id = profile.id + visitPrefix + visit.occurrence;
+    const due = outsideQuiet(profile, String(visit.remind_at));
+    if (due > through || due >= String(visit.starts_at)) continue;
+    plans.set(id, {
+      id,
+      profile_id: profile.id,
+      kind: 'appointment_prep',
+      title: 'Prepare for your visit',
+      message: 'Open your private checklist.',
+      due_at: due,
+      status: 'scheduled',
+      created_at: timestamp,
+      delivered_at: null,
+    });
+  }
   const episodeKey = base.episode ? base.episode.id + ':' + base.episode.revision + ':' : '';
   function add(
     day: string,
@@ -155,11 +179,19 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
   const items = recurring(now, store, profile, through);
   for (const row of store.reminders.list({ profile_id: profile.id })) {
     if (row.status === 'scheduled' || row.status === 'snoozed') {
+      const due_at = outsideQuiet(profile, row.due_at);
       const ineligible =
         row.kind === 'period_upcoming'
           ? !items.has(row.id)
           : row.kind === 'appointment_prep'
-            ? !tracking.pregnancy?.milestone
+            ? row.id.startsWith(profile.id + visitPrefix)
+              ? !liveVisit(
+                  store.profiles.connection(),
+                  profile.id,
+                  row.id,
+                  due_at > now.toISOString() ? due_at : now.toISOString(),
+                )
+              : !tracking.pregnancy?.milestone
             : row.kind === 'prenatal_vitamin'
               ? !tracking.prenatalEnabled
               : false;
@@ -167,7 +199,6 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
         items.delete(row.id);
         continue;
       }
-      const due_at = outsideQuiet(profile, row.due_at);
       if (due_at <= through) items.set(row.id, { ...row, due_at });
       else items.delete(row.id);
     } else items.delete(row.id);
@@ -257,7 +288,13 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
     }
     const stamp = Date.parse(reminder.due_at);
     let expires = stamp + 86400000;
-    if (reminder.kind === 'relief_checkin') {
+    if (reminder.id.startsWith(profile.id + visitPrefix)) {
+      const visit = liveVisit(db, profile.id, reminder.id, timestamp);
+      if (!visit) continue;
+      revision = Number(visit.revision);
+      scope = fingerprint(permission, reminder.id);
+      expires = Math.min(expires, Date.parse(String(visit.starts_at)));
+    } else if (reminder.kind === 'relief_checkin') {
       const id = reminder.id.slice((profile.id + ':relief_checkin:').length);
       const source = db
         .prepare('SELECT revision,removed_at FROM entry_sources WHERE profile_id=? AND source_id=?')
@@ -315,6 +352,7 @@ export function runSchedulerTick(
   const store = repositories(db);
   const batches = transaction(db, () => {
     context?.check();
+    db.prepare('DELETE FROM brief_previews WHERE expires_at<=?').run(now.toISOString());
     db.prepare('DELETE FROM box_sections WHERE expires<=?').run(now.toISOString());
     const profiles = store.profiles.list(profileId ? { id: profileId } : {});
     return profiles.map((profile) => {

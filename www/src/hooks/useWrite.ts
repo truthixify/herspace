@@ -1,18 +1,33 @@
-import { confirmedCare, confirmedLog, confirmedPeriod } from '../logReceipt';
+import { z } from 'zod';
+import { appointment } from '../../../src/domain/visits';
+import { receiptSchema, confirmedCare, confirmedLog, confirmedPeriod } from '../logReceipt';
 import { delivery } from '../native/phoneEffects';
 import { phone } from '../native/runtime';
 import { createContext, useContext } from 'react';
 import { useApi, ApiFailure, type State } from '../api';
 import type { Capture } from '../../../src/server/receipts';
 
+const visitReceipt = z.object({ receipt: receiptSchema, appointment });
+function confirmedVisit(value: unknown, capture: Capture, path: string, revision?: number) {
+  const parsed = visitReceipt.safeParse(value);
+  if (!parsed.success) return false;
+  const { appointment: a, receipt } = parsed.data;
+  return (
+    receipt.clientEventId === capture.clientEventId &&
+    receipt.entryId === a.id &&
+    receipt.revision === a.revision &&
+    a.revision === (revision ?? 0) + 1 &&
+    (revision === undefined ? path === 'appointments' : path === 'appointments/' + a.id)
+  );
+}
 export const Writes = createContext<Map<string, Capture> | null>(null);
 
 export function useWrite(data: State) {
   const api = useApi();
   const outstanding = useContext(Writes);
-  return async function write<T>(path: string, payload: object): Promise<T> {
+  return async function write<T>(path: string, payload: object, revision?: number): Promise<T> {
     if (!outstanding) throw new Error('Reopen your space before saving.');
-    const key = JSON.stringify([data.profile.id, data.episodeId, path, payload]);
+    const key = JSON.stringify([data.profile.id, data.episodeId, path, payload, revision]);
     const capture = outstanding.get(key) ?? {
       clientEventId: crypto.randomUUID(),
       occurredAt: new Date().toISOString(),
@@ -24,10 +39,17 @@ export function useWrite(data: State) {
     };
     outstanding.set(key, capture);
     try {
-      const result = await api<T>(path, { ...payload, ...capture }, 'POST', {
-        'Idempotency-Key': capture.clientEventId,
-      });
+      const result = await api<T>(
+        path,
+        { ...payload, ...capture },
+        revision === undefined ? 'POST' : 'PATCH',
+        {
+          ...(revision === undefined ? {} : { 'If-Match': '"' + revision + '"' }),
+          'Idempotency-Key': capture.clientEventId,
+        },
+      );
       if (
+        (path.startsWith('appointments') && !confirmedVisit(result, capture, path, revision)) ||
         (path === 'relief/sessions' && !confirmedCare(result, capture, payload)) ||
         (path === 'periods' && !confirmedPeriod(result, capture, payload)) ||
         (path === 'logs' && !confirmedLog(result, capture, payload))
@@ -40,7 +62,8 @@ export function useWrite(data: State) {
       if (
         error instanceof ApiFailure &&
         ([400, 403, 413, 415, 422].includes(error.status) ||
-          (path === 'relief/sessions' && [409, 412].includes(error.status)))
+          ((path === 'relief/sessions' || path.startsWith('appointments')) &&
+            [409, 412].includes(error.status)))
       )
         outstanding.delete(key);
       throw error;

@@ -4,7 +4,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { bumpSchedule } from './episodes.js';
 
-export const kinds = z.enum(['log', 'period', 'movement', 'care', 'conversation', 'report']);
+export const kinds = z.enum([
+  'log',
+  'period',
+  'movement',
+  'care',
+  'conversation',
+  'report',
+  'appointment',
+]);
 export type Kind = z.infer<typeof kinds>;
 export const sourceSchema = z.object({
   source_id: z.string(),
@@ -162,6 +170,10 @@ export function retireRevision(
     ).run(owner, owner, id);
     db.prepare(
       `UPDATE medical_records SET extracted_text='A source was removed. Prepare a new brief.' WHERE profile_id=? AND id IN
+      (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,
+    ).run(owner, owner, id);
+    db.prepare(
+      `DELETE FROM brief_selections WHERE profile_id=? AND source_id IN
       (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,
     ).run(owner, owner, id);
     db.prepare('DELETE FROM brief_sources WHERE profile_id=? AND source_id=?').run(owner, id);
