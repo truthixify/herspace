@@ -16,7 +16,7 @@
   border-radius: var(--radius-control);
   margin-top: 6px;
   padding: 12px;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .movement-panel .section-head {
   flex-wrap: wrap;
@@ -36,7 +36,7 @@
   border-bottom: 1px solid var(--border);
 }
 .entry-facts dt {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--ink-secondary);
 }
 .entry-facts dd {
@@ -57,11 +57,11 @@
   gap: 3px 0;
 }
 .calendar-days span {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--ink-secondary);
 }
 .calendar-days button {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.2;
   font-weight: 550;
   border-radius: var(--radius-control);
@@ -87,7 +87,7 @@
 }
 .calendar-days small {
   display: block;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 .history-pane fieldset[disabled] :is(input, select, textarea) {
@@ -136,7 +136,7 @@
   min-height: 44px;
 }
 .pattern h4 {
-  font: 500 21px/1.2 var(--font-serif);
+  font: 500 1.3125rem/1.2 var(--font-serif);
 }
 .pattern {
   background: var(--glass);
@@ -168,7 +168,7 @@
 }
 .pattern-source span {
   display: block;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--ink-secondary);
 }
 @media (max-width: 390px) {

@@ -50,7 +50,7 @@
 .visit-choice small {
   display: block;
   font-weight: 400;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--ink-secondary);
   margin-top: 4px;
 }

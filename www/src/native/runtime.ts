@@ -1,3 +1,4 @@
+import type { CopyBridge } from './privateCopy.js';
 import type { Pair } from './offline.js';
 import {
   managedSession,
@@ -30,7 +31,7 @@ export type PrivacyState = {
   checkSession: boolean;
 };
 export type RemoteEvent = { event: 'observed' | 'opened' | 'changed'; reference?: string };
-interface NativeDevice {
+interface NativeDevice extends CopyBridge {
   remoteAddress(): Promise<{ address?: string; muted?: boolean }>;
   stopRemote(): Promise<void>;
   addListener(
@@ -53,7 +54,11 @@ interface NativeDevice {
     listener: () => void,
   ): Promise<{ remove: () => Promise<void> }>;
   store(options: { session?: string }): Promise<void>;
-  paint(options: { dark: boolean }): Promise<void>;
+  addListener(
+    event: 'textScaleChanged',
+    listener: (event: { scale: number }) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+  paint(options: { dark: boolean }): Promise<{ scale?: number } | void>;
 }
 
 const local = 'http://127.0.0.1:8096';

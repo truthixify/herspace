@@ -57,6 +57,14 @@ Use `make ios-simulator-entry-test` without service origins to check the closed 
 
 On a dedicated signed-out simulator, `make ios-simulator-test` pairs the fictional June account, opens Today, terminates and relaunches the app, checks restoration and signs out. Run with the preview service active.
 
+## Saving a private copy on Apple devices
+
+Choose **Download original** on a report, **Download one-page PDF** on a current visit brief, or **Export my history** in account controls. Choose a private location in [Files](<https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller/init(forexporting:ascopy:)>). A folder may sync to other devices. The saved copy is outside HerSpace. Manage and remove it in Files. A history download uses its single-use request even if you cancel the picker. Verify again to request another copy.
+
+The Apple app checks the session and writes bounded chunks to a temporary, backup-excluded folder with complete file protection. It checks the final length and digest before opening the system picker. The picker uses a generic name. The app clears temporary bytes after a choice, cancellation or background interruption and checks for leftovers at launch. An interrupted save cannot confirm a destination. Check the chosen folder before retrying.
+
+On a dedicated simulator with no service origins, run `make ios-simulator-entry-test IOS_TEST_SELECTION="-only-testing:HerSpaceUITests/PersonalEntryTests -only-testing:HerSpaceDeviceTests"` for the signed-out screens, accessibility audit on iOS 17+, protected drafts and transfer checks. Repeat with larger Dynamic Type settings. Verify the final file and user cancellation separately on a physical device.
+
 ## App lock and private entries
 
 Open **Account & privacy → App lock** to enable [iOS authentication](https://developer.apple.com/documentation/localauthentication/logging-a-user-into-your-app-with-face-id-or-touch-id) or [Android authentication](https://developer.android.com/identity/sign-in/biometric-auth). The default is off. Choose immediate, one minute or five minutes after leaving. A cold launch always locks when enabled. Use the phone’s enrolled biometrics or its screen lock. Cancelling leaves the lock screen and urgent help available. The app covers the switcher in either theme even with app lock off.

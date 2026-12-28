@@ -43,10 +43,19 @@ function openLink(url: string) {
   else queued = tab;
 }
 
+export function applyTextScale(value?: { scale?: number } | void) {
+  const scale = value?.scale;
+  if (!scale || !Number.isFinite(scale) || scale < 0.5 || scale > 5) return;
+  const root = document.documentElement;
+  root.style.fontSize = scale === 1 ? '' : 100 * scale + '%';
+  if (scale > 1.15) root.dataset.textSize = scale > 1.4 ? 'large' : 'bigger';
+  else delete root.dataset.textSize;
+}
+
 export function paintPhone(dark: boolean) {
   if (!phone.installed) return;
   void Promise.allSettled([
-    nativeDevice.paint({ dark }),
+    nativeDevice.paint({ dark }).then(applyTextScale),
     SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }),
   ]);
 }
@@ -74,6 +83,7 @@ export function launchPhone() {
   void nativeDevice.addListener('interrupted', () =>
     window.dispatchEvent(new Event('herspace-interruption')),
   );
+  if (phone.platform === 'ios') void nativeDevice.addListener('textScaleChanged', applyTextScale);
   document.documentElement.dataset.platform = phone.platform;
   history.replaceState(null, '', '/app');
   const repaint = () => paintPhone(document.documentElement.dataset.theme === 'dark');

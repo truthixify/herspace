@@ -4,7 +4,7 @@
 .technical .sheet-body {
   border-radius: 4px 4px 0 0;
   background: var(--surface);
-  font: 400 12px/1.55 var(--font-mono);
+  font: 400 0.75rem/1.55 var(--font-mono);
   padding-inline: var(--gutter);
   overscroll-behavior: contain;
 }
@@ -14,7 +14,7 @@
   padding: 5px 0;
 }
 .technical .section-head h2 {
-  font: 600 18px/1.15 var(--font-mono);
+  font: 600 1.125rem/1.15 var(--font-mono);
 }
 .technical .primary,
 .technical .icon-btn {
@@ -35,7 +35,7 @@
   align-items: center;
   gap: 8px;
   color: var(--accent-sage);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .runtime-line button {
   margin-right: -10px;
@@ -44,7 +44,7 @@
   border-top: 1px solid var(--border);
 }
 .diagnostics summary {
-  font: 550 12px/1.5 var(--font-mono);
+  font: 550 0.75rem/1.5 var(--font-mono);
   min-height: 44px;
   padding-block: 13px;
 }
@@ -84,7 +84,7 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.4;
 }
 .key-status ul,
@@ -107,13 +107,13 @@
 }
 .probe .primary {
   width: 100%;
-  font-size: 13px;
+  font-size: 0.8125rem;
   padding-inline: 6px;
   min-height: 49px;
 }
 .probe p {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 .proof {
   display: flex;
@@ -130,14 +130,14 @@
   margin-top: 16px;
 }
 .traces h3 {
-  font: 600 14px/1.4 var(--font-mono);
+  font: 600 0.875rem/1.4 var(--font-mono);
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
 }
 .traces h3 span {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 400;
   color: var(--ink-secondary);
 }
@@ -152,7 +152,7 @@
   table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 .trace-scroll thead {
   position: sticky;
@@ -204,6 +204,6 @@
     width: 38%;
   }
   .trace-scroll table {
-    font-size: 12px;
+    font-size: 0.75rem;
   }
 }

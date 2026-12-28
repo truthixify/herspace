@@ -462,8 +462,10 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
             <Blossom />
             <Sprig />
           </div>
-          <h1>
-            Welcome to <i>HerSpace.</i>
+          <h1 aria-label="Welcome to HerSpace">
+            <span aria-hidden="true">
+              Welcome to <i>HerSpace.</i>
+            </span>
           </h1>
           {unconfigured ? (
             <>

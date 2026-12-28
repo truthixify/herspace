@@ -11,7 +11,7 @@
   min-height: 44px;
   padding: 6px 21px 6px 8px;
   margin: 0 0 0 auto;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--ink-secondary);
   border: none;
   background-color: transparent;
@@ -31,7 +31,7 @@
   gap: 6px;
   color: var(--ink-secondary);
   font-weight: 550;
-  font-size: clamp(12px, 3.4vw, 14px);
+  font-size: clamp(0.75rem, 3.4vw, 0.875rem);
   border-radius: 9px;
 }
 .segments svg {
@@ -51,7 +51,7 @@
   background: var(--glass);
   padding: 16px 18px 2px;
   border-radius: var(--radius-card);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .milestone-title {
   position: relative;
@@ -72,7 +72,7 @@
 }
 .milestone-title h2 {
   margin: 7px 0 3px;
-  font-size: 27px;
+  font-size: 1.6875rem;
 }
 .milestone .text-btn {
   color: var(--accent-sage);
@@ -96,7 +96,7 @@
   gap: 10px;
 }
 .vault-actions h2 {
-  font-size: 24px;
+  font-size: 1.5rem;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -113,7 +113,7 @@
   min-height: 48px;
 }
 .vault-actions .primary {
-  font-size: clamp(13px, 3.6vw, 14px);
+  font-size: clamp(0.8125rem, 3.6vw, 0.875rem);
   padding-inline: 9px;
 }
 .vault input[type='file'][hidden] {
@@ -124,7 +124,7 @@
   padding-top: 18px;
 }
 .record-group > h2 {
-  font-size: 22px;
+  font-size: 1.375rem;
   margin-bottom: 8px;
 }
 .record + .record {
@@ -140,7 +140,7 @@
   text-align: left;
   padding: 7px 0;
   font-weight: 550;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.35;
 }
 .open-record span {
@@ -149,7 +149,7 @@
 .open-record small {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 .open-record svg {
   color: var(--accent-sage);
@@ -170,7 +170,7 @@
   margin-top: 6px;
 }
 .markers li {
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.55;
   background: var(--surface-2);
   border-radius: 999px;
@@ -204,7 +204,7 @@
   margin-top: 2px;
 }
 .saved-brief p {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--accent-sage);
   font-weight: 550;
 }
@@ -215,7 +215,7 @@
 }
 .record-text {
   white-space: pre-wrap;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .brief-text {
   border-top: 1px solid var(--border-strong);
@@ -226,11 +226,11 @@
   color: var(--accent-sage);
 }
 .brief-text p {
-  font-size: 14px;
+  font-size: 0.875rem;
   margin-top: 4px;
 }
 .brief-text p:last-child {
-  font-size: 12px;
+  font-size: 0.75rem;
   padding-top: 12px;
   margin-top: 14px;
   border-top: 1px solid var(--border);
@@ -246,11 +246,11 @@
   border-radius: var(--radius-control);
 }
 .viewer .finding legend {
-  font-size: 16px;
+  font-size: 1rem;
   padding-inline: 7px;
 }
 .viewer .finding blockquote {
-  font-size: 14px;
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   background: var(--glass);
@@ -262,7 +262,7 @@
   color: var(--ink-secondary);
 }
 .viewer .finding p {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .box-panel,

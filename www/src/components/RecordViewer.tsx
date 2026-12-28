@@ -1,9 +1,9 @@
 import type { Delivery } from '../../../src/vault/brief-delivery';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { useApi, errorMessage, shortDate, type State } from '../api';
 import { ReportReview, type Source } from './ReportReview';
-import { downloadBlob } from '../access/Export';
+import { downloadBlob } from '../native/download';
 import { OriginalFile } from './ImportReport';
 import { Sheet } from './Sheet';
 
@@ -209,10 +209,42 @@ export function RecordViewer({
       ask(false);
     }
   }
-  function download() {
-    if (!document?.pdfBase64) return;
-    const bytes = Uint8Array.from(atob(document.pdfBase64), (c) => c.charCodeAt(0));
-    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), record.filename);
+  const [saving, setSaving] = useState(false);
+  const [saved, say] = useState('');
+  const [saveError, saveWarning] = useState('');
+  const transfer = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    say('');
+    saveWarning('');
+    setSaving(false);
+    return () => {
+      transfer.current?.abort();
+      transfer.current = undefined;
+    };
+  }, [record.id, outdated]);
+  async function download() {
+    if (!document?.pdfBase64 || outdated || transfer.current) return;
+    const { signal } = (transfer.current = new AbortController());
+    setSaving(true);
+    say('');
+    saveWarning('');
+    try {
+      const bytes = Uint8Array.from(atob(document.pdfBase64), (c) => c.charCodeAt(0));
+      const result = await downloadBlob(
+        new Blob([bytes], { type: 'application/pdf' }),
+        record.filename,
+        'brief',
+        signal,
+      );
+      if (!signal.aborted) say(result);
+    } catch (e) {
+      if (!signal.aborted) saveWarning(errorMessage(e));
+    } finally {
+      if (!signal.aborted) {
+        setSaving(false);
+        transfer.current = undefined;
+      }
+    }
   }
   return (
     <Sheet title={isBrief ? 'Visit brief' : 'Medical record'} onClose={close}>
@@ -283,10 +315,19 @@ export function RecordViewer({
               </p>
             )}
             {document.pdfBase64 && !outdated && (
-              <button className="secondary" onClick={download}>
-                <Download size={18} />
-                Download one-page PDF
-              </button>
+              <>
+                <button className="secondary" disabled={saving} onClick={download}>
+                  <Download size={18} />
+                  {saving ? 'Preparing PDF…' : 'Download one-page PDF'}
+                </button>
+                <small>Choose a private folder. A saved copy can sync to other devices.</small>
+                {saved && <p role="status">{saved}</p>}
+                {saveError && (
+                  <p role="alert" className="access-error">
+                    {saveError}
+                  </p>
+                )}
+              </>
             )}
           </>
         )}

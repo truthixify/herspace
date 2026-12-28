@@ -2,15 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, FilePlus2, FolderLock } from 'lucide-react';
 import { fileProblem, uploadBytes } from '../../../src/vault/documents';
 import { useApi, interruptedRequest, errorMessage } from '../api';
-import { downloadBlob } from '../access/Export';
+import { digest, downloadBlob } from '../native/download';
 import { Sheet } from './Sheet';
 import type { BoxListing } from './BoxFolders';
 import type { VaultRecord } from './RecordViewer';
 
-async function digest(file: Blob) {
-  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return [...new Uint8Array(hash)].map((n) => n.toString(16).padStart(2, '0')).join('');
-}
 type Ready = { file: File; sha256: string; form: FormData };
 export function ImportReport({
   destination,
@@ -168,10 +164,12 @@ export function OriginalFile({ record }: { record: VaultRecord }) {
   const api = useApi();
   const [busy, wait] = useState(false);
   const [error, report] = useState('');
+  const [message, say] = useState('');
   const lifetime = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => lifetime.current?.abort(), []);
   async function retrieve() {
     if (!record.original || busy) return;
+    say('');
     const { signal } = (lifetime.current = new AbortController());
     report('');
     wait(true);
@@ -186,7 +184,14 @@ export function OriginalFile({ record }: { record: VaultRecord }) {
       const file = await response.blob();
       if (file.size !== record.original.bytes || (await digest(file)) !== record.original.sha256)
         throw new Error('Couldn’t verify the original. Reopen the record and try again.');
-      if (!signal.aborted) downloadBlob(file, record.filename);
+      const result = await downloadBlob(
+        file,
+        record.filename,
+        'report',
+        signal,
+        record.original.sha256,
+      );
+      if (!signal.aborted) say(result);
     } catch (reason) {
       if (!signal.aborted) report(errorMessage(reason));
     } finally {
@@ -200,8 +205,9 @@ export function OriginalFile({ record }: { record: VaultRecord }) {
         {busy ? 'Verifying…' : 'Download original'}
       </button>
       <small>
-        Only save a copy on a private device. Downloads stay there until you remove them.
+        Choose a private folder. It may sync to other devices until you remove the copy.
       </small>
+      {message && <p role="status">{message}</p>}
       {error && (
         <p role="alert" className="error-note">
           {error}

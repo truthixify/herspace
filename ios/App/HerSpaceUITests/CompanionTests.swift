@@ -291,6 +291,36 @@ final class CompanionTests: XCTestCase {
 
 #if targetEnvironment(simulator) && !DEBUG
 final class PersonalEntryTests: XCTestCase {
+    @available(iOS 17.0, *)
+    func testAccessibleEntryAfterBackgroundAndRotation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        app.launch()
+        let reason = app.buttons["Why can’t I sign in?"].firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 10))
+        try app.performAccessibilityAudit()
+        let help = app.buttons["Get urgent help"].firstMatch
+        XCTAssertTrue(help.isHittable)
+        help.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        try app.performAccessibilityAudit()
+        device.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.activate()
+        XCTAssertTrue(close.waitForExistence(timeout: 7))
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Quick check-in"].exists)
+        XCTAssertFalse(app.buttons["Explore a sample"].exists)
+    }
+
     func testUnconfiguredInstallExplainsSignInAndKeepsHelpAvailable() {
         continueAfterFailure = false
         let app = XCUIApplication()

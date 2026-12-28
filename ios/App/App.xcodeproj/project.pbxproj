@@ -8,8 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		A99D00000000000000000302 /* ProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000301 /* ProtectedStore.swift */; };
+		A99D00000000000000000822 /* CopyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000821 /* CopyPicker.swift */; };
+		A99D00000000000000000812 /* PrivateCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000811 /* PrivateCopy.swift */; };
 		A99D00000000000000000303 /* ProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000301 /* ProtectedStore.swift */; };
+		A99D00000000000000000823 /* CopyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000821 /* CopyPicker.swift */; };
+		A99D00000000000000000813 /* PrivateCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000811 /* PrivateCopy.swift */; };
 		A99D00000000000000000305 /* ProtectedDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000304 /* ProtectedDraftTests.swift */; };
+		A99D00000000000000000835 /* PrivateCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000834 /* PrivateCopyTests.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -28,7 +33,10 @@
 
 /* Begin PBXFileReference section */
 		A99D00000000000000000301 /* ProtectedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedStore.swift; sourceTree = "<group>"; };
+		A99D00000000000000000821 /* CopyPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyPicker.swift; sourceTree = "<group>"; };
+		A99D00000000000000000811 /* PrivateCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateCopy.swift; sourceTree = "<group>"; };
 		A99D00000000000000000304 /* ProtectedDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/ProtectedDraftTests.swift; sourceTree = "<group>"; };
+		A99D00000000000000000834 /* PrivateCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/PrivateCopyTests.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -66,6 +74,7 @@
 				504EC3061FED79650016851F /* App */,
 				E05C00201BAD4081807A5B12 /* CompanionTests.swift */,
 				A99D00000000000000000304 /* ProtectedDraftTests.swift */,
+				A99D00000000000000000834 /* PrivateCopyTests.swift */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -86,6 +95,8 @@
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				A99D00000000000000000201 /* PrivacyGuard.swift */,
 				A99D00000000000000000301 /* ProtectedStore.swift */,
+				A99D00000000000000000821 /* CopyPicker.swift */,
+				A99D00000000000000000811 /* PrivateCopy.swift */,
 				A99D00000000000000000101 /* HerSpaceDevice.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -228,6 +239,8 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				A99D00000000000000000202 /* PrivacyGuard.swift in Sources */,
 				A99D00000000000000000302 /* ProtectedStore.swift in Sources */,
+				A99D00000000000000000822 /* CopyPicker.swift in Sources */,
+				A99D00000000000000000812 /* PrivateCopy.swift in Sources */,
 				A99D00000000000000000102 /* HerSpaceDevice.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
@@ -246,7 +259,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				A99D00000000000000000303 /* ProtectedStore.swift in Sources */,
+				A99D00000000000000000823 /* CopyPicker.swift in Sources */,
+				A99D00000000000000000813 /* PrivateCopy.swift in Sources */,
 				A99D00000000000000000305 /* ProtectedDraftTests.swift in Sources */,
+				A99D00000000000000000835 /* PrivateCopyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

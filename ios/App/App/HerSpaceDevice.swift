@@ -9,10 +9,33 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
     static weak var current: HerSpaceDevice?
     private var registrationRequest: CAPPluginCall?
     private var lastOpening: String?
+    private let copies = CopyPicker()
+
+    private struct CopyGrant: Decodable {
+        let origin: String
+        let scope: UUID
+        let deviceId: UUID
+        let expiresAt: String
+        let token: String
+
+        static func check(_ session: String?) -> Bool {
+            guard let session, let grant = try? JSONDecoder().decode(CopyGrant.self, from: Data(session.utf8)),
+                  !grant.origin.isEmpty, grant.token.utf8.count == 43 else { return false }
+            let stamp = ISO8601DateFormatter()
+            stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let expires = stamp.date(from: grant.expiresAt) ?? ISO8601DateFormatter().date(from: grant.expiresAt)
+            else { return false }
+            return expires > Date()
+        }
+    }
 
     public let identifier = "HerSpaceDevice"
     public let jsName = "HerSpaceDevice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "beginCopy", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "appendCopy", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "finishCopy", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "discardCopy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remoteAddress", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopRemote", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "voiceReady", returnType: CAPPluginReturnPromise),
@@ -36,6 +59,11 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
 
     public override func load() {
         Self.current = self
+        copies.readable = { [weak self] in
+            guard let self else { return false }
+            return self.guardScreen.readable && !self.guardScreen.checkSession &&
+                UIApplication.shared.applicationState == .active && CopyGrant.check(try? self.session.read())
+        }
         bridge?.notificationRouter.pushNotificationHandler = self
         if let response = SceneDelegate.pendingUpdate {
             SceneDelegate.pendingUpdate = nil
@@ -46,6 +74,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         center.addObserver(self, selector: #selector(cover), name: UIScene.willDeactivateNotification, object: nil)
         center.addObserver(self, selector: #selector(suspendApp), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resumeApp), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(textChanged), name: UIContentSizeCategory.didChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemTimeZoneDidChange, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: UIApplication.significantTimeChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(stopInput), name: AVAudioSession.mediaServicesWereLostNotification, object: nil)
@@ -170,6 +199,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
 
     @objc private func suspendApp() {
         guardScreen.suspend()
+        copies.cancel()
         stopInput()
     }
     @objc private func resumeApp() { guardScreen.resume() }
@@ -279,13 +309,74 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         }
     }
 
+    @objc func beginCopy(_ call: CAPPluginCall) {
+        guard let id = UUID(uuidString: call.getString("id") ?? ""),
+              let format = call.getString("format"), let size = call.getInt("bytes"),
+              let hash = call.getString("sha256") else { return call.reject("Invalid file.") }
+        DispatchQueue.main.async {
+            self.copies.begin(id: id, format: format, bytes: size, sha256: hash) { started in
+                if started { call.resolve() } else { call.reject("File unavailable.") }
+            }
+        }
+    }
+
+    @objc func appendCopy(_ call: CAPPluginCall) {
+        guard let id = UUID(uuidString: call.getString("id") ?? ""),
+              let offset = call.getInt("offset"), let data = call.getString("data")
+        else { return call.reject("Invalid file.") }
+        DispatchQueue.main.async {
+            self.copies.append(id: id, offset: offset, data: data) { count in
+                if let count { call.resolve(["received": count]) } else { call.reject("File interrupted.") }
+            }
+        }
+    }
+
+    @objc func finishCopy(_ call: CAPPluginCall) {
+        guard let id = UUID(uuidString: call.getString("id") ?? "") else { return call.reject("Invalid file.") }
+        DispatchQueue.main.async {
+            self.copies.finish(id: id, host: self.bridge?.viewController) { result in
+                switch result {
+                case .success(let saved): call.resolve(["saved": saved])
+                case .failure: call.reject("File unavailable.")
+                }
+            }
+        }
+    }
+
+    @objc func discardCopy(_ call: CAPPluginCall) {
+        guard let id = UUID(uuidString: call.getString("id") ?? "") else { return call.reject("Invalid file.") }
+        DispatchQueue.main.async {
+            self.copies.cancel(id: id) { cleaned in
+                if cleaned { call.resolve() } else { call.reject("Couldn’t clear the temporary file.") }
+            }
+        }
+    }
+
     @objc func store(_ call: CAPPluginCall) {
         do {
             try session.write(call.getString("session"))
+            if !CopyGrant.check(call.getString("session")) {
+                DispatchQueue.main.async {
+                    self.copies.cancel { cleaned in
+                        if cleaned { call.resolve() } else { call.reject("Couldn’t clear the temporary file.") }
+                    }
+                }
+                return
+            }
             call.resolve()
         } catch {
             call.reject("The phone could not save this session securely.")
         }
+    }
+
+    private var textScale: CGFloat {
+        let baseline = UITraitCollection(preferredContentSizeCategory: .large)
+        return UIFont.preferredFont(forTextStyle: .body).pointSize /
+            UIFont.preferredFont(forTextStyle: .body, compatibleWith: baseline).pointSize
+    }
+
+    @objc private func textChanged() {
+        notifyListeners("textScaleChanged", data: ["scale": textScale])
     }
 
     @objc func paint(_ call: CAPPluginCall) {
@@ -294,7 +385,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
             let window = self.bridge?.webView?.window
             window?.overrideUserInterfaceStyle = dark ? .dark : .light
             window?.backgroundColor = UIColor(named: "Canvas")
-            call.resolve()
+            call.resolve(["scale": self.textScale])
         }
     }
 }

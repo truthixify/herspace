@@ -56,6 +56,7 @@ export async function isolatedInstall(t, channel, options = {}) {
     if (plugin === 'LocalNotifications' && method === 'checkPermissions')
       return { display: 'denied' };
     if (plugin === 'HerSpaceDevice') {
+      if (method === 'paint') return { scale: options.scale };
       const guard = () => ({
         build: app.build,
         elapsedMs: 60000 + Date.now() - clock,

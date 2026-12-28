@@ -1,4 +1,5 @@
-import { useEffect, useCallback, useState, type FormEvent } from 'react';
+import { downloadBlob } from '../native/download';
+import { useRef, useEffect, useCallback, useState, type FormEvent } from 'react';
 import { Download } from 'lucide-react';
 import type { ExportLedger, ExportFormat } from '../../../src/access/exports';
 import { ApiFailure, useApi, errorMessage, type State } from '../api';
@@ -9,16 +10,6 @@ import { readableTime } from './RemovalReceipt';
 
 type Ticket = ReturnType<ExportLedger['status']>;
 type Copies = ReturnType<ExportLedger['copies']>;
-export function downloadBlob(file: Blob, name: string) {
-  const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 export function CopiesList({ data }: { data: State }) {
   const api = useApi();
   const [copies, set] = useState<Copies>();
@@ -161,25 +152,52 @@ export function Export({ initial }: { initial?: string }) {
       pause(false);
     }
   }
+  const transfer = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => transfer.current?.abort(), []);
   async function download() {
-    if (!ticket || busy) return;
+    if (!ticket || busy || transfer.current) return;
     report('');
+    say('');
     pause(true);
+    const { signal } = (transfer.current = new AbortController());
+    let retrieved = false;
     try {
-      const response = await api.raw('exports/' + ticket.id + '/download');
+      const response = await api.raw(
+        'exports/' + ticket.id + '/download',
+        undefined,
+        'GET',
+        {},
+        signal,
+      );
+      retrieved = true;
       const file = await response.blob();
-      if (!file.size)
-        throw new Error('File interrupted. Check your downloads before you try again.');
-      downloadBlob(file, 'herspace-history.' + (ticket.format === 'text' ? 'txt' : 'json'));
-      say('File sent to this device. Check your downloads and keep the copy somewhere private.');
-      next();
+      const length = response.headers.get('Content-Length');
+      const json = ticket.format === 'json';
+      if (
+        !file.size ||
+        (length && file.size !== Number(length)) ||
+        file.type.split(';')[0] !== (json ? 'application/json' : 'text/plain')
+      )
+        throw new Error('File interrupted. Verify again to start a new download.');
+      const result = await downloadBlob(
+        file,
+        'herspace-history.' + (json ? 'json' : 'txt'),
+        json ? 'history-json' : 'history-text',
+        signal,
+      );
+      if (!signal.aborted) say(result);
     } catch (e) {
+      if (signal.aborted) return;
       if (e instanceof ApiFailure && [404, 410].includes(e.status)) {
+        retrieved = true;
         report('This download has expired or was already used. Verify again for a new copy.');
-        next();
-      } else report(errorMessage(e) + ' Check your downloads before retrying.');
+      } else report(errorMessage(e));
     } finally {
-      pause(false);
+      transfer.current = undefined;
+      if (!signal.aborted) {
+        if (retrieved) next();
+        pause(false);
+      }
     }
   }
   return (
@@ -187,7 +205,8 @@ export function Export({ initial }: { initial?: string }) {
       <h3>Export my history</h3>
       <p>
         Your file includes sensitive entries, previous versions, conversations and report text. Only
-        download on a private device. The copy stays here until you delete it yourself.
+        save to a private location. A folder may sync to other devices. Delete the copy yourself
+        when you no longer need it.
       </p>
       <p>
         Each request works once on this device and expires after 24 hours. Your file reflects the

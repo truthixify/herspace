@@ -13,17 +13,17 @@
   transform: rotate(12deg);
 }
 .last-care h2 {
-  font-size: 21px;
+  font-size: 1.3125rem;
   margin: 8px 0 3px;
 }
 .last-care .eyebrow {
   color: var(--accent-sage);
 }
 .last-care div p:last-child {
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .care-screen section > h2 {
-  font-size: 23px;
+  font-size: 1.4375rem;
   margin: 6px 0 3px;
 }
 .activities button {
@@ -74,7 +74,7 @@
   padding: 2px 0 2px 14px;
   border-left: 2px solid var(--accent-sage);
   color: var(--ink-secondary);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .timer-clock {
   position: relative;
@@ -98,11 +98,11 @@
   font-variant-numeric: tabular-nums;
 }
 .timer-clock span {
-  font: 440 44px/1.1 var(--font-serif);
+  font: 440 2.75rem/1.1 var(--font-serif);
   letter-spacing: -0.025em;
 }
 .timer-clock p {
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .timer-controls {
