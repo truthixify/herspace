@@ -1,3 +1,4 @@
+import { readManifest, checkConnections } from './connections.js';
 import { setTimeout as pause } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 import { openRegistry } from '../managed/registry.js';
@@ -7,8 +8,13 @@ import { advance, reconcileInventory, retireSchedule } from './coordinator.js';
 
 async function run() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || args.some((arg) => arg !== '--once' && arg !== '--inventory'))
-    throw new Error('Choose --once or --inventory.');
+  if (
+    args.length > 1 ||
+    args.some(
+      (arg) => !['--once', '--inventory', '--connections', '--watch-connections'].includes(arg),
+    )
+  )
+    throw new Error('Choose a supported provisioning command.');
   const settings = provisionSettings(process.env);
   if (!existsSync(settings.HERSPACE_ACCESS_DB_PATH))
     throw new Error('An initialized allocation registry is required.');
@@ -34,6 +40,26 @@ async function run() {
     const stop = new AbortController();
     process.once('SIGTERM', () => stop.abort());
     process.once('SIGINT', () => stop.abort());
+    if (args[0] === '--connections' || args[0] === '--watch-connections') {
+      if (!settings.HERSPACE_PROCESSOR_MANIFEST) throw new Error('Use an approved manifest.');
+      do {
+        try {
+          const report = await checkConnections(
+            ledger,
+            fly,
+            readManifest(settings.HERSPACE_PROCESSOR_MANIFEST),
+          );
+          console.log(JSON.stringify(report));
+          if (report.issues && args[0] === '--connections') process.exitCode = 1;
+        } catch {
+          console.error('The approved connection inventory could not be verified.');
+          if (args[0] === '--connections') process.exitCode = 1;
+        }
+        if (args[0] === '--connections') return;
+        await pause(60000, undefined, { signal: stop.signal }).catch(() => undefined);
+      } while (!stop.signal.aborted);
+      return;
+    }
     do {
       try {
         const retired = await retireSchedule(ledger, fly);

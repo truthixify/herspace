@@ -127,7 +127,8 @@ export class ConsentLedger {
     const connection = connectorIds(this.config)[provider];
     const terms = this.gate?.providers?.[provider];
     const recipient =
-      provider === 'llm' && connection ? this.config.HERSPACE_LLM_PROVIDER : recipients[provider];
+      terms?.recipient ??
+      (provider === 'llm' && connection ? this.config.HERSPACE_LLM_PROVIDER : recipients[provider]);
     const pin =
       provider === 'box'
         ? this.db.prepare("SELECT account_digest FROM provider_accounts WHERE provider='box'").get()
@@ -145,6 +146,13 @@ export class ConsentLedger {
           terms.retention.trim() &&
           terms.removal.trim() &&
           terms.version > 0 &&
+          (globalThis.__HERSPACE_DEV__ ||
+            !!(
+              terms.commitment &&
+              terms.until &&
+              terms.until > Date.now() &&
+              this.gate?.verifyConnector
+            )) &&
           (provider !== 'workos' || !!this.config.HERSPACE_WORKOS_ORG_ID) &&
           (provider !== 'box' || (terms.account && (!pin || pin === digest(terms.account)))) &&
           (provider !== 'llm' || this.config.HERSPACE_LLM_MODEL)
@@ -163,13 +171,31 @@ export class ConsentLedger {
         recipient,
         connection,
         terms?.account,
+        terms?.commitment,
+        terms?.detail,
+        purpose,
         retention,
         removal,
         policy.fields,
         version,
       ]),
     );
-    return { ...policy, configured, recipient, retention, removal, version, destination, fixture };
+    return {
+      ...policy,
+      configured,
+      recipient,
+      retention,
+      removal,
+      version,
+      destination,
+      fixture,
+      detail: terms?.detail,
+      checkedAt: terms?.checkedAt,
+      approval:
+        terms?.commitment && configured
+          ? digest(JSON.stringify([purpose, destination]))
+          : undefined,
+    };
   }
   private latest(purpose: Purpose) {
     const row = this.db
@@ -339,11 +365,11 @@ export class ConsentLedger {
       };
     });
   }
-  decide(purpose: Purpose, granted: boolean, version: number) {
+  decide(purpose: Purpose, granted: boolean, version: number, approval?: string) {
     if (globalThis.__HERSPACE_DEV__ && this.demonstration)
       throw new SharingError(403, 'Fictional examples use simulated connectors.');
     const info = this.disclosure(purpose);
-    if (version !== info.version)
+    if (version !== info.version || (granted && info.configured && info.approval !== approval))
       throw new SharingError(409, 'The disclosure changed. Review it again.');
     if (granted && !info.configured) throw new SharingError(403, 'This service is unavailable.');
     transaction(this.db, () => {
@@ -371,6 +397,15 @@ export class ConsentLedger {
           .run(digest(this.gate.providers.box.account));
       }
       record(purpose, granted);
+      if (granted && (purpose === 'memory' || purpose === 'document-memory')) {
+        this.db
+          .prepare(
+            `UPDATE provider_jobs SET status='cancelled',lease_until=NULL,next_at=NULL,updated_at=?,
+        evidence=CASE WHEN status='sending' THEN 'unknown' ELSE evidence END
+        WHERE destination='memory' AND status NOT IN ('complete','cancelled') AND (?='memory' OR document_grant_id IS NOT NULL)`,
+          )
+          .run(this.clock().toISOString(), purpose);
+      }
       if (!granted) {
         if (purpose === 'memory' || purpose === 'document-memory') {
           this.db

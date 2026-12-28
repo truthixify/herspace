@@ -5,6 +5,7 @@ import type { Allocation } from './ledger.js';
 
 const settings = z.object({
   HERSPACE_ACCESS_DB_PATH: z.string().min(1),
+  HERSPACE_PROCESSOR_MANIFEST: z.string().min(1).optional(),
   HERSPACE_SPRITES_ORG: organization,
   HERSPACE_OWNER_IMAGE: pinnedImage,
   HERSPACE_AUTHORITY_PUBLIC_KEY: z.string().regex(/^[a-zA-Z0-9_-]{59}$/),
@@ -269,6 +270,9 @@ export class FlyProvisioner {
         .split('\n')
         .map((line) => JSON.parse(line));
     return JSON.parse(raw) as unknown;
+  }
+  async connections() {
+    return await this.request('/oauth/connections');
   }
   async inventory() {
     const list = z.object({

@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { scopeReceipt, stamp } from '../connectors/assignment.js';
 import { ownerSchema } from '../storage/version.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { once } from 'node:events';
@@ -115,7 +117,8 @@ export async function dispatch(
     (response.status >= 300 && response.status < 400) ||
     (response.headers.has('content-encoding') &&
       response.headers.get('content-encoding') !== 'identity') ||
-    ((typeof role !== 'string' || target.path === '/internal/rights') &&
+    ((typeof role !== 'string' ||
+      ['/internal/rights', '/internal/connections'].includes(target.path)) &&
       response.headers.get(proofResponse) !== sha(signed))
   ) {
     await response.body?.cancel().catch(() => undefined);
@@ -153,6 +156,7 @@ export async function verifyDestination(
   config: RoutingSettings,
   row: Allocation,
   signal: AbortSignal,
+  db?: DatabaseSync,
 ) {
   const reply = await dispatch(
     config,
@@ -167,8 +171,54 @@ export async function verifyDestination(
     private: z.literal(true),
     ready: z.literal(true),
     schema: z.literal(ownerSchema),
+    connections: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   });
-  if (!result.safeParse(await smallResult(reply)).success) throw unavailable();
+  const checked = result.safeParse(await smallResult(reply));
+  if (!checked.success) throw unavailable();
+  if (!db) return;
+  const saved = db.prepare('SELECT receipt FROM processor_inventory WHERE job=?').get(row.job);
+  const known = saved && scopeReceipt.safeParse(JSON.parse(String(saved.receipt)));
+  if (known && !known.success) throw unavailable();
+  const receipt = known?.data;
+  if (receipt) {
+    const a = receipt.assignment;
+    if (
+      a.owner !== row.owner ||
+      a.job !== row.job ||
+      a.sprite !== row.sprite ||
+      a.environment !== row.environment ||
+      receipt.until > row.end ||
+      receipt.observed > Date.now() + 5000
+    )
+      throw unavailable();
+    a.roles = a.roles.filter(
+      (r) => r.role !== 'workos' || r.organization === config.auditOrganization,
+    );
+  }
+  const active = receipt && receipt.until > Date.now() + 1000 ? receipt : null;
+  const fingerprint = active ? stamp(active) : undefined;
+  if (checked.data.connections === fingerprint) return;
+  const response = await dispatch(
+    config,
+    row,
+    {
+      method: 'POST',
+      path: '/internal/connections',
+      headers: { 'content-type': 'application/json' },
+      body: Buffer.from(JSON.stringify({ receipt: active })),
+    },
+    'control',
+    signal,
+  );
+  if (
+    !z
+      .strictObject({ connections: z.literal(fingerprint ?? null) })
+      .safeParse(await smallResult(response)).success
+  )
+    throw unavailable();
 }
 export async function revokeDestination(config: RoutingSettings, row: Allocation, session: string) {
   const reply = await dispatch(
@@ -299,6 +349,7 @@ export class PersonalRoutes {
         config,
         grant.allocation,
         AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+        this.accounts.ledger.db,
       );
       grant.check();
       const principal = { ...grant.principal };

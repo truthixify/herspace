@@ -1,3 +1,5 @@
+import { OwnerProviders } from './providers.js';
+import { delegationField, sha } from './delegation.js';
 import { wakePolicy, scheduledPreparation } from './wake.js';
 import { once } from 'node:events';
 import { z } from 'zod';
@@ -71,6 +73,9 @@ function service(
 ) {
   try {
     const app = createApp({ db, gate, config, env, internal });
+    if (gate instanceof OwnerAuthority)
+      gate.connections.onChange = () =>
+        app.events.emit({ type: 'consents_changed', profileId: 'owner' });
     return {
       server: app.server,
       close: async () => {
@@ -95,7 +100,7 @@ function startPersonal(env: NodeJS.ProcessEnv) {
   const db = openOwnerStore(config.HERSPACE_DB_PATH, binding);
   let gate: OwnerAuthority;
   try {
-    gate = new OwnerAuthority(db, binding, keys);
+    gate = new OwnerAuthority(db, binding, keys, new OwnerProviders(binding, config));
   } catch (error) {
     db.close();
     throw error;
@@ -104,7 +109,21 @@ function startPersonal(env: NodeJS.ProcessEnv) {
     if (req.method === 'GET' && req.url === '/internal/binding' && gate.active()) {
       await gate.control(req);
       const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-      return sendJson(res, { ...binding, private: true, schema, ready: true });
+      return sendJson(res, {
+        ...binding,
+        private: true,
+        schema,
+        ready: true,
+        connections: gate.connections.current,
+      });
+    }
+    if (req.method === 'POST' && req.url === '/internal/connections' && gate.active()) {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      if (typeof proof !== 'string') throw new HTTPError(403, 'Assignment unavailable.');
+      res.setHeader('x-herspace-response', sha(proof));
+      const connections = await gate.connections.apply(await jsonBody(req), gate.active);
+      return sendJson(res, { connections });
     }
     if (req.method === 'POST' && req.url === '/internal/revoke') {
       await gate.control(req);

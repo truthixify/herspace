@@ -123,6 +123,17 @@ export class AllocationLedger {
  partial INTEGER NOT NULL,estimated_cents INTEGER, usage_json TEXT NOT NULL CHECK(json_valid(usage_json)),
  PRIMARY KEY(job,period)
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS processor_inventory(
+ job TEXT PRIMARY KEY REFERENCES allocations(job),sequence INTEGER NOT NULL, observed INTEGER NOT NULL,
+ receipt TEXT NOT NULL CHECK(json_valid(receipt))
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS reviewed_processors(
+ job TEXT NOT NULL REFERENCES allocations(job),role TEXT NOT NULL,version INTEGER NOT NULL,commitment TEXT NOT NULL,
+ PRIMARY KEY(job,role)
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS reserved_connections(
+ digest TEXT PRIMARY KEY,job TEXT NOT NULL REFERENCES allocations(job),role TEXT NOT NULL
+ ) STRICT;
  CREATE TABLE IF NOT EXISTS wake_schedules(
    job TEXT PRIMARY KEY REFERENCES allocations(job),remote_id TEXT,enabled INTEGER NOT NULL,
    checked INTEGER NOT NULL,observation TEXT CHECK(json_valid(observation)),check_after INTEGER NOT NULL DEFAULT 0

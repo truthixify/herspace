@@ -59,6 +59,11 @@ export interface ProviderTerms {
   retention: string;
   removal: string;
   account?: string;
+  recipient?: string;
+  detail?: string;
+  commitment?: string;
+  checkedAt?: string;
+  until?: number;
   version: number;
 }
 export interface PersonalGate {
@@ -67,6 +72,12 @@ export interface PersonalGate {
   active?: () => boolean;
   withdrawn?: (purpose: string, id: number, at: string) => void;
   synthetic?: boolean;
+  verifyConnector?: (
+    role: import('../connectors/assignment.js').ReviewedRoute['role'],
+    provider: string,
+    connection: string,
+    path: string,
+  ) => Promise<() => void>;
   providers?: Partial<Record<'box' | 'llm' | 'pinecone' | 'deepgram' | 'workos', ProviderTerms>>;
   environment: string;
   authorize: (req: IncomingMessage) => RequestAuthority | Promise<RequestAuthority>;

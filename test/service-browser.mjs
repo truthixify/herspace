@@ -66,3 +66,60 @@ test('an authenticated owner sees unavailable and declined separately in both sh
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test('an owner reviews the actual model and must reapprove a changed recipient before use', async (t) => {
+  const { withPartners, qualify } = await import('./partner-harness.mjs');
+  const s = await browserService(t, await privateServices(t));
+  const a = await s.account();
+  const { settings, roles, write, requests, decisions } = await withPartners(s, a);
+  const url = s.config.HERSPACE_ACCESS_ORIGIN;
+  assert.equal((await qualify(s, [settings])).issues, 0);
+  assert.equal((await a.web.captured('profile/setup', {}, randomUUID(), 'PUT')).status, 200);
+  const context = await s.browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 375, height: 812 },
+    reducedMotion: 'reduce',
+  });
+  await context.addCookies([
+    {
+      name: '__Host-herspace_device',
+      value: a.web.token,
+      httpOnly: true,
+      sameSite: 'Strict',
+      secure: true,
+      url,
+    },
+  ]);
+  const page = await context.newPage();
+  await installAccessibilityChecks(page);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.goto(url + '/app');
+  await button('Account & privacy').click();
+  await button('Sharing choices').click();
+  await page.getByRole('button', { name: /Assist with replies/ }).click();
+  await page.getByText('OpenAI · terms v1', { exact: true }).waitFor();
+  await page.getByText('isolated-model', { exact: true }).waitFor();
+  await auditScreen(page, 'light', 'review provider');
+  const model = roles.find((r) => r.role === 'llm');
+  model.version++;
+  model.model = 'other-reviewed-model';
+  model.provider = 'anthropic';
+  write();
+  assert.equal((await qualify(s, [settings])).issues, 0);
+  await button('Allow this use').click();
+  await page.getByText('Anthropic · terms v2', { exact: true }).waitFor();
+  assert.equal((await decisions()).find((c) => c.purpose === 'model').enabled, false);
+  await page.getByText('other-reviewed-model', { exact: true }).waitFor();
+  await button('Allow this use').click();
+  await button('Disconnect Anthropic').waitFor();
+  assert.equal((await decisions()).find((c) => c.purpose === 'model').enabled, true);
+  assert.doesNotMatch(
+    await page.locator('body').innerText(),
+    /conn_|connection_id|account_digest|user_id/,
+  );
+  await button('Disconnect Anthropic').click();
+  await button('Reauthorize sharing').waitFor();
+  assert.equal((await decisions()).find((c) => c.purpose === 'model').enabled, false);
+  assert.deepEqual(requests(), []);
+  await context.close();
+});

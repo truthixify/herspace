@@ -28,6 +28,8 @@
 
 **Scheduled preparation.** SQLite schema 11 adds [wake policy, observations and occurrence leases](managed.md#scheduled-preparation). The owner command runs against real time. Preparation and device delivery have separate evidence.
 
+**Partner authorization.** [Reviewed connection assignments](managed.md#reviewed-connection-assignments) bind Fly access policy, owner, runtime, purpose, version and recipient. Enabling live sharing also requires the current `approval` value from `GET /api/consents`. A changed disclosure must be reviewed again.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

@@ -167,6 +167,12 @@ export class CompanionModel {
     if (this.gateway.consent && !this.gateway.consent.allows('model')) return this.local(input);
     const fallback = offline(input);
     const { HERSPACE_LLM_PROVIDER: provider, HERSPACE_LLM_MODEL: model } = this.gateway.config;
+    if (
+      !globalThis.__HERSPACE_DEV__ &&
+      provider === 'openrouter' &&
+      !this.gateway.config.HERSPACE_LLM_DOWNSTREAM
+    )
+      return this.local(input);
     const message = prompt(input);
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     let path: string, body: object;
@@ -195,6 +201,15 @@ export class CompanionModel {
           { role: 'user', content: message },
         ],
         response_format: { type: 'json_object' },
+        ...(provider === 'openrouter' && this.gateway.config.HERSPACE_LLM_DOWNSTREAM
+          ? {
+              provider: {
+                only: [this.gateway.config.HERSPACE_LLM_DOWNSTREAM],
+                allow_fallbacks: false,
+                require_parameters: true,
+              },
+            }
+          : {}),
       };
     }
     try {

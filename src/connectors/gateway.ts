@@ -1,3 +1,4 @@
+import type { PersonalGate } from '../access/sessions.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -99,12 +100,38 @@ export function requireSuccess(provider: Provider, response: Response) {
   return response;
 }
 
+function guarded(reply: Response, check: () => void) {
+  if (!reply.body) return reply;
+  const reader = reply.body.getReader();
+  return new Response(
+    new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            check();
+            const { value, done } = await reader.read();
+            check();
+            if (done) controller.close();
+            else controller.enqueue(value);
+          } catch (error) {
+            controller.error(error);
+            await reader.cancel().catch(() => undefined);
+          }
+        },
+        cancel: (reason) => reader.cancel(reason),
+      },
+      { highWaterMark: 0 },
+    ),
+    { status: reply.status, headers: reply.headers },
+  );
+}
 export class SpritesConnectorClient {
   constructor(
     readonly config: Config,
     private db: DatabaseSync,
     private fetchImpl: typeof fetch = fetch,
     readonly consent?: ConsentLedger,
+    private gate?: PersonalGate,
   ) {}
   get preview() {
     return globalThis.__HERSPACE_DEV__ && this.config.HERSPACE_CONNECTOR_MODE === 'preview';
@@ -144,6 +171,16 @@ export class SpritesConnectorClient {
     }
     const base = this.config.HERSPACE_GATEWAY_BASE_URL;
     const url = `${base}/${gatewayProvider}/${connection}/${path}`;
+    if (!globalThis.__HERSPACE_DEV__ && !this.gate?.verifyConnector)
+      throw new GatewayError(provider, 403);
+    const verify = await this.gate?.verifyConnector?.(
+      provider,
+      gatewayProvider,
+      connection,
+      '/' + pathname,
+    );
+    verify?.();
+    this.consent?.authorize(provider);
     const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000);
     const started = performance.now();
     let response: Response | undefined;
@@ -160,9 +197,16 @@ export class SpritesConnectorClient {
           signal: AbortSignal.timeout(input.timeoutMs ?? 30000),
         });
       }
+      verify?.();
       this.consent?.authorize(provider);
-      return response;
+      return verify
+        ? guarded(response, () => {
+            verify();
+            this.consent?.authorize(provider);
+          })
+        : response;
     } catch {
+      await response?.body?.cancel().catch(() => undefined);
       throw new GatewayError(provider, 0);
     } finally {
       const status = response?.status ?? 0;

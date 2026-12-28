@@ -1,3 +1,4 @@
+import type { OwnerProviders } from './providers.js';
 import { verify } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -80,11 +81,23 @@ export class OwnerAuthority implements PersonalGate {
     private db: DatabaseSync,
     private binding: Binding,
     private keys: AuthoritySettings,
+    readonly connections: OwnerProviders,
   ) {
     this.environment = binding.environment;
     if (!bound(this.db, this.keys)) throw new Error('The private environment is inactive.');
     db.exec('CREATE TABLE IF NOT EXISTS closed_owner(id INTEGER PRIMARY KEY CHECK(id=1)) STRICT;');
   }
+  get providers() {
+    return this.connections.providers;
+  }
+  verifyConnector: NonNullable<PersonalGate['verifyConnector']> = async (...args) => {
+    if (!this.operational()) throw denied();
+    const check = await this.connections.check(...args);
+    return () => {
+      if (!this.operational()) throw denied();
+      check();
+    };
+  };
   private operational = () => !this.closing && bound(this.db, this.keys);
   active = () => this.operational() && !this.db.prepare('SELECT 1 FROM closed_owner').get();
   seal() {

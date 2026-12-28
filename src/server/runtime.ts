@@ -35,7 +35,7 @@ export function createRuntime(options: Options) {
   const clock = globalThis.__HERSPACE_DEV__ && options.clock ? options.clock : () => new Date();
   const fetchImpl = globalThis.__HERSPACE_DEV__ ? options.fetchImpl : undefined;
   const consent = new ConsentLedger(db, config, gate, clock);
-  const gateway = new SpritesConnectorClient(config, db, fetchImpl, consent);
+  const gateway = new SpritesConnectorClient(config, db, fetchImpl, consent, gate);
   const demo =
     globalThis.__HERSPACE_DEV__ &&
     !gate &&
@@ -103,7 +103,7 @@ export function createRuntime(options: Options) {
   const removeMemory = (environment: string, ids: string[]) => {
     if (!gate || gate.environment !== environment) throw new Error('Check the owner binding.');
     return memory.removeAuthorizedSources(
-      new SpritesConnectorClient(config, db, fetchImpl),
+      new SpritesConnectorClient(config, db, fetchImpl, undefined, gate),
       environment,
       ids,
     );

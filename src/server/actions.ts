@@ -59,7 +59,8 @@ export function changeProfile(scope: Scope, body: unknown) {
     store.profiles.update(profile.id, updated);
   });
   if (change) events.emit({ type: 'tracking_changed', profileId: profile.id });
-  if (updated.mode !== profile.mode) void access.audit('mode.switched', now).catch(() => undefined);
+  if (globalThis.__HERSPACE_DEV__ && updated.mode !== profile.mode)
+    void access.audit('mode.switched', now).catch(() => undefined);
   return updated;
 }
 

@@ -37,7 +37,7 @@ export function Sharing({ data, reload, cleanup }: Props) {
     try {
       const result = await api<Pick<State, 'consents'>>(
         'consents/' + item.purpose,
-        { version: item.version, granted },
+        { version: item.version, granted, approval: item.approval },
         'PUT',
       );
       const confirmed = result.consents.find((entry) => entry.purpose === item.purpose);
@@ -79,6 +79,18 @@ export function Sharing({ data, reload, cleanup }: Props) {
             <ServiceState key={grant.latestJob?.id ?? grant.purpose} service={grant} />
           )}
           <dl className="privacy-info">
+            {grant.detail && (
+              <>
+                <dt>Service</dt>
+                <dd>{grant.detail}</dd>
+              </>
+            )}
+            {grant.checkedAt && (
+              <>
+                <dt>Connection checked</dt>
+                <dd>{readableTime(grant.checkedAt)}</dd>
+              </>
+            )}
             <dt>What goes to {grant.recipient}</dt>
             <dd>{grant.fields}</dd>
             <dt>How long it stays</dt>

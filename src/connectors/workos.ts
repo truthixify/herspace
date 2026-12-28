@@ -90,6 +90,8 @@ export class WorkOSAccess {
       (this.gateway.consent && !this.gateway.consent.allows('audit'))
     )
       return;
+    if (!globalThis.__HERSPACE_DEV__)
+      throw new Error('This action is not approved for external audit.');
     const event = {
       action,
       occurred_at: now.toISOString(),

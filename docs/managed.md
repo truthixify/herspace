@@ -93,6 +93,28 @@ The personal clients require `surface: "managed"` and `synthetic: false` from `G
 
 A paired session includes the device ID, scope, expiry and permissions for personal access, setup and devices. After pairing, confirm the session again before accessing state. The client checks the live owner response and all seven consent purposes before showing setup. It offers urgent help independently of any account or connection. Run `node --import tsx --test test/entry-browser.mjs` after a release build for the isolated browser regression. This exercises a local private process and an isolated identity service.
 
+## Reviewed connection assignments
+
+An operator with authorization to manage the deployment must independently review each recipient, terms, retention, deletion procedure, actual account, endpoint policy and any downstream model processor. Use a private, owner-readable JSON file outside source control. Set `HERSPACE_PROCESSOR_MANIFEST` to its absolute path in the provisioning worker. Do not put credentials, clinical values, email addresses, provider error text or alternate gateway URLs in this file. An inventory check cannot approve contractual terms.
+
+The manifest has an `organization` and an array of `assignments`. Use the registry's opaque `owner`, `environment`, `job`, actual Fly `sprite` ID and an array of `roles` for each assignment. Each role requires `role`, `connection`, exact Fly `connectionUpdated` instant, independent review UUID `review`, increasing integer `version`, `approvedAt`, `expiresAt`, and user-readable `retention` and `removal` text. Use ISO times with a zone. App operators can inspect the exact [validated fields and allowed endpoint paths](../src/connectors/assignment.ts).
+
+| Role       | Additional reviewed fields                                                      | Connection                                                            |
+| ---------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `box`      | `account` as a numeric string                                                   | Owner OAuth account with `root_readwrite`                             |
+| `deepgram` | `speech` model ID                                                               | Deepgram transcription and speech                                     |
+| `pinecone` | `index` and `kind` of `documents` or `vectors`                                  | Personal namespace using the assigned environment                     |
+| `llm`      | One `provider` and `model`. Only OpenRouter takes a required `downstream` slug. | OpenAI, Anthropic, Google Gemini or OpenRouter                        |
+| `workos`   | `organization` matching the identity deployment                                 | Custom API with base `https://api.workos.com` limited to audit events |
+
+Give the connector a Fly access policy requiring the unique `allocation=<job>` label, exactly one admitted Sprite and the explicit endpoint set for its role. Broad organization or name prefix access is refused. A connector ID stays reserved to the first verified role and allocation. Changing a recipient, role details or terms requires a new review version. Lock [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection) to a single approved downstream and disable fallback. Independent provider qualification is still required.
+
+Run `npm run start:provisioner -- --connections` for one authorized read of Fly's organization and connector inventories. Run the separate `--watch-connections` process for continued operation. It refreshes every minute. Both write reviewed receipts to the private registry and leave remote policies unchanged. The report shows support references, verified roles, provider names, review versions, deadlines and discrepancies. Check coverage separately against the required services. A clean report for a subset cannot qualify a release.
+
+The managed service carries a signed assignment to `POST /internal/connections` after checking the private owner binding. Assignment metadata expires within three minutes, earlier at service end or review expiry. The owner checks the usable [Sprite gateway list](https://docs.fly.io/sprites/sprites-2/connectors) on receipt and immediately before each transfer. A restricted, stale, unrecognized or unassigned service stays unavailable. The command used for scheduled preparation takes no partner assignments.
+
+`GET /api/consents` reports current recipient, service details and inventory time. Grant sharing using `PUT /api/consents/:purpose` with the exact current `approval`, `version` and `granted: true`. Clients without a current approval must refresh before enabling a destination. Withdrawal remains possible without the approval value. A changed destination invalidates prior permissions. Never migrate old jobs to the replacement. The live runtime excludes legacy development audit labels.
+
 ## Service status
 
 Use **Account & privacy → Sharing choices** for per-purpose decisions. Mode describes the running service. Availability describes whether the recipient is configured with matching terms, unavailable, or had a recent problem. An off or withdrawn permission prevents new transfers. The latest job identifies its own permission, stage and destination evidence. An HTTP response alone never proves that the requested change reached a destination.

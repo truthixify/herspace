@@ -60,6 +60,7 @@ export function routingSettings(env: NodeJS.ProcessEnv) {
     key,
     token: v.SPRITES_ROUTE_TOKEN,
     organization: v.HERSPACE_SPRITES_ORG,
+    auditOrganization: env.WORKOS_ORG_ID,
     image: v.HERSPACE_OWNER_IMAGE,
     keyId: authorityId(publicKey, v.HERSPACE_SCHEDULER_PUBLIC_KEY),
   };

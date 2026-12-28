@@ -159,7 +159,7 @@ export class DeviceSessions {
       throw new HTTPError(409, 'Reconnect the original account to keep your protected entries.');
     if (data.pairingToken !== verification.pairing || !this.pairing(row, verification, client))
       throw invalidPair();
-    await verifyDestination(routes, row, AbortSignal.timeout(30000));
+    await verifyDestination(routes, row, AbortSignal.timeout(30000), this.db);
     await this.access.confirm(verification.identity);
     if (inspect().attempt !== verification.attempt) throw invalidPair();
     const recovery = client === 'web' ? undefined : token();

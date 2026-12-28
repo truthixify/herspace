@@ -32,6 +32,10 @@ const settings = z.object({
     .enum(['openrouter', 'openai', 'anthropic', 'google-gemini'])
     .default('openrouter'),
   HERSPACE_LLM_CONN_ID: connection,
+  HERSPACE_LLM_DOWNSTREAM: z
+    .string()
+    .regex(/^[a-z0-9-]+(?:\/[a-z0-9-]+)?$/)
+    .optional(),
   HERSPACE_LLM_MODEL: z.string().trim().min(1).optional(),
   HERSPACE_WORKOS_CONN_ID: connection,
   HERSPACE_WORKOS_ORG_ID: connection,

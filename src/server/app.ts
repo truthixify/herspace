@@ -314,10 +314,27 @@ export function createApp(options: Options) {
         dbPath: audit.dbPath,
         zeroKeysVerified: audit.zeroKeysVerified,
         leakedKeyNames: globalThis.__HERSPACE_DEV__ && !gate ? audit.leakedKeyNames : [],
-        configuredConnectors: audit.configuredConnectors.map(({ provider, mode }) => ({
-          provider,
-          mode,
-        })),
+        configuredConnectors: audit.configuredConnectors
+          .filter(
+            ({ provider }) =>
+              globalThis.__HERSPACE_DEV__ ||
+              services.some(
+                (s) =>
+                  s.availability !== 'unavailable' &&
+                  s.purpose ===
+                    {
+                      box: 'box',
+                      deepgram: 'voice',
+                      workos: 'audit',
+                      llm: 'model',
+                      pinecone: 'memory',
+                    }[provider],
+              ),
+          )
+          .map(({ provider, mode }) => ({
+            provider,
+            mode,
+          })),
         observedAt: clock().toISOString(),
         services,
         counts,
@@ -457,9 +474,21 @@ export function createApp(options: Options) {
     const purpose = path.match(/^\/api\/consents\/([^/]+)$/)?.[1];
     if (req.method === 'PUT' && purpose) {
       const body = z
-        .strictObject({ granted: z.boolean(), version: z.number().int().positive() })
+        .strictObject({
+          granted: z.boolean(),
+          version: z.number().int().positive(),
+          approval: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+        })
         .parse(await readJson());
-      const consents = consent.decide(consentPurpose.parse(purpose), body.granted, body.version);
+      const consents = consent.decide(
+        consentPurpose.parse(purpose),
+        body.granted,
+        body.version,
+        body.approval,
+      );
       schedule(id, true);
       events.emit({ type: 'consents_changed', profileId: id });
       return sendJson(res, { consents });
@@ -656,7 +685,8 @@ export function createApp(options: Options) {
               now,
             );
         events.emit({ type: 'brief_ready', profileId: id, id: record.id });
-        await access.audit('vault.brief_generated', now).catch(() => undefined);
+        if (globalThis.__HERSPACE_DEV__)
+          await access.audit('vault.brief_generated', now).catch(() => undefined);
         return sendJson(res, {
           record: { ...record, ...recordView(store, record) },
           markdown,
@@ -737,6 +767,7 @@ export function createApp(options: Options) {
       }
       if (
         store.profiles.get(id) &&
+        (globalThis.__HERSPACE_DEV__ || gate?.providers?.pinecone) &&
         db
           .prepare(
             "SELECT 1 FROM provider_jobs WHERE profile_id=? AND status IN ('pending','sending','uncertain','retry') LIMIT 1",
