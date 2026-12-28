@@ -47,6 +47,8 @@ const routes = new Set([
   'POST /api/removals',
 ]);
 const variable = [
+  /^PATCH \/api\/conversations\/[a-f0-9-]{36}\/transcript$/,
+  /^POST \/api\/conversations\/[a-f0-9-]{36}\/(?:reply|review)$/,
   /^PATCH \/api\/appointments\/[a-f0-9-]{36}$/,
   /^PATCH \/api\/patterns\/[a-f0-9]{64}$/,
   /^GET \/api\/operations\/[a-f0-9-]{36}$/,

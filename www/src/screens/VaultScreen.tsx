@@ -17,9 +17,18 @@ interface Props {
   applyTracking: (next: State) => void;
   warn: (s: Safety) => void;
   visitId?: string;
+  reportId?: string;
   choose?: (id: string) => void;
 }
-export function VaultScreen({ data, refresh, choose, applyTracking, warn, visitId }: Props) {
+export function VaultScreen({
+  data,
+  refresh,
+  choose,
+  applyTracking,
+  warn,
+  visitId,
+  reportId,
+}: Props) {
   const api = useApi();
   const [plan, visits] = useState<string | undefined>(visitId ? 'visit:' + visitId : undefined);
   const [destination, selectReport] = useState<BoxListing['selected']>();
@@ -27,7 +36,9 @@ export function VaultScreen({ data, refresh, choose, applyTracking, warn, visitI
   const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<VaultRecord>();
+  const [open, setOpen] = useState<VaultRecord | undefined>(() =>
+    data.records.find((r) => r.id === reportId),
+  );
   const observed = useRef<string | undefined>(undefined);
   const current = open && data.records.find((item) => item.id === open.id);
   useLayoutEffect(() => {

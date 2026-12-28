@@ -72,6 +72,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     [data?.profile.id],
   );
   const [tab, setTab] = useState<Tab>('Today');
+  const [reportId, openReport] = useState<string>();
   const [visitId, openVisit] = useState<string>();
   const [activity, setActivity] = useState<Activity>();
   const [source, openHistory] = useState<HistoryItem | null | 'calendar'>();
@@ -86,25 +87,34 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState(false);
   const sequence = useRef(0);
+  const pendingRead = useRef<{ ticket: number; done: Promise<void> } | undefined>(undefined);
   const content = useRef<HTMLElement>(null);
   const { spring, reduced } = useCalmMotion();
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     const ticket = ++sequence.current;
-    try {
-      const next = await api<State>('state');
-      if (ticket === sequence.current) {
-        setData((current) =>
-          current?.profile.id === next.profile.id &&
-          current.reminderSchedule.revision > next.reminderSchedule.revision
-            ? current
-            : next,
-        );
-        setError('');
+    const load = async () => {
+      try {
+        const next = await api<State>('state');
+        if (ticket === sequence.current) {
+          setData((current) =>
+            current?.profile.id === next.profile.id &&
+            current.reminderSchedule.revision > next.reminderSchedule.revision
+              ? current
+              : next,
+          );
+          setError('');
+        }
+      } catch (e) {
+        if (ticket === sequence.current) setError(errorMessage(e));
       }
-    } catch (e) {
-      if (ticket === sequence.current) setError(errorMessage(e));
-    }
+      // A push can supersede the caller’s read before React receives the saved turn.
+      if (pendingRead.current && pendingRead.current.ticket > ticket)
+        await pendingRead.current.done;
+    };
+    const done = load();
+    pendingRead.current = { ticket, done };
+    return done;
   }, [api]);
   useEffect(() => {
     if (!initial) void refresh();
@@ -155,6 +165,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     showPatterns(false);
     setActivity(selected);
     openVisit(undefined);
+    openReport(undefined);
     setTab(next);
   };
   useEffect(
@@ -308,7 +319,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                   {tab === 'Friend' && (
                     <FriendScreen
-                      vault={() => navigate('Vault')}
+                      vault={(id) => {
+                        navigate('Vault');
+                        openReport(id);
+                      }}
                       history={(entry) => {
                         navigate('Today');
                         openHistory(entry);
@@ -349,6 +363,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                   {tab === 'Vault' && (
                     <VaultScreen
+                      reportId={reportId}
                       warn={warn}
                       visitId={visitId}
                       key={data.profile.id}

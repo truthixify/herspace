@@ -74,6 +74,16 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
     ),
     pattern_sources: rows('pattern_sources'),
     conversations: rows('conversations'),
+    conversation_reviews: rows('turn_reviews').map(({ listen_digest, speech_digest, ...row }) => ({
+      ...row,
+      transcribed: !!listen_digest,
+      synthesized: !!speech_digest,
+    })),
+    conversation_choices: rows('conversation_choices').map(({ response_digest, ...row }) => ({
+      ...row,
+      outcome: JSON.parse(String(row.outcome)),
+    })),
+    conversation_evidence: rows('conversation_evidence'),
     reports: rows('medical_records'),
     box_sources: rows('box_sources').map(({ grant_id, ...source }) => source),
     brief_copies: rows('box_brief_parts'),

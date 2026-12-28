@@ -44,6 +44,8 @@ During setup, skip dates and leave the seven sharing choices undecided or declin
 
 Local owner builds and the full test suite use Poppler’s `pdftoppm` for visit previews. Install `poppler` with Homebrew or `poppler-utils` on Debian or Ubuntu. The owner image includes it and the [Inter 4.1 print font](https://github.com/rsms/inter/releases/tag/v4.1) under the [SIL Open Font License](fonts/Inter-LICENSE.txt).
 
+In a personal account, open **Review message** in Friend or History to check the saved wording. Editing a voice transcript retires its old reply. **Ask again** uses the saved text with current sharing choices. The original audio is never resent. Open a dated source to check the underlying observation or report. Mark an unsupported answer to hide it. Urgent guidance stays visible.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

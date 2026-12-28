@@ -33,13 +33,14 @@ import {
 import { VoicePanel } from '../voice/VoicePanel';
 import { useVoice } from '../hooks/useVoice';
 
+import { MessageReview, askAgain } from '../components/MessageReview';
 import { HelpButton } from '../components/Sheet';
 import { Urgent } from '../components/Urgent';
 import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
-  vault: () => void;
+  vault: (id?: string) => void;
   history: (entry: HistoryItem | null | 'calendar') => void;
   alert?: ReactNode;
   warn: (safety: Safety) => void;
@@ -87,7 +88,7 @@ function Assistance({
         </button>
       )}
       {value.selection.focus === 'records' && (
-        <button type="button" className="text-btn" onClick={vault}>
+        <button type="button" className="text-btn" onClick={() => vault()}>
           Open Vault
         </button>
       )}
@@ -101,21 +102,25 @@ function Sources({
   turn,
   history,
   checkIn,
+  vault,
 }: {
   conversation: Conversation;
   data: State;
   turn?: Turn;
   history: Props['history'];
   checkIn: Props['checkIn'];
+  vault: Props['vault'];
 }) {
   const api = useApi();
   const [issue, report] = useState('');
   const [opening, setOpening] = useState(false);
   const memories = conversation.cited_memory_ids_json;
-  const records = data.records.filter((r) => conversation.cited_record_ids_json.includes(r.id));
+  const records = data.records.filter((r) =>
+    conversation.cited_record_ids_json.some((id) => id === r.id),
+  );
   const memory =
     turn?.memoryCitations.find((m) => m.kind === 'relief_outcome') ?? turn?.memoryCitations[0];
-  const session = data.recentSessions.find((s) => memories.includes(s.id));
+  const session = data.recentSessions.find((s) => memories.some((id) => id === s.id));
   const date =
     (memories[0] && data.sourceDates[memories[0]]) ?? memory?.recordedDate ?? session?.completed_at;
   const lookup = conversation.lookup;
@@ -199,6 +204,40 @@ function Sources({
     );
   }
   if (!memories.length && !records.length) return null;
+  async function inspectReport(id: string, revision: number) {
+    if (opening) return;
+    report('');
+    setOpening(true);
+    try {
+      const entry = await api<HistoryItem>('history/report/' + encodeURIComponent(id));
+      if (
+        entry.id !== id ||
+        entry.kind !== 'report' ||
+        entry.revision !== revision ||
+        entry.reviewStatus !== 'reviewed'
+      ) {
+        report('The report changed. Open Vault to review the latest version.');
+        return;
+      }
+      const latest = await api<HistoryItem>(
+        'history/conversation/' + encodeURIComponent(conversation.id),
+      );
+      if (
+        latest.review?.reportRevision !== revision ||
+        latest.revision !== conversation.review?.revision ||
+        !('cited_record_ids_json' in latest.value) ||
+        !latest.value.cited_record_ids_json.includes(id)
+      ) {
+        report('This reply changed. Review the current message in History.');
+        return;
+      }
+      vault(id);
+    } catch (e) {
+      report(errorMessage(e));
+    } finally {
+      setOpening(false);
+    }
+  }
   return (
     <div className="sources" role="group" aria-label="Sources">
       {memories.length > 0 && date && (
@@ -207,12 +246,30 @@ function Sources({
           Remembered from {shortDate(date, true)} · {session?.activity_title ?? 'Check-in'}
         </span>
       )}
-      {records.map((record) => (
-        <span key={record.id}>
-          <FileText size={13} />
-          In your vault · {record.filename} · {shortDate(record.recorded_date, true)}
-        </span>
-      ))}
+      {records.map((record) =>
+        conversation.review?.reportRevision === record.revision && !data.demo ? (
+          <button
+            className="text-btn"
+            type="button"
+            key={record.id}
+            disabled={opening}
+            onClick={() => void inspectReport(record.id, record.revision)}
+          >
+            <FileText size={16} />
+            <span>
+              {record.filename} · {shortDate(record.recorded_date, true)} · Revision{' '}
+              {record.revision}
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        ) : (
+          <span key={record.id}>
+            <FileText size={13} />
+            In your vault · {record.filename} · {shortDate(record.recorded_date, true)}
+          </span>
+        ),
+      )}
+      {issue && <small role="alert">{issue}</small>}
     </div>
   );
 }
@@ -221,7 +278,12 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
   const api = useApi();
   const [text, setText] = useState('');
   const [error, setError] = useState('');
-  const [pending, setPending] = useState<{ message: string; previous?: string }>();
+  const [reviewing, reviewMessage] = useState<Conversation>();
+  const [pending, setPending] = useState<{
+    message: string;
+    previous?: string;
+    corrected?: boolean;
+  }>();
   const [latest, setLatest] = useState<Turn>();
   const [unassessed, setUnassessed] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
@@ -264,9 +326,11 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
     if (!latest) return;
     const saved = data.conversations.find((row) => row.id === latest.id);
     if (
-      (!saved && !pending) ||
-      (saved &&
-        (saved.reply_text !== latest.replyText || (!saved.audio_available && latest.audioBase64)))
+      !pending &&
+      (!saved ||
+        saved.reply_text !== latest.replyText ||
+        saved.review?.revision !== latest.review?.revision ||
+        (!saved.audio_available && latest.audioBase64))
     ) {
       voice.stopPlayback();
       setLatest(undefined);
@@ -319,7 +383,11 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
     }
   }
 
-  async function send(body: string | Blob, signal?: AbortSignal) {
+  async function send(
+    body: string | Blob,
+    signal?: AbortSignal,
+    correction?: { id: string; revision: number },
+  ) {
     if (
       signal?.aborted ||
       pending ||
@@ -341,14 +409,16 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
     }
     setUnassessed(false);
     setLatest(undefined);
-    setPending({ message, previous: last?.id });
+    setPending({ message, previous: last?.id, corrected: !!correction });
     setError('');
     voice.stopPlayback();
     const mayPlay = voice.ticket();
     if (voiceEnabled && local.level !== 'urgent') voice.prepareAudio();
     try {
       let turn: Turn;
-      if (typeof body === 'string') {
+      if (correction) {
+        turn = await askAgain(api, correction.id, correction.revision, message, voiceEnabled);
+      } else if (typeof body === 'string') {
         turn = await api<Turn>('companion/chat', {
           text: message,
           minimumLevel: local.level,
@@ -525,6 +595,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
                       turn={turn}
                       history={history}
                       checkIn={checkIn}
+                      vault={vault}
                     />
                     {turn && playback && (
                       <button
@@ -554,10 +625,41 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
                       })}
                   </div>
                 )}
+                {c.review && !c.id.startsWith('checkin-') && !preview && (
+                  <div className="turn-actions">
+                    <button
+                      type="button"
+                      className="text-btn"
+                      disabled={busy || occupied}
+                      onClick={() => {
+                        voice.stopPlayback();
+                        setLatest(undefined);
+                        reviewMessage(c);
+                      }}
+                    >
+                      Review message
+                    </button>
+                    {['corrected', 'interrupted'].includes(c.review.stage) && (
+                      <button
+                        type="button"
+                        className="text-btn"
+                        disabled={busy || occupied}
+                        onClick={() =>
+                          void send(c.transcript, undefined, {
+                            id: c.id,
+                            revision: c.review!.revision,
+                          })
+                        }
+                      >
+                        Ask again
+                      </button>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}
-        {pending && pending.previous === last?.id && (
+        {pending && !pending.corrected && pending.previous === last?.id && (
           <div className="my-message">
             <p>{pending.message}</p>
           </div>
@@ -568,6 +670,16 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
           </p>
         )}
       </div>
+      {reviewing && data.conversations.some((c) => c.id === reviewing.id && c.review) && (
+        <MessageReview
+          initial={reviewing}
+          data={data}
+          close={() => reviewMessage(undefined)}
+          warn={warn}
+          updated={refresh}
+          ask={(id, revision, message) => void send(message, undefined, { id, revision })}
+        />
+      )}
       <div className="compose">
         {error && (
           <p className="muted" role="alert">

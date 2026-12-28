@@ -1,3 +1,4 @@
+import { saveTurn, reviewOf, assertCorrection, type Correction } from '../storage/turns.js';
 import { reportQuestion, vaultQuestion } from './topic.js';
 import { recallHistory, checkReference } from './recall.js';
 import { saveAssistance } from '../storage/assistance.js';
@@ -58,7 +59,14 @@ export function alertUrgent(services: Pick<Services, 'events'>, profileId: strin
   services.events.emit({ type: 'safety_alert', profileId, safety });
 }
 
-export async function companionTurn(services: Services, profile: Profile, input: Input, now: Date) {
+export async function companionTurn(
+  services: Services,
+  profile: Profile,
+  input: Input,
+  now: Date,
+  correction?: Correction,
+) {
+  let answered = false;
   const { store, memory, voice, model, events, consent } = services;
   const contentRevision = () =>
     Number(
@@ -79,6 +87,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   };
   const original = latestEpisode(services.db, profile.id);
   function checkTracking() {
+    if (correction) assertCorrection(services.db, profile.id, correction, answered);
     const current = latestEpisode(services.db, profile.id);
     if (
       atStart !== contentRevision() ||
@@ -129,26 +138,30 @@ export async function companionTurn(services: Services, profile: Profile, input:
   });
   function urgentTurn(safety: Safety) {
     alertUrgent(services, profile.id, safety);
-    const id = randomUUID();
+    const id = correction?.id ?? randomUUID();
     const replyText = safety.bannerBody!;
     try {
       checkTracking();
       transaction(services.db, () => {
         if (!consent.demonstration) requireReading(services.db, profile.id, safety, now);
-        store.conversations.create({
-          id,
-          profile_id: profile.id,
-          role: 'companion',
-          input_mode: isVoice ? 'voice' : 'text',
-          transcript,
-          reply_text: replyText,
-          audio_available: 0,
-          safety_level: 'urgent',
-          cited_memory_ids_json: [],
-          cited_record_ids_json: [],
-          suggested_activities_json: [],
-          created_at: now.toISOString(),
-        });
+        saveTurn(
+          store,
+          {
+            id,
+            profile_id: profile.id,
+            role: 'companion',
+            input_mode: isVoice ? 'voice' : 'text',
+            transcript,
+            reply_text: replyText,
+            audio_available: 0,
+            safety_level: 'urgent',
+            cited_memory_ids_json: [],
+            cited_record_ids_json: [],
+            suggested_activities_json: [],
+            created_at: now.toISOString(),
+          },
+          { correction, listen: heard?.requestId },
+        );
       });
     } catch (error) {
       throw new HTTPError(
@@ -164,6 +177,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
       replyText,
       ...recognition,
       assistance: null,
+      review: reviewOf(services.db, profile.id, id),
       audioType: null,
       audioBase64: null,
       safetyLevel: safety.level,
@@ -206,7 +220,13 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const reference =
     (globalThis.__HERSPACE_DEV__ && memory.preview) || vaultQuestion(transcript)
       ? undefined
-      : await recallHistory(services, context, transcript);
+      : await consent.whileCurrent(
+          () => {
+            checkTracking();
+            review();
+          },
+          () => recallHistory(services, context, transcript),
+        );
   const memoryCitations: MemoryCitation[] = reference?.match ? [reference.match] : [];
   if (
     globalThis.__HERSPACE_DEV__ &&
@@ -360,7 +380,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   checkTracking();
   checkDocuments();
   review();
-  const id = randomUUID();
+  const id = correction?.id ?? randomUUID();
   const usedMemory = memoryCitations.filter(
     (m) => m.id === response.usedMemory && consent.canRecall(m.id),
   );
@@ -372,27 +392,41 @@ export async function companionTurn(services: Services, profile: Profile, input:
   );
   transaction(services.db, () => {
     review();
-    const turn = store.conversations.create({
-      id,
-      profile_id: profile.id,
-      role: 'companion',
-      input_mode: isVoice ? 'voice' : 'text',
-      transcript,
-      reply_text: replyText,
-      audio_available: speech ? 1 : 0,
-      safety_level: safety.level,
-      cited_memory_ids_json: usedMemory.map((m) => m.id),
-      cited_record_ids_json: visibleRecords.map((r) => r.id),
-      suggested_activities_json: activities.map((a) => a.id),
-      created_at: now.toISOString(),
-    });
+    const turn = saveTurn(
+      store,
+      {
+        id,
+        profile_id: profile.id,
+        role: 'companion',
+        input_mode: isVoice ? 'voice' : 'text',
+        transcript,
+        reply_text: replyText,
+        audio_available: speech ? 1 : 0,
+        safety_level: safety.level,
+        cited_memory_ids_json: usedMemory.map((m) => m.id),
+        cited_record_ids_json: visibleRecords.map((r) => r.id),
+        suggested_activities_json: activities.map((a) => a.id),
+        created_at: now.toISOString(),
+      },
+      {
+        correction,
+        listen: heard?.requestId,
+        speech: speech?.requestId,
+        reportRevision: visibleRecords[0]?.revision,
+      },
+    );
     confirmChoice();
     saveAssistance(services.db, profile.id, id, response.assistance, response.proof);
     if (reference) saveEvidence(services.db, profile.id, id, reference.evidence);
     if (context.remindersEnabled && painLevel >= 6)
       schedulePainCheck(store, profile.id, id, turn.created_at);
-    enqueueMemory({ ...services, now, profile }, id, turn.created_at);
+    enqueueMemory(
+      { ...services, now, profile },
+      id,
+      correction ? now.toISOString() : turn.created_at,
+    );
   });
+  answered = true;
   const memorySynced = (await committedMemory({ ...services, now, profile }, id)) === 'complete';
   checkTracking();
   checkDocuments();
@@ -411,6 +445,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     safety,
     suggestedActivities: activities,
     assistance: response.assistance,
+    review: reviewOf(services.db, profile.id, id),
     lookup: lookupEvidence(store, profile.id, id),
     memoryCitations: usedMemory,
     recordCitations: visibleRecords,

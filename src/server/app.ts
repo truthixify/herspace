@@ -23,6 +23,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import { dashboard, contextFor } from '../agent/context.js';
 import { indexRecord } from '../agent/memory.js';
+import { reviseMessage, submitCorrection } from './conversations.js';
 import { companionTurn } from '../agent/orchestrator.js';
 import { maxBoxUpload } from '../connectors/box.js';
 import { audioLimit } from '../connectors/deepgram.js';
@@ -45,6 +46,7 @@ import {
 import { syncRecords, uploadRecord } from '../vault/records.js';
 import {
   recordView,
+  modelApproved,
   reviewFor,
   reviewRecord,
   reviewSharing,
@@ -104,6 +106,7 @@ export function createApp(options: Options) {
   )
     throw new Error('A dedicated owner environment is required.');
   const runtime = createRuntime(options);
+  db.prepare("UPDATE turn_reviews SET stage='interrupted' WHERE stage='sending'").run();
   // An interrupted transfer must reconcile the existing files before sending either half again.
   db.prepare(
     `UPDATE brief_files SET destination=CASE WHEN markdown_id IS NOT NULL OR EXISTS(
@@ -176,6 +179,27 @@ export function createApp(options: Options) {
     const conversations = current.conversations.map((c) => {
       const ref = c.lookup?.source;
       if (
+        !demo &&
+        c.safety_level !== 'urgent' &&
+        c.cited_record_ids_json.some(
+          (id) =>
+            !modelApproved(store, profile.id, id, consent) ||
+            !current.records.some((r) => r.id === id && r.revision === c.review?.reportRevision),
+        )
+      )
+        return {
+          ...c,
+          reply_text: replacedReply,
+          assistance: null,
+          audio_available: 0,
+          review: c.review
+            ? { ...c.review, stage: 'retired' as const, synthesized: false, reportRevision: null }
+            : null,
+          cited_record_ids_json: [],
+          cited_memory_ids_json: [],
+          suggested_activities_json: [],
+        };
+      if (
         c.safety_level !== 'urgent' &&
         (c.lookup?.route === 'retired' ||
           (c.lookup?.route === 'memory' && ref && !consent.canRecall(ref.id, false, ref.revision)))
@@ -183,6 +207,9 @@ export function createApp(options: Options) {
         return {
           ...c,
           reply_text: replacedReply,
+          review: c.review
+            ? { ...c.review, stage: 'retired' as const, synthesized: false, reportRevision: null }
+            : null,
           assistance: null,
           audio_available: 0,
           lookup: { route: 'retired' as const, basis: 'changed' as const, source: null },
@@ -528,6 +555,20 @@ export function createApp(options: Options) {
           );
         }),
       );
+    const conversation = path.match(
+      /^\/api\/conversations\/([a-f0-9-]{36})\/(transcript|reply|review)$/,
+    );
+    if (conversation && req.method === (conversation[2] === 'transcript' ? 'PATCH' : 'POST')) {
+      const message = z.uuid().parse(conversation[1]);
+      const expected = req.headers['if-match'];
+      const body = await readJson();
+      const result =
+        conversation[2] === 'reply'
+          ? await submitCorrection(scope, message, expected, body)
+          : reviseMessage(scope, message, expected, body, conversation[2] === 'review');
+      schedule(id);
+      return sendJson(res, result);
+    }
     if (key === 'GET /api/history')
       return sendJson(res, history(scope, searchParams, gate?.environment));
     const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);

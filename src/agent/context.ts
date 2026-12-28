@@ -1,3 +1,4 @@
+import { reviewOf } from '../storage/turns.js';
 import { assistanceFor } from '../storage/assistance.js';
 import { lookupEvidence } from '../storage/citations.js';
 import { liveVisit, visitPrefix } from '../storage/appointments.js';
@@ -114,12 +115,22 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
       sourceMatches(store, profile.id, c.id, context, true)
         ? {
             ...c,
+            review: reviewOf(store.profiles.connection(), profile.id, c.id),
             assistance: assistanceFor(store.profiles.connection(), profile.id, c.id),
             lookup: lookupEvidence(store, profile.id, c.id),
           }
         : {
             ...c,
+            ...((c.cited_memory_ids_json.length || c.cited_record_ids_json.length) &&
+            c.safety_level !== 'urgent'
+              ? {
+                  reply_text: 'The source belongs to another timeline. Open History to review it.',
+                  audio_available: 0,
+                }
+              : {}),
+            review: null,
             assistance: null,
+            cited_record_ids_json: [],
             lookup: null,
             suggested_activities_json: [],
             cited_memory_ids_json: [],

@@ -1,3 +1,4 @@
+import { reviewOf } from '../storage/turns.js';
 import { appointments, appointment, retireVisit } from '../storage/appointments.js';
 import { careRecord } from '../storage/care.js';
 import {
@@ -82,6 +83,10 @@ function item(store: Store, source: Source, row = readSource(store, source)) {
   if (!row || row.profile_id !== source.profile_id) throw new HTTPError(404, 'Entry unavailable.');
   const value = 'record_kind' in row ? recordView(store, row) : row;
   const report = 'record_kind' in value ? value : null;
+  const turn =
+    source.kind === 'conversation'
+      ? reviewOf(store.profiles.connection(), source.profile_id, row.id)
+      : null;
   const units =
     source.kind === 'movement' || source.kind === 'log'
       ? {
@@ -109,6 +114,7 @@ function item(store: Store, source: Source, row = readSource(store, source)) {
       source.kind === 'care'
         ? careRecord(store.profiles.connection(), source.profile_id, source.source_id)
         : null,
+    review: turn?.revision === source.revision ? turn : null,
     reviewStatus: report?.reviewStatus ?? 'none',
     units,
     recordUrl: report ? '/api/vault/records?id=' + encodeURIComponent(row.id) : null,
@@ -141,7 +147,7 @@ export function historyEntry(
   if (
     !record ||
     revision > source.revision ||
-    !['period', 'log', 'movement', 'care', 'appointment'].includes(kind)
+    !['period', 'log', 'movement', 'care', 'appointment', 'conversation'].includes(kind)
   )
     throw new HTTPError(404, 'Version unavailable.');
   const prior = z
@@ -155,13 +161,15 @@ export function historyEntry(
   )
     throw new HTTPError(404, 'Version unavailable.');
   const schema =
-    kind === 'appointment'
-      ? appointment
-      : kind === 'period'
-        ? schemas.cycle_periods
-        : kind === 'care'
-          ? schemas.relief_sessions
-          : schemas.daily_logs;
+    kind === 'conversation'
+      ? schemas.conversations
+      : kind === 'appointment'
+        ? appointment
+        : kind === 'period'
+          ? schemas.cycle_periods
+          : kind === 'care'
+            ? schemas.relief_sessions
+            : schemas.daily_logs;
   const row = schema.parse(prior.value);
   if (row.id !== id || row.profile_id !== scope.profile.id)
     throw new HTTPError(404, 'Version unavailable.');

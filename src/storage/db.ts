@@ -328,6 +328,17 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
       CREATE TRIGGER retract_choice AFTER UPDATE OF reply_text ON conversations
         WHEN OLD.reply_text<>NEW.reply_text
         BEGIN DELETE FROM conversation_choices WHERE conversation_id=NEW.id AND profile_id=NEW.profile_id; END;`);
+      if (version < 25)
+        db.exec(`
+      CREATE TABLE turn_reviews(
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profile(id),revision INTEGER NOT NULL CHECK(revision>0),
+        stage TEXT NOT NULL CHECK(stage IN ('original','corrected','sending','answered','interrupted','warning','retired','unsupported')),
+        assessed_at TEXT NOT NULL,rules_version TEXT NOT NULL,listen_digest TEXT,speech_digest TEXT,report_revision INTEGER
+      ) STRICT;
+      CREATE TRIGGER retire_reply AFTER UPDATE OF reply_text ON conversations WHEN OLD.reply_text<>NEW.reply_text
+        BEGIN UPDATE turn_reviews SET stage='retired',speech_digest=NULL,report_revision=NULL WHERE conversation_id=NEW.id AND profile_id=NEW.profile_id;END;
+      `);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

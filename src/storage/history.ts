@@ -152,7 +152,7 @@ export function retireRevision(
     owner + ':relief_checkin:' + id,
   );
   db.prepare(
-    `UPDATE conversations SET cited_memory_ids_json='[]',cited_record_ids_json='[]',suggested_activities_json='[]',
+    `UPDATE conversations SET audio_available=0,cited_memory_ids_json='[]',cited_record_ids_json='[]',suggested_activities_json='[]',
       reply_text=CASE WHEN safety_level='urgent' THEN reply_text ELSE 'A source for this reply changed. Ask again to use your current entries.' END
       WHERE profile_id=? AND (EXISTS(SELECT 1 FROM json_each(cited_memory_ids_json) WHERE value=?) OR
       EXISTS(SELECT 1 FROM json_each(cited_record_ids_json) WHERE value=?))`,

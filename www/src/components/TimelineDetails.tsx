@@ -118,7 +118,7 @@ export function VersionReview({ item }: { item: HistoryItem }) {
   const position = prior?.revision ?? item.revision;
   if (
     item.revision < 2 ||
-    !['log', 'movement', 'care', 'period', 'appointment'].includes(item.kind)
+    !['log', 'movement', 'care', 'period', 'appointment', 'conversation'].includes(item.kind)
   )
     return null;
   async function read(version: number) {

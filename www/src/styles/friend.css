@@ -394,3 +394,26 @@
   min-height: 44px;
   margin: 0;
 }
+
+.turn-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: -9px;
+}
+.turn-actions .text-btn {
+  font-size: 13px;
+}
+.message-review p,
+.sources .text-btn span {
+  overflow-wrap: anywhere;
+}
+.message-review textarea {
+  width: 100%;
+  resize: vertical;
+}
+.sources .text-btn {
+  max-width: 100%;
+  text-align: left;
+}

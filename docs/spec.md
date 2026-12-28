@@ -283,6 +283,10 @@ A turn includes `id`, `transcript`, `replyText`, `safetyLevel`, `safety`, `audio
 
 Local preview defaults to fictional profiles, a sample transcript, silent audio and fixture providers. Display **Local Preview Connectors**. All simulated traces, including a simulated Box refusal, stay `preview_mock`. Keep the live service setting independent of whether an environment is a synthetic demonstration. Never present sample output as a personal result.
 
+**Message review.** A personal turn has a `review` with revision, stage, assessment time and rule version, transcription and synthesis indicators and the cited report revision when present. A synthesis indicator records generation only. The owner stores these in `turn_reviews` with digests of available request references. Keep audio transient. History returns the current review and permits earlier transcript reads by version.
+
+For the following operations supply `If-Match` with the current quoted revision. `PATCH /api/conversations/:id/transcript` accepts `{transcript, confirm: true, minimumLevel?}` for a voice message. It reassesses the text, retains previous urgent action, increments the revision and retires the earlier answer and references without sending a new question. `POST /api/conversations/:id/reply` accepts `{confirm: true, spoken?}` once for a corrected or interrupted version. The owner uses the stored text and current permissions. An interrupted request requires another explicit choice. `POST /api/conversations/:id/review` accepts `{decision: "unsupported", confirm: true}` to retire a normal answer. An unsupported answer has no replay or active references.
+
 ### 5.2 Account, history and data controls
 
 | Route                                                                          | Required behavior                                                                                                                                                                                                         |

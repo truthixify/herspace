@@ -1,3 +1,4 @@
+import { retireReports } from '../storage/turns.js';
 import { retireAnswers } from '../storage/citations.js';
 import { invalidatePatterns } from '../storage/patterns.js';
 import { openNotice } from '../storage/notices.js';
@@ -452,6 +453,7 @@ export class ConsentLedger {
           .run(digest(this.gate.providers.box.account));
       }
       if (purpose === 'memory') retireAnswers(this.db, 'owner');
+      if (purpose === 'model' || purpose === 'document-model') retireReports(this.db, 'owner');
       record(purpose, granted);
       if (granted && (purpose === 'memory' || purpose === 'document-memory')) {
         this.db

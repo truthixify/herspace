@@ -1,3 +1,5 @@
+import { MessageReview, askAgain, type Message } from './MessageReview';
+import { urgentAssessment } from '../../../src/domain/safety-rules';
 import { Patterns, type WindowFilter } from './Patterns';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
@@ -11,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { HistoryItem, history } from '../../../src/server/history';
 import type { RemovalStatus } from '../../../src/access/removals';
-import { errorMessage, shortDate, useApi, type State, type Safety } from '../api';
+import { ApiFailure, errorMessage, shortDate, useApi, type State, type Safety } from '../api';
 import { ReceiptChecker } from '../access/RemovalReceipt';
 import { DeleteEntry, entryLabels, entryLabel } from '../access/Removal';
 import { localTime } from '../../../src/domain/dates';
@@ -236,6 +238,30 @@ export function History({
   const [error, report] = useState('');
   const [version, reload] = useState(0);
   const [item, choose] = useState(initialEntry);
+  const [message, inspect] = useState<Message>();
+  const [asking, ask] = useState(false);
+  const updateMessage = async (id: string) => {
+    const row = await api<HistoryItem>('history/conversation/' + id);
+    if (row.id !== id || row.kind !== 'conversation' || !row.review)
+      throw new Error('Couldn’t verify the saved version. Check History again.');
+    choose((current) => (current?.id === id ? row : current));
+    await refresh();
+  };
+  async function submitMessage(id: string, revision: number, text: string) {
+    ask(true);
+    say('Preparing a reply…');
+    try {
+      const turn = await askAgain(api, id, revision, text, false);
+      warn(turn.safety);
+      await updateMessage(id);
+      say('Reply saved with this message.');
+    } catch (e) {
+      if (e instanceof ApiFailure && e.urgentAction) warn(urgentAssessment(e.urgentAction));
+      say(errorMessage(e));
+    } finally {
+      ask(false);
+    }
+  }
   const drafts = useRef(new Map<string, DraftChanges>());
   const [changes, describe] = useState<string[]>([]);
   const [editing, edit] = useState(false);
@@ -253,6 +279,7 @@ export function History({
   }
   function back() {
     choose(undefined);
+    inspect(undefined);
     describe([]);
     edit(false);
     remove(false);
@@ -263,6 +290,33 @@ export function History({
   useLayoutEffect(() => {
     pane.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
   }, [item, receipt, editing, removing, cursor]);
+  useEffect(() => {
+    if (!item || item.kind !== 'conversation' || !item.review || removing) return;
+    let active = true;
+    const id = item.id;
+    api<HistoryItem>('history/conversation/' + id)
+      .then((row) => {
+        if (!active) return;
+        if (row.id !== id || row.kind !== 'conversation' || !row.review)
+          throw new Error('Couldn’t verify this message.');
+        choose((saved) =>
+          saved?.id === id &&
+          saved.revision <= row.revision &&
+          (saved.revision !== row.revision || saved.review?.stage !== row.review?.stage)
+            ? row
+            : saved,
+        );
+      })
+      .catch((e) => {
+        if (active) {
+          back();
+          say(errorMessage(e));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [item?.id, data.syncedAt, api, removing]);
   useEffect(() => {
     if (item || receipt || review) return;
     let current = true;
@@ -372,6 +426,32 @@ export function History({
                 </h3>
               </div>
               <EntryFacts item={item} />
+              {item.review && !data.demo && 'transcript' in item.value && (
+                <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={asking}
+                    onClick={() => {
+                      if ('transcript' in item.value)
+                        inspect({ ...item.value, review: item.review });
+                    }}
+                  >
+                    Review message
+                  </button>
+                  {message && (
+                    <MessageReview
+                      data={data}
+                      initial={message}
+                      currentReview={item.review}
+                      close={() => inspect(undefined)}
+                      warn={warn}
+                      updated={() => updateMessage(message.id)}
+                      ask={(id, revision, text) => void submitMessage(id, revision, text)}
+                    />
+                  )}
+                </>
+              )}
               <small>
                 Captured{' '}
                 {new Date(item.occurredAt).toLocaleString(undefined, {
