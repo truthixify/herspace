@@ -1,3 +1,4 @@
+import { useRemoteUpdates } from '../hooks/useRemoteUpdates';
 import { boxPending } from '../access/boxReturn';
 import { CareClock } from '../careClock';
 import { useLayoutEffect } from 'react';
@@ -41,7 +42,7 @@ import { VaultScreen } from '../screens/VaultScreen';
 import { useSafetyNotice } from '../hooks/useSafetyNotice';
 import { useTheme } from '../hooks/useTheme';
 import { CheckIn } from './CheckIn';
-import { HelpButton, OpenGuidance } from './Sheet';
+import { HelpButton, OpenGuidance, Sheet } from './Sheet';
 import { Urgent } from './Urgent';
 import { InspectSpriteDrawer } from './InspectSpriteDrawer';
 import { Garden, Mark, Blossom, Sprig } from './Botanical';
@@ -129,7 +130,9 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [selectedDay, selectDay] = useState<string>();
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
-  const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn);
+  const remote = useRemoteUpdates(refresh, !!active);
+  const [browserSettings, browserOpen] = useState(false);
+  const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn, remote.enabled);
   const sync = useDraftSync(warn, refresh, feed.connected);
   const pendingStrip = phone.installed && (
     <RetrySync.Provider value={sync}>
@@ -233,19 +236,32 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             <div className="flex items-center">
               <HelpButton />
               {data && api.owner && phone.installed && (
-                <PhoneControls data={data} paused={!!active} refresh={refresh} />
+                <PhoneControls
+                  data={data}
+                  paused={!!active}
+                  refresh={refresh}
+                  remote={remote.controls}
+                />
               )}
               {data && !phone.installed && 'Notification' in window && (
                 <button
                   className="icon-btn"
                   aria-label="Browser reminders"
-                  aria-pressed={feed.notifications}
+                  aria-pressed={remote.controls ? undefined : feed.notifications}
                   title={
-                    feed.notifications ? 'Turn browser reminders off' : 'Turn browser reminders on'
+                    remote.controls
+                      ? 'Browser reminders'
+                      : feed.notifications
+                        ? 'Turn browser reminders off'
+                        : 'Turn browser reminders on'
                   }
-                  onClick={feed.toggleNotifications}
+                  onClick={remote.controls ? () => browserOpen(true) : feed.toggleNotifications}
                 >
-                  {feed.notifications ? <BellRing size={19} /> : <Bell size={19} />}
+                  {feed.notifications || remote.enabled ? (
+                    <BellRing size={19} />
+                  ) : (
+                    <Bell size={19} />
+                  )}
                 </button>
               )}
               <button
@@ -403,8 +419,24 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               )}
             </main>
           </Writes.Provider>
+          {browserSettings && remote.controls && (
+            <Sheet title="Browser reminders" onClose={() => browserOpen(false)}>
+              <div className="form-stack">
+                <h3>While a tab is open</h3>
+                <p>
+                  Show a discreet reminder if this tab is in the background. Remote updates take
+                  priority if both are on.
+                </p>
+                <button type="button" className="secondary" onClick={feed.toggleNotifications}>
+                  {feed.notifications ? 'Turn off tab reminders' : 'Allow tab reminders'}
+                </button>
+                {feed.message && <p role="status">{feed.message}</p>}
+                {remote.controls}
+              </div>
+            </Sheet>
+          )}
           <div aria-live="polite" aria-atomic="true" className="toast-region">
-            {!active && (feed.message || feed.reminder) && (
+            {!active && !browserSettings && (remote.opening || feed.message || feed.reminder) && (
               <motion.div
                 className="toast"
                 initial={reduced ? false : { y: -8, opacity: 0 }}
@@ -412,8 +444,8 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 transition={spring}
               >
                 <BellRing size={20} />
-                {feed.message ? (
-                  <p>{feed.message}</p>
+                {remote.opening || feed.message ? (
+                  <p>{remote.opening || feed.message}</p>
                 ) : (
                   <button
                     onClick={() => {
@@ -428,7 +460,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <button
                   className="icon-btn"
                   aria-label="Dismiss notification"
-                  onClick={feed.dismiss}
+                  onClick={remote.opening ? remote.dismiss : feed.dismiss}
                 >
                   <X size={18} />
                 </button>

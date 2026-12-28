@@ -21,11 +21,14 @@ export function useRealtimeEvents(
   refresh: () => Promise<void>,
   pauseReminders: boolean,
   warn: (s: Safety) => void,
+  remote = false,
 ) {
   const api = useApi();
   const preference = api.owner?.deviceId ?? profileId;
   const latest = useRef(warn);
   latest.current = warn;
+  const pushing = useRef(remote);
+  pushing.current = remote;
   const paused = useRef(pauseReminders);
   useEffect(() => {
     paused.current = pauseReminders;
@@ -68,7 +71,7 @@ export function useRealtimeEvents(
         }
         if (data.type === 'reminder_due' && !paused.current) {
           setReminder(data.reminder);
-          if (document.hidden && enabled(preference!)) {
+          if (!pushing.current && document.hidden && enabled(preference!)) {
             try {
               new Notification('HerSpace', {
                 body: 'You have a reminder.',

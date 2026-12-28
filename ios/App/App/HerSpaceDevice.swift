@@ -3,6 +3,7 @@ import Capacitor
 import Security
 import UIKit
 import WebKit
+import UserNotifications
 
 struct ProtectedSession {
     var account = "session"
@@ -46,10 +47,16 @@ struct ProtectedSession {
 }
 
 @objc(HerSpaceDevice)
-public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
+public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
+    static weak var current: HerSpaceDevice?
+    private var registrationRequest: CAPPluginCall?
+    private var lastOpening: String?
+
     public let identifier = "HerSpaceDevice"
     public let jsName = "HerSpaceDevice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "remoteAddress", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopRemote", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "voiceReady", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "privacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
@@ -70,6 +77,12 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
     private let file = DraftFile()
 
     public override func load() {
+        Self.current = self
+        bridge?.notificationRouter.pushNotificationHandler = self
+        if let response = SceneDelegate.pendingUpdate {
+            SceneDelegate.pendingUpdate = nil
+            didReceive(response: response)
+        }
         let center = NotificationCenter.default
         guardScreen.onChange = { [weak self] in self?.notifyListeners("privacyChanged", data: [:]) }
         center.addObserver(self, selector: #selector(cover), name: UIScene.willDeactivateNotification, object: nil)
@@ -81,6 +94,70 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         center.addObserver(self, selector: #selector(stopInput), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
         center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc func remoteAddress(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.guardScreen.readable, self.registrationRequest == nil else {
+                return call.reject("Unlock and try again.")
+            }
+            self.registrationRequest = call
+            UIApplication.shared.registerForRemoteNotifications()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak call] in
+                guard let self, let call, self.registrationRequest === call else { return }
+                self.registrationRequest = nil
+                call.reject("Device registration could not be confirmed.")
+            }
+        }
+    }
+
+    func registration(_ data: Data?) {
+        guard let call = registrationRequest else {
+            if data != nil { notifyListeners("remoteUpdate", data: ["event": "changed"]) }
+            return
+        }
+        registrationRequest = nil
+        guard guardScreen.readable, let data, !data.isEmpty else {
+            return call.reject("Apple notification registration is unavailable.")
+        }
+        call.resolve(["address": data.map { String(format: "%02x", $0) }.joined()])
+    }
+
+    @objc func stopRemote(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.registrationRequest?.reject("Registration canceled.")
+            self.registrationRequest = nil
+            UIApplication.shared.unregisterForRemoteNotifications()
+            let center = UNUserNotificationCenter.current()
+            center.getDeliveredNotifications { entries in
+                let ids = entries.filter { $0.request.trigger is UNPushNotificationTrigger }.map { $0.request.identifier }
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+                call.resolve()
+            }
+        }
+    }
+
+    private func report(_ notification: UNNotification, opened: Bool) {
+        guard let value = notification.request.content.userInfo["reference"] as? String,
+              UUID(uuidString: value)?.uuidString.lowercased() == value else { return }
+        DispatchQueue.main.async {
+            if opened {
+                if self.lastOpening == value { return }
+                self.lastOpening = value
+            }
+            self.notifyListeners("remoteUpdate", data: ["reference": value, "event": opened ? "opened" : "observed"], retainUntilConsumed: true)
+        }
+    }
+
+    public func willPresent(notification: UNNotification) -> UNNotificationPresentationOptions {
+        report(notification, opened: false)
+        return []
+    }
+
+    public func didReceive(response: UNNotificationResponse) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            report(response.notification, opened: true)
+        }
     }
 
     @objc private func clockChanged(_ note: Notification) {
@@ -229,7 +306,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
                 try file.write(nil)
                 UserDefaults.standard.set(true, forKey: "installed")
             }
-            var result: JSObject = ["origin": getConfig().getString("origin") ?? "",
+            var result: JSObject = ["remote": true, "origin": getConfig().getString("origin") ?? "",
                                     "linkOrigin": getConfig().getString("linkOrigin") ?? "",
                                     "approved": getConfig().getString("approved") ?? ""]
             #if DEBUG

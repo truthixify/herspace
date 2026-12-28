@@ -101,16 +101,17 @@ export async function browserService(t, service, standalone = false, isolatedAud
   front.listen(0, '127.0.0.1');
   await once(front, 'listening');
   const local = '127.0.0.1:' + front.address().port;
+  const publicKey = new X509Certificate(readFileSync(cert)).publicKey.export({
+    type: 'spki',
+    format: 'der',
+  });
+  const pin = createHash('sha256').update(publicKey).digest('base64');
   if (standalone) {
     t.after(async () => {
       front.closeAllConnections();
       await new Promise((resolve) => front.close(resolve));
     });
-    const publicKey = new X509Certificate(readFileSync(cert)).publicKey.export({
-      type: 'spki',
-      format: 'der',
-    });
-    const pin = createHash('sha256').update(publicKey).digest('base64');
+
     return {
       ...service,
       calls,
@@ -124,6 +125,7 @@ export async function browserService(t, service, standalone = false, isolatedAud
     channel: 'chrome',
     args: [
       '--no-proxy-server',
+      '--ignore-certificate-errors-spki-list=' + pin,
       ...(isolatedAudio
         ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
         : []),

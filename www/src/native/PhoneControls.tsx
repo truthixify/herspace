@@ -10,9 +10,11 @@ export function PhoneControls({
   data,
   paused,
   refresh,
+  remote,
 }: {
   data: State;
   paused: boolean;
+  remote?: React.ReactNode;
   refresh: () => Promise<void>;
 }) {
   const api = useApi();
@@ -183,8 +185,8 @@ export function PhoneControls({
           <div className="form-stack">
             <h3>Discreet reminders</h3>
             <p>
-              Alerts say “You have a reminder.” Known reminders can appear with the app closed. New
-              changes arrive the next time you connect. Your phone may delay alerts.
+              Alerts say “You have a reminder.” Known reminders can appear with the app closed.
+              Changes to this schedule need a connection. Your phone may delay alerts.
             </p>
             <p role="status" className="access-note">
               {message}
@@ -231,6 +233,7 @@ export function PhoneControls({
                 </button>
               </>
             )}
+            {remote}
             <h3>Gentle taps</h3>
             <p>
               Feel a cue when you save, record, breathe along or see an urgent alert. System

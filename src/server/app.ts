@@ -1,3 +1,4 @@
+import { personalDelivery } from '../personal/delivery.js';
 import { coverageFor, deviceCapacity } from '../domain/reminder-plan.js';
 import { patterns, decidePattern } from './patterns.js';
 import { openNotice, readNotice } from '../storage/notices.js';
@@ -249,6 +250,16 @@ export function createApp(options: Options) {
       (searchParams.has('now') || searchParams.has('clock') || searchParams.has('simulate'))
     )
       throw new HTTPError(422, 'Unsupported request parameters.');
+    if (gate?.control && gate.active?.() && key === 'POST /internal/delivery' && req.url === path) {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      const query = await jsonBody(req);
+      if (typeof proof !== 'string' || !gate.active())
+        throw new HTTPError(403, 'Delivery unavailable.');
+      res.setHeader('x-herspace-response', sha(proof));
+      const prepared = tick('owner');
+      return sendJson(res, personalDelivery(store, clock(), query, prepared.length));
+    }
     if (rights && gate?.control && key === 'POST /internal/rights' && req.url === path) {
       await gate.control(req);
       const proof = req.headers[delegationField];

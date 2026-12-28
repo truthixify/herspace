@@ -51,6 +51,17 @@ export default defineConfig(({ command, mode }) => {
       emptyOutDir: true,
       assetsDir: site ? 'site-assets' : 'assets',
       target: ['safari16', 'chrome111', 'firefox114'],
+      ...(!development && !site
+        ? {
+            rolldownOptions: {
+              input: { index: 'index.html', push: 'src/push-worker.js' },
+              output: {
+                entryFileNames: (entry: { name: string }) =>
+                  entry.name === 'push' ? 'app/push.js' : 'assets/[name]-[hash].js',
+              },
+            },
+          }
+        : {}),
     },
   };
 });

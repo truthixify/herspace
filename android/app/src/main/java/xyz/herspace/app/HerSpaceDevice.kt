@@ -117,6 +117,8 @@ class HerSpaceDevice : Plugin() {
     }
 
     override fun load() {
+        RemoteDelivery.signal = { data -> notifyListeners("remoteUpdate", data, true) }
+        RemoteDelivery.opened(activity.intent)
         devices = routing()
         audio.registerAudioDeviceCallback(routes, main)
         if (Build.VERSION.SDK_INT >= 31) {
@@ -133,7 +135,29 @@ class HerSpaceDevice : Plugin() {
         ContextCompat.registerReceiver(context, changes, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    override fun handleOnNewIntent(intent: Intent) = RemoteDelivery.opened(intent)
+
+    @PluginMethod
+    fun remoteAddress(call: PluginCall) = activity.runOnUiThread {
+        try {
+            RemoteDelivery.register(context, call) { guard.readable }
+        } catch (_: Exception) {
+            call.reject("Registration could not be confirmed.")
+        }
+    }
+
+    @PluginMethod
+    fun stopRemote(call: PluginCall) = activity.runOnUiThread {
+        try {
+            RemoteDelivery.stop(context)
+            call.resolve()
+        } catch (_: Exception) {
+            call.reject("Could not remove system registration.")
+        }
+    }
+
     override fun handleOnDestroy() {
+        RemoteDelivery.signal = null
         guard.cancel()
         audio.unregisterAudioDeviceCallback(routes)
         unsubscribe?.invoke()
@@ -187,6 +211,7 @@ class HerSpaceDevice : Plugin() {
         if (!guard.readable) return@runOnUiThread call.reject("Unlock this phone first.")
         try {
             val result = JSObject().put("debug", BuildConfig.DEBUG)
+                .put("remote", BuildConfig.REMOTE_DELIVERY)
                 .put("origin", config.getString("origin", ""))
                 .put("linkOrigin", config.getString("linkOrigin", ""))
                 .put("approved", config.getString("approved", ""))

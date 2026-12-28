@@ -5,6 +5,7 @@ type Platform = 'web' | 'ios' | 'android';
 type Device = { scope: string; deviceId: string; expiresAt: string };
 type Grant = Device & { token: string; origin: string; recovery?: string };
 type Installation = {
+  remote?: boolean;
   debug: boolean;
   origin: string;
   linkOrigin?: string;
@@ -20,7 +21,14 @@ export type PrivacyState = {
   generation: number;
   checkSession: boolean;
 };
+export type RemoteEvent = { event: 'observed' | 'opened' | 'changed'; reference?: string };
 interface NativeDevice {
+  remoteAddress(): Promise<{ address?: string; muted?: boolean }>;
+  stopRemote(): Promise<void>;
+  addListener(
+    event: 'remoteUpdate',
+    listener: (event: RemoteEvent) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
   privacy(): Promise<PrivacyState>;
   authenticate(options: { delay?: number }): Promise<PrivacyState>;
   uncover(options: { generation: number; privateView: boolean }): Promise<{ shown: boolean }>;
@@ -127,6 +135,7 @@ export class PhoneTransport {
   }
   private version = 0;
   suspended = false;
+  remoteAvailable = false;
   private approved: string[] = [];
   private base = '';
   private cleanup?: Promise<void>;
@@ -158,6 +167,7 @@ export class PhoneTransport {
       .open()
       .then(async (device) => {
         const endpoint = verifiedOrigin(device);
+        this.remoteAvailable = device.remote === true;
         this.links = device.linkOrigin
           ? verifiedOrigin({ debug: false, origin: device.linkOrigin })
           : '';

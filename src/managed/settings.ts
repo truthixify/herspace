@@ -1,3 +1,4 @@
+import { pushSecret } from '../push/target.js';
 import { signingKey } from './sign.js';
 import { authorityId, organization, pinnedImage } from '../provisioning/destination.js';
 import { readOffer, type Offer } from '../provisioning/ledger.js';
@@ -78,7 +79,11 @@ export function routingSettings(env: NodeJS.ProcessEnv) {
   };
 }
 export type RoutingSettings = NonNullable<ReturnType<typeof routingSettings>>;
-export type Settings = z.infer<typeof settings> & { offer?: Offer; routes?: RoutingSettings };
+export type Settings = z.infer<typeof settings> & {
+  offer?: Offer;
+  routes?: RoutingSettings;
+  pushKey?: Buffer;
+};
 export function managedSettings(env: NodeJS.ProcessEnv): Settings {
   const parsed = settings.safeParse(env);
   if (!parsed.success)
@@ -121,5 +126,7 @@ export function managedSettings(env: NodeJS.ProcessEnv): Settings {
   const offer = readOffer(env);
   const routes = routingSettings(env);
   if (offer && !routes) throw new Error('Configure private routing before opening enrollment.');
-  return { ...c, offer, routes };
+  const pushKey = pushSecret(env);
+  if (pushKey && !routes) throw new Error('Configure private routing for device delivery.');
+  return { ...c, offer, routes, ...(pushKey ? { pushKey } : {}) };
 }

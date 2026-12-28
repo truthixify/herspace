@@ -60,6 +60,7 @@ export async function changeOption(key: Option, on: boolean) {
 export async function stopDelivery() {
   await Promise.all([
     delivery.reset(),
+    ...(phone.installed ? [nativeDevice.stopRemote().catch(() => undefined)] : []),
     Preferences.remove({ key: 'phoneReminders' }),
     Preferences.remove({ key: 'phoneTaps' }),
   ]);

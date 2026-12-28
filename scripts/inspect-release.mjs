@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const paths = {
+  dispatcher: 'dist/release/dispatcher',
   provisioner: 'dist/release/provisioner',
   access: 'dist/release/access',
   site: 'dist/release/site',
@@ -112,7 +113,16 @@ function inspect(surface) {
   if (name !== 'provisioner')
     assert.doesNotMatch(source, /SPRITES_PROVISION_TOKEN|HERSPACE_IMAGE_AUTH/);
   else assert.ok(modules.includes('src/provisioning/fly.ts'));
-  if (name === 'access') {
+  if (name !== 'dispatcher') {
+    assert.doesNotMatch(source, /HERSPACE_(?:APNS_KEY_FILE|VAPID_KEY_FILE|FCM_ACCOUNT_FILE)/);
+    assert.ok(!modules.includes('src/push/config.ts'));
+  }
+  if (name === 'dispatcher') {
+    for (const module of ['apple', 'firebase', 'browser', 'worker', 'config'])
+      assert.ok(modules.includes('src/push/' + module + '.ts'));
+    assert.ok(!modules.includes('src/managed/server.ts'));
+    assert.ok(!modules.includes('src/personal/owner.ts'));
+  } else if (name === 'access') {
     for (const path of [
       'POST /api/identity/start',
       'GET /api/identity/callback',

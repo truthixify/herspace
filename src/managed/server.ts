@@ -1,3 +1,5 @@
+import { manageDelivery } from './delivery.js';
+import { createDeliveryTables, pruneDelivery } from '../push/registry.js';
 import { boxRoute } from './box.js';
 import { receiveAudit } from './audit-stream.js';
 import { ManagedRights } from './rights.js';
@@ -49,6 +51,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
     attempts = new Attempts(db, c, provider);
     ledger = new AllocationLedger(db, c.offer);
     accounts = new DeviceAccess(ledger, attempts, provider, c.routes);
+    createDeliveryTables(db);
     routes = new PersonalRoutes(accounts);
     sessions = new DeviceSessions(accounts, routes);
     rights = new ManagedRights(accounts, sessions, routes);
@@ -59,6 +62,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
   const prune = () => {
     attempts.expire();
     sessions.prune();
+    pruneDelivery(db);
     void rights.reconcile().catch(() => {
       console.error('Closure confirmation needs review.');
     });
@@ -90,6 +94,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         const personal =
           path === '/app' ||
           path === '/app/return' ||
+          path === '/app/push.js' ||
           path === '/app/' ||
           path.startsWith('/assets/');
         if (
@@ -107,6 +112,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
           !['/site-assets/', '/fonts/', '/download/', '/images/'].some((p) => path.startsWith(p))
         )
           throw new HTTPError(404, 'Page unavailable.');
+        if (path === '/app/push.js') res.setHeader('Service-Worker-Allowed', '/app');
         return await serveWeb(
           resolve(personal ? 'www/dist' : 'dist/release/site'),
           path,
@@ -166,6 +172,19 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
           return sendJson(res, await sessions.refresh(req, res, client));
         if (key === 'POST /api/session/logout')
           return sendJson(res, await sessions.remove(req, res, client));
+        const delivery = path.match(/^\/api\/devices\/([0-9a-f-]{36})\/delivery$/);
+        if (delivery)
+          return sendJson(
+            res,
+            await manageDelivery(
+              req,
+              await accounts.authorize(req, client),
+              db,
+              c.pushKey,
+              delivery[1]!,
+              c.routes,
+            ),
+          );
         const remove = path.match(/^\/api\/devices\/([0-9a-f-]{36})$/);
         if (req.method === 'DELETE' && remove)
           return sendJson(res, await sessions.remove(req, res, client, remove[1]!));
@@ -222,6 +241,8 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
 }
 if (import.meta.main) {
   try {
+    if (Object.keys(process.env).some((k) => /^HERSPACE_(?:APNS|VAPID|FCM)_/.test(k)))
+      throw new Error('Keep private notification credentials in the dispatcher.');
     const settings = managedSettings(process.env);
     const server = managedServer(settings);
     server.on('error', () => {

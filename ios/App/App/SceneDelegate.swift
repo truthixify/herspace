@@ -1,6 +1,16 @@
 import UIKit
+import UserNotifications
 
-// Deliberately empty. SwiftUI owns the window, and a scene delegate that implements
-// scene(_:openURLContexts:) would take URL delivery away from App.swift's .onOpenURL.
-// This exists so per-scene UIKit APIs that SwiftUI does not surface have somewhere to go.
-class SceneDelegate: UIResponder, UIWindowSceneDelegate {}
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    static var pendingUpdate: UNNotificationResponse?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let response = connectionOptions.notificationResponse,
+              response.notification.request.trigger is UNPushNotificationTrigger else { return }
+        if let bridge = HerSpaceDevice.current {
+            bridge.didReceive(response: response)
+        } else {
+            Self.pendingUpdate = response
+        }
+    }
+}

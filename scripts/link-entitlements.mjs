@@ -21,7 +21,7 @@ const target = 'ios/App/App/Access.entitlements';
 const plist =
   '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>' +
   domain +
-  '</dict></plist>\n';
+  '<key>aps-environment</key><string>production</string></dict></plist>\n';
 if (process.argv.includes('--check'))
   assert.equal(
     readFileSync(target, 'utf8'),

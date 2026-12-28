@@ -9,13 +9,36 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 def bundled = file('src/main/assets/capacitor.config.json')
 def linkOrigin = bundled.exists() ? new groovy.json.JsonSlurper().parse(bundled)?.plugins?.HerSpaceDevice?.linkOrigin : null
+def messagingFile = System.getenv('HERSPACE_FIREBASE_ANDROID_FILE')
+def messaging = null
+if (messagingFile) {
+    def source = new File(messagingFile)
+    if (!source.isAbsolute() || !source.isFile() || source.length() > 65536) {
+        throw new GradleException('Check the Firebase Android client file.')
+    }
+    def config = new groovy.json.JsonSlurper().parse(source)
+    def clients = config.client?.findAll { it.client_info?.android_client_info?.package_name == 'xyz.herspace.app' }
+    if (clients?.size() != 1 || config.private_key || config.type == 'service_account') {
+        throw new GradleException('Use the Android client configuration for xyz.herspace.app.')
+    }
+    def client = clients[0]
+    messaging = [google_app_id: client.client_info.mobilesdk_app_id,
+        gcm_defaultSenderId: config.project_info?.project_number,
+        project_id: config.project_info?.project_id,
+        google_api_key: client.api_key?.getAt(0)?.current_key]
+    if (!messaging.values().every { it instanceof String && it ==~ /[A-Za-z0-9_:-]{3,160}/ } ||
+            !(messaging.gcm_defaultSenderId ==~ /[0-9]+/) ||
+            !messaging.google_app_id.startsWith('1:' + messaging.gcm_defaultSenderId + ':android:')) {
+        throw new GradleException('Check the Firebase Android app and project identifiers.')
+    }
+}
 android {
     if (linkOrigin) {
         sourceSets.release.manifest.srcFile 'src/release/LinkedManifest.xml'
         buildTypes.release.manifestPlaceholders = [herSpaceLinks: new URI(linkOrigin).host]
     }
     namespace = "xyz.herspace.app"
-    buildFeatures { buildConfig = true }
+    buildFeatures { buildConfig = true; resValues = true }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "xyz.herspace.app"
@@ -32,9 +55,12 @@ android {
     }
     buildTypes {
         debug {
+            buildConfigField "boolean", "REMOTE_DELIVERY", "false"
             applicationIdSuffix project.hasProperty('developmentClient') ? ".development" : ".debug"
         }
         release {
+            buildConfigField "boolean", "REMOTE_DELIVERY", messaging ? "true" : "false"
+            messaging?.each { name, value -> resValue "string", name, value }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -42,6 +68,7 @@ android {
 }
 
 dependencies {
+    implementation "com.google.firebase:firebase-messaging:26.0.3"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

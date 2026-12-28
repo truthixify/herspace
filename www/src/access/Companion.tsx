@@ -1,3 +1,4 @@
+import { stopBrowserUpdates } from '../native/remote';
 import { urgentHelp } from '../../../src/domain/safety-rules';
 import { Drafts, prepareWrites } from '../native/drafts';
 import type { DraftQueue } from '../native/queue';
@@ -79,6 +80,7 @@ function Private({
   const clear = useCallback(
     (notice: string, receipt?: ReceiptLink, preserve = false) => {
       if (phone.installed && phone.paired) void phone.forget(device, preserve).catch(() => {});
+      if (!phone.installed) void stopBrowserUpdates(device.deviceId).catch(() => undefined);
       saveSetting('herspace-notice-' + device.deviceId, null, true);
       saveSetting('herspace-reminders-' + device.deviceId, null);
       leave(notice, receipt);

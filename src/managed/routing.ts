@@ -1,3 +1,4 @@
+import { invalidateDelivery } from '../push/registry.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { scopeReceipt, stamp } from '../connectors/assignment.js';
 import { ownerSchema } from '../storage/version.js';
@@ -132,9 +133,12 @@ export async function dispatch(
     (response.headers.has('content-encoding') &&
       response.headers.get('content-encoding') !== 'identity') ||
     ((typeof role !== 'string' ||
-      ['/internal/rights', '/internal/connections', '/internal/audit-receipt'].includes(
-        target.path,
-      )) &&
+      [
+        '/internal/rights',
+        '/internal/connections',
+        '/internal/audit-receipt',
+        '/internal/delivery',
+      ].includes(target.path)) &&
       response.headers.get(proofResponse) !== sha(signed))
   ) {
     await response.body?.cancel().catch(() => undefined);
@@ -417,6 +421,7 @@ export class PersonalRoutes {
         principal.elevation = { purpose, operation };
       }
       grant.check();
+      if (method !== 'GET') invalidateDelivery(this.accounts.ledger.db, grant.device.environment);
       const reply = await dispatch(
         config,
         grant.allocation,
@@ -434,6 +439,7 @@ export class PersonalRoutes {
       if (error instanceof HTTPError || error instanceof z.ZodError) throw error;
       throw unavailable();
     } finally {
+      if (method !== 'GET') invalidateDelivery(this.accounts.ledger.db, grant.device.environment);
       clearInterval(timer);
       clearInterval(renewal);
       bytes?.fill(0);

@@ -42,6 +42,7 @@ export function validateDistribution({ team, uuid, expires, entitlements, restri
     !restricted &&
       entitlements['application-identifier'] === team + '.' + appId &&
       entitlements['get-task-allow'] === false &&
+      entitlements['aps-environment'] === 'production' &&
       entitlements['beta-reports-active'] === true,
     'Use an App Store Connect profile for xyz.herspace.app with TestFlight enabled and debugging off.',
   );
@@ -137,6 +138,7 @@ export function verifyIOSApp(app, release, signer, scratch) {
     grants['application-identifier'] === signer.team + '.' + appId &&
       grants['com.apple.developer.team-identifier'] === signer.team &&
       grants['get-task-allow'] === false &&
+      grants['aps-environment'] === 'production' &&
       grants['beta-reports-active'] === true,
     'The iOS signed entitlements do not match the intended TestFlight channel.',
   );

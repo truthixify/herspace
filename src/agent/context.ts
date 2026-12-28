@@ -87,24 +87,7 @@ export type CompanionContext = ReturnType<typeof contextFor>;
 export function dashboard(store: Store, profile: Profile, now: Date, device = '') {
   const scope = { profile_id: profile.id };
   const context = contextFor(store, profile, now);
-  const reminders = store.reminders
-    .list({ ...scope, status: 'delivered' })
-    .filter(
-      (r) =>
-        !context.safetyNotice &&
-        context.remindersEnabled &&
-        now.getTime() < actionableUntil(store.profiles.connection(), profile.id, r.id, r.due_at) &&
-        (r.kind === 'appointment_prep'
-          ? r.id.startsWith(profile.id + visitPrefix)
-            ? !!liveVisit(store.profiles.connection(), profile.id, r.id, now.toISOString())
-            : !!context.pregnancy?.milestone
-          : r.kind === 'prenatal_vitamin'
-            ? context.prenatalEnabled
-            : r.kind === 'period_upcoming'
-              ? !!context.cycle &&
-                r.id === profile.id + ':period_upcoming:' + context.cycle.nextPeriodDate
-              : true),
-    );
+  const reminders = liveReminders(store, profile, now, context);
   const reminderVisits: Record<string, string> = {};
   for (const r of reminders) {
     const visit = liveVisit(store.profiles.connection(), profile.id, r.id, now.toISOString());
@@ -157,4 +140,34 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
         }
       : null;
   return { ...context, activeCare, reminders, reminderVisits, conversations, sourceDates };
+}
+
+export function liveReminders(
+  store: Store,
+  profile: Profile,
+  now: Date,
+  context: Pick<
+    CompanionContext,
+    'safetyNotice' | 'remindersEnabled' | 'pregnancy' | 'prenatalEnabled' | 'cycle'
+  >,
+) {
+  const scope = { profile_id: profile.id };
+  return store.reminders
+    .list({ ...scope, status: 'delivered' })
+    .filter(
+      (r) =>
+        !context.safetyNotice &&
+        context.remindersEnabled &&
+        now.getTime() < actionableUntil(store.profiles.connection(), profile.id, r.id, r.due_at) &&
+        (r.kind === 'appointment_prep'
+          ? r.id.startsWith(profile.id + visitPrefix)
+            ? !!liveVisit(store.profiles.connection(), profile.id, r.id, now.toISOString())
+            : !!context.pregnancy?.milestone
+          : r.kind === 'prenatal_vitamin'
+            ? context.prenatalEnabled
+            : r.kind === 'period_upcoming'
+              ? !!context.cycle &&
+                r.id === profile.id + ':period_upcoming:' + context.cycle.nextPeriodDate
+              : true),
+    );
 }

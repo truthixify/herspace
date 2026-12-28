@@ -15,7 +15,7 @@ export function connectorIds(config: Config) {
 }
 
 const sensitive =
-  /^(?:BOX|DEEPGRAM|PINECONE|OPENAI|ANTHROPIC|OPENROUTER|GEMINI|WORKOS|LLM)_|(?:^|_)(?:API_KEY|TOKEN|SECRET|PRIVATE_KEY|PASSWORD)$/i;
+  /^(?:HERSPACE_(?:PUSH|APNS|FCM|VAPID)|BOX|DEEPGRAM|PINECONE|OPENAI|ANTHROPIC|OPENROUTER|GEMINI|WORKOS|LLM)_|(?:^|_)(?:API_KEY|TOKEN|SECRET|PRIVATE_KEY|PASSWORD)$/i;
 
 export function auditSpriteEnvironment(
   env: NodeJS.ProcessEnv = process.env,
