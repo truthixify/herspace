@@ -1,6 +1,6 @@
 # HerSpace on iPhone and Android
 
-The Swift and Kotlin projects bundle the React companion as `xyz.herspace.app`. They launch without a website URL. A first installation shows setup with urgent help available locally. A returning phone verifies the saved device session before requesting the owner's records. A failed check gives a retry and keeps urgent help accessible.
+The Swift and Kotlin projects bundle the React companion as `xyz.herspace.app`. They launch without a website URL. The personal build keeps enrollment closed until the managed service is available. Urgent help remains available locally. A returning phone verifies the saved device session before requesting the owner's records. A failed check gives a retry and keeps urgent help accessible.
 
 ## Build a local copy
 
@@ -12,31 +12,36 @@ Use Node 24+, npm and Make. The root lockfile pins Capacitor CLI, core, Android 
 ```sh
 make setup
 make mobile-sync
-make mobile-preview
 ```
 
-Sync builds `www/dist`, updates both native projects, and compares their asset trees with the original bundle, excluding Capacitor's Cordova shims. Keep the preview process running while testing. Its local API is `http://127.0.0.1:8096` with separate fictional records in `data/mobile.db-access/`. Choose a test identity, use fictional details only, and select **Skip for now** to open Today. The service makes no provider calls.
+Sync builds the personal client, checks its emitted files, updates both native projects and verifies each copy. The website and local identity adapter have separate build targets. Each release build checks the asset inventory before packaging. A development sync cannot be signed as a release. Use `make mobile-sync` to restore the personal assets.
+
+For local development only, run `make mobile-preview` in a separate shell. The service uses loopback and separate fictional records. Use only invented information. The development bundle ID on both platforms is `xyz.herspace.app.development`. The production app ID is `xyz.herspace.app`. Development builds do not connect to deployed services.
 
 ### Android emulator
 
 In a second shell select your dedicated test emulator from `adb devices`. Set `ANDROID_SERIAL` to its serial. The debug network policy permits cleartext to the device loopback only. The reverse mapping connects that address to your computer.
 
 ```sh
-make android-debug
+make android-development
 adb -s "${ANDROID_SERIAL:?}" reverse tcp:8096 tcp:8096
 adb -s "$ANDROID_SERIAL" install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb -s "$ANDROID_SERIAL" shell am start -n xyz.herspace.app/.MainActivity
+adb -s "$ANDROID_SERIAL" shell am start -n xyz.herspace.app.development/xyz.herspace.app.MainActivity
 ```
+
+For the personal client in a local debug APK, run `make android-debug`. Its ID is `xyz.herspace.app.debug`. It contains no development sign-in.
 
 ### iPhone simulator
 
 Use `xcrun simctl list devices available` and set `IOS_SIMULATOR_ID` to a booted test iPhone. The simulator target uses local ad hoc signing for Keychain access. Disabling signing can prevent the simulator from creating the device session.
 
 ```sh
-make ios-simulator
+make ios-simulator-development
 xcrun simctl install "${IOS_SIMULATOR_ID:?}" ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app
-xcrun simctl launch "$IOS_SIMULATOR_ID" xyz.herspace.app
+xcrun simctl launch "$IOS_SIMULATOR_ID" xyz.herspace.app.development
 ```
+
+For the personal client run `make ios-simulator` and select `Release-iphonesimulator/App.app`. The simulator build does not qualify as a signed iPhone or iPad distribution build.
 
 On a dedicated signed-out simulator, `make ios-simulator-test` pairs the fictional June account, opens Today, terminates and relaunches the app, checks restoration and signs out. Run with the preview service active.
 

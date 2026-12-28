@@ -70,7 +70,7 @@ export class BoxVaultClient {
     private gateway: SpritesConnectorClient,
     sample: 'lab' | 'ultrasound' = 'lab',
   ) {
-    if (gateway.preview) this.local = new PreviewBox(sample);
+    if (globalThis.__HERSPACE_DEV__ && gateway.preview) this.local = new PreviewBox(sample);
   }
   private async items(folderId: string) {
     const entries: Item[] = [];
@@ -84,7 +84,7 @@ export class BoxVaultClient {
           provider: 'box',
           path,
           method: 'GET',
-          preview: () => this.local!.list(folderId),
+          ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.list(folderId) } : {}),
         }),
       );
       const page = z
@@ -135,7 +135,7 @@ export class BoxVaultClient {
         provider: 'box',
         method: 'GET',
         path: `/2.0/files/${boxId(fileId)}/content`,
-        preview: () => this.local!.download(fileId),
+        ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.download(fileId) } : {}),
       }),
     );
     const error = new FileLimitError('Box downloads cannot exceed 64 MiB.');
@@ -188,7 +188,7 @@ export class BoxVaultClient {
         path: '/api/2.0/files/content',
         body,
         headers: { 'content-type': encoded.headers.get('content-type')! },
-        preview: () => this.local!.upload(input),
+        ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.upload(input) } : {}),
       }),
     );
     return z.object({ entries: z.array(item).min(1) }).parse(await response.json()).entries[0]!;
@@ -200,18 +200,21 @@ export class BoxVaultClient {
       provider: 'box',
       method: 'DELETE',
       path: '/2.0/files/0',
-      preview: () => new Response(null, { status: 403 }),
+      ...(globalThis.__HERSPACE_DEV__
+        ? { preview: () => new Response(null, { status: 403 }) }
+        : {}),
     });
     const blocked = response.status === 403 || response.status === 405;
     return {
       blocked,
       status: response.status,
       verified: blocked && !this.gateway.preview,
-      outcome: this.gateway.preview
-        ? 'preview_mock'
-        : blocked
-          ? 'blocked_by_gateway'
-          : 'unconfirmed',
+      outcome:
+        globalThis.__HERSPACE_DEV__ && this.gateway.preview
+          ? 'preview_mock'
+          : blocked
+            ? 'blocked_by_gateway'
+            : 'unconfirmed',
     };
   }
 }

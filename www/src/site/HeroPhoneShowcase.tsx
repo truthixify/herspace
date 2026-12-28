@@ -25,13 +25,14 @@ const scenes = [
   {
     name: 'Cycle',
     icon: Flower2,
-    label: 'Day 2 of Amara’s cycle. Menstrual phase. She logged cramps and a calm mood.',
+    label: __HERSPACE_DEV__
+      ? 'Day 2 of the cycle.'
+      : 'An example of the cycle ring and daily check-in.',
   },
   {
     name: 'Friend',
     icon: AudioLines,
-    label:
-      'Amara asks about last month’s cramps. Friend reminds her she recorded less pain after a warm compress.',
+    label: 'An example of looking back at past notes about cramps.',
   },
   {
     name: 'Care',
@@ -41,7 +42,9 @@ const scenes = [
   {
     name: 'Pregnancy',
     icon: Sprout,
-    label: 'Week 18, the second trimester. Nadia is collecting questions for a visit.',
+    label: __HERSPACE_DEV__
+      ? 'Week 18 of pregnancy.'
+      : 'An example of the pregnancy ring and questions for a visit.',
   },
 ];
 function Day({ pregnancy }: { pregnancy: boolean }) {
@@ -57,9 +60,9 @@ function Day({ pregnancy }: { pregnancy: boolean }) {
   return (
     <>
       <div className="scene-greeting">
-        Good morning,
+        Good
         <br />
-        <i>{pregnancy ? 'Nadia' : 'Amara'}.</i>
+        <i>morning.</i>
       </div>
       <div className="scene-ring">
         <svg viewBox="0 0 212 212" fill="none">
@@ -99,14 +102,16 @@ function Day({ pregnancy }: { pregnancy: boolean }) {
           />
         </svg>
         {pregnancy ? <Sprout size={20} /> : <Droplet size={19} />}
-        <strong>{pregnancy ? 'Week 18' : 'Day 2'}</strong>
-        <span>{pregnancy ? 'Second trimester' : 'Menstrual phase'}</span>
+        <strong>
+          {__HERSPACE_DEV__ ? (pregnancy ? 'Week 18' : 'Day 2') : pregnancy ? 'Weeks' : 'Cycle'}
+        </strong>
+        <span>{pregnancy ? 'Your trimester' : 'Your phases'}</span>
       </div>
       <div className="scene-entry">
         {pregnancy ? <Leaf size={20} /> : <Smile size={21} />}
         <div>
           <b>{pregnancy ? 'My next visit' : 'Today’s check-in'}</b>
-          <span>{pregnancy ? '2 questions saved' : 'Calm · Mild cramps'}</span>
+          <span>{pregnancy ? 'Plan my questions' : 'Mood · Symptoms'}</span>
         </div>
         <CirclePlus size={16} />
       </div>
@@ -129,10 +134,10 @@ function Friend() {
           />
         ))}
       </div>
-      <div className="scene-question">What helped my cramps last month?</div>
-      <div className="scene-answer">You wrote that your pain eased after a warm compress.</div>
+      <div className="scene-question">Ask about past cramps</div>
+      <div className="scene-answer">Look back at what helped and when.</div>
       <div className="scene-source">
-        <Heart size={14} /> From your Nov 28 note
+        <Heart size={14} /> From your own notes
       </div>
     </>
   );
@@ -179,7 +184,7 @@ export function HeroPhoneShowcase() {
     document.getElementById('scene-' + index)?.focus();
   }
   return (
-    <figure className="showcase" aria-label="Fictional phone preview">
+    <figure className="showcase" aria-label="Example phone screens">
       <div className="scene-art" id="example" role="tabpanel" aria-labelledby={'scene-' + scene}>
         <Surround />
         <div className="case-metal" aria-hidden="true">
@@ -222,7 +227,7 @@ export function HeroPhoneShowcase() {
           {selected.label}
         </span>
       </div>
-      <figcaption>Fictional preview</figcaption>
+      <figcaption>Illustrative example</figcaption>
       <div className="scene-switch" role="tablist" aria-label="Phone examples">
         {scenes.map(({ name, icon: Icon }, i) => (
           <button

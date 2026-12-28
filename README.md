@@ -8,6 +8,12 @@ HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. 
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | ![Amara’s day-two cycle ring, check-in and reminder](docs/images/today.png) | ![A sample voice conversation with a dated memory and two activities](docs/images/friend.png) | ![Nadia’s week 18 pregnancy ring and prenatal reminder](docs/images/pregnancy.png) | ![A fictional blood panel with extracted values and report flags](docs/images/vault.png) |
 
+## Release and development builds
+
+`make build` emits the personal companion in `www/dist`, the information site in `dist/release/site` and the private service in `dist/release/owner`. Inspect the module lists, file hashes and route references in `dist/release/inventory`. The service checks its configuration and dedicated storage before opening account data. Its standalone command currently checks storage only. Starting an HTTP listener requires a verified authorization service. Personal enrollment remains closed.
+
+`make build-development` writes the loopback-only targets under `dist/development`. Development identities and simulated provider traffic belong to those targets only. Never deploy development outputs or reuse their data files for a personal account.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

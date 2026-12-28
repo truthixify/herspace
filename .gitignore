@@ -9,6 +9,12 @@ artifacts/
 *.keystore
 *.jks
 *.p12
+*.p8
+*.key
+*.pfx
+*.cer
+*.password
+*.provisionprofile
 *.mobileprovision
 *.ipa
 *.aab

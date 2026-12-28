@@ -1,0 +1,91 @@
+.persona-name {
+  font: 450 32px/1.12 var(--font-serif);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+@media (hover: hover) {
+  .persona:enabled:hover {
+    background-color: var(--surface-hover);
+  }
+}
+@media (min-width: 1024px) {
+  .persona {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+  }
+
+  .persona {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: var(--radius-control);
+    margin: 4px 0;
+    min-height: 64px;
+  }
+  .persona[aria-pressed='true'] {
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .persona-name {
+    font-size: 20px;
+    padding-top: 3px;
+  }
+  .persona-detail {
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+  .persona > svg {
+    margin-left: auto;
+  }
+  .identity {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--action-text);
+    background: var(--accent-primary-soft);
+  }
+  .identity.nadia {
+    background: var(--accent-sage-soft);
+    color: var(--accent-sage);
+  }
+}
+.simulate {
+  margin: 6px 0 -10px;
+}
+
+.sample-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sample-control span {
+  max-width: 132px;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: right;
+  color: var(--ink-secondary);
+}
+
+.guided {
+  display: grid;
+  gap: 16px;
+}
+.guided-response {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  background: var(--glass);
+  border-radius: var(--radius-card);
+}
+.guided-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}

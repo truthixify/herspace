@@ -2,7 +2,8 @@ import { useEffect, useCallback, useState, type FormEvent } from 'react';
 import { Download } from 'lucide-react';
 import type { ExportLedger, ExportFormat } from '../../../src/access/exports';
 import { ApiFailure, useApi, errorMessage, type State } from '../api';
-import { IdentityPicker, proofFor, type Identity } from './Identity';
+import { IdentityPicker, type Identity } from './Identity';
+import { proofFor } from './verification';
 import { readableTime } from './RemovalReceipt';
 
 type Ticket = ReturnType<ExportLedger['status']>;
@@ -43,7 +44,7 @@ export function CopiesList({ data }: { data: State }) {
         have.
       </p>
       <dl className="privacy-info">
-        <dt>Box {data.mode === 'preview' ? '· Simulated' : ''}</dt>
+        <dt>Box {__HERSPACE_DEV__ && data.mode === 'preview' ? '· Simulated' : ''}</dt>
         <dd>
           {files.length
             ? files.map((record) => (
@@ -194,7 +195,7 @@ export function Export() {
                 <option value="json">Structured data (.json)</option>
               </select>
             </label>
-            <IdentityPicker value={identity} change={select} />
+            {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
             <button className="primary" disabled={!identity}>
               Verify and prepare export
             </button>

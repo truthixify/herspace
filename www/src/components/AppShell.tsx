@@ -289,7 +289,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                     <VaultScreen
                       key={data.profile.id}
                       data={data}
-                      choose={choose}
+                      choose={__HERSPACE_DEV__ ? choose : undefined}
                       refresh={refresh}
                     />
                   )}
@@ -376,7 +376,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               <h2>HerSpace</h2>
               <p>Cycle, pregnancy &amp; everyday care</p>
             </div>
-            {data.demo && (
+            {__HERSPACE_DEV__ && data.demo && (
               <section className="rail-section">
                 <h3 className="eyebrow">Preview profiles</h3>
                 {personas.map(({ id, name, detail, icon: Icon }) => (
@@ -417,7 +417,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               ) : (
                 <p className="muted">You’re all caught up.</p>
               )}
-              {data.demo && (
+              {__HERSPACE_DEV__ && data.demo && (
                 <button
                   className="text-btn simulate"
                   disabled={!!active || !feed.connected || simulating}
@@ -442,7 +442,9 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <span>
                   Inspect Sprite
                   <small>
-                    {data.mode === 'preview' ? 'Local Preview Connectors' : 'Live Fly Sprite'}
+                    {__HERSPACE_DEV__ && data.mode === 'preview'
+                      ? 'Local Preview Connectors'
+                      : 'Live Fly Sprite'}
                   </small>
                 </span>
                 <ArrowUpRight size={18} />

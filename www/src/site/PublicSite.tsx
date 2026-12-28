@@ -123,7 +123,10 @@ function Home() {
             </a>
           </div>
           <small>
-            <LockKeyhole size={14} /> Local preview · Use fictional details only
+            <LockKeyhole size={14} />{' '}
+            {__HERSPACE_DEV__
+              ? 'Local preview · Use fictional details only'
+              : 'Personal enrollment is closed'}
           </small>
         </motion.div>
         <HeroPhoneShowcase />
@@ -135,8 +138,8 @@ function Home() {
             What helped <i>last time?</i>
           </h2>
           <p>
-            Amara has cramps again. Here’s how a few notes from her last cycle can help her decide
-            what to do today.
+            If cramps return, your notes can help you remember what you tried and how you felt
+            afterwards.
           </p>
           <a className="site-link" href="/how-it-works">
             Follow a check-in <ArrowRight size={17} />
@@ -144,24 +147,24 @@ function Home() {
         </div>
         <ol>
           <li>
-            <time>Nov 28</time>
+            <time>First</time>
             <div>
-              <strong>“My back hurts today.”</strong>
-              <p>She rates the pain and picks a short rest.</p>
+              <strong>Check in</strong>
+              <p>Rate the pain and choose an activity.</p>
             </div>
           </li>
           <li>
             <time>Later</time>
             <div>
-              <strong>“Rest helped a little.”</strong>
-              <p>She adds how she felt afterward.</p>
+              <strong>Look back</strong>
+              <p>Record how you feel afterward.</p>
             </div>
           </li>
           <li>
-            <time>Today</time>
+            <time>Next</time>
             <div>
-              <strong>“I’ll mention it at my visit.”</strong>
-              <p>She reviews the dates before saving a visit brief.</p>
+              <strong>Prepare for a visit</strong>
+              <p>Review your dates before saving a visit brief.</p>
             </div>
           </li>
         </ol>
@@ -189,8 +192,9 @@ function Recipients() {
       <h2>Optional connections</h2>
       <div>
         <p>
-          All of these connections are simulated here. A live connector would keep credentials
-          outside your space while sending the information you approve.
+          {__HERSPACE_DEV__ && 'All of these connections are simulated here. '}Connectors keep
+          provider credentials outside your space. The selected provider receives the information
+          you agree to send.
         </p>
         <dl className="destinations">
           <dt>Box</dt>
@@ -240,8 +244,8 @@ function Limits() {
           You don’t need to wait for a reply or save an entry.
         </p>
         <p>
-          For a technical problem in this preview, give the person who set it up the error reference
-          alone. Keep names, records, screenshots and sign-in details private.
+          For a technical problem, share only the error reference with support. Keep names, records,
+          screenshots and sign-in details private.
         </p>
       </div>
     </section>
@@ -257,7 +261,8 @@ function How() {
         </h1>
         <p>
           Imagine recording a sore back on the second day of your period. Here’s what happens to
-          that note in a personal space. The local preview simulates this trip.
+          that note in a personal space.{' '}
+          {__HERSPACE_DEV__ && 'The local preview simulates this trip.'}
         </p>
       </header>
       <section className="journey">
@@ -318,23 +323,27 @@ function Privacy() {
           Your history. <i>Your choices.</i>
         </h1>
         <p>
-          This local preview is for fictional data. Personal enrollment is closed. No real providers
-          are connected here.
+          {__HERSPACE_DEV__
+            ? 'This local preview is for fictional data. Personal enrollment is closed. No real providers are connected here.'
+            : 'The public site does not read your health records. Personal enrollment is closed.'}
         </p>
       </header>
       <section className="site-line">
-        <h2>Today’s preview</h2>
+        <h2>{__HERSPACE_DEV__ ? 'Today’s preview' : 'The website'}</h2>
         <div>
           <p>
             The phone illustration on this site uses prepared examples. It never reads a personal
-            account. A guided sample in the companion lasts up to 30 minutes and can be reset or
-            closed.
+            account.{' '}
+            {__HERSPACE_DEV__ &&
+              'A guided sample in the companion lasts up to 30 minutes and can be reset or closed.'}
           </p>
-          <p>
-            Editable development profiles and paired test accounts can persist in a database on the
-            computer running the preview. Anyone using its fictional sign-in can select those test
-            identities. Keep real details out.
-          </p>
+          {__HERSPACE_DEV__ && (
+            <p>
+              Editable development profiles and paired test accounts can persist in a database on
+              the computer running the preview. Anyone using its fictional sign-in can select those
+              test identities. Keep real details out.
+            </p>
+          )}
         </div>
       </section>
       <section className="site-line">
@@ -363,9 +372,11 @@ function Privacy() {
             retention and removal terms need review before live use.
           </p>
           <p>
-            The paired preview service supports text and JSON exports after verification. A link
-            expires at the first completed transfer or after 24 hours. Downloaded files and Box
-            originals remain under your control.
+            {__HERSPACE_DEV__
+              ? 'The paired preview service supports'
+              : 'The account export is designed to offer'}{' '}
+            text and JSON exports after verification. A link expires at the first completed transfer
+            or after 24 hours. Downloaded files and Box originals remain under your control.
           </p>
           <p>
             Removing an entry stops it returning on sync. Closing an account ends all its sessions
@@ -374,8 +385,7 @@ function Privacy() {
           </p>
           <p>
             The proposed deadlines are 24 hours for active storage and 30 days for recovery copies.
-            The preview can test restored records and report outstanding work. It cannot confirm
-            erasure by an external provider.
+            Provider deletion and recovery deadlines still need independent verification.
           </p>
         </div>
       </section>
@@ -423,7 +433,8 @@ export default function PublicSite() {
           ))}
         </nav>
         <small>
-          <Leaf size={15} /> Fictional examples only
+          <Leaf size={15} />{' '}
+          {__HERSPACE_DEV__ ? 'Fictional examples only' : 'Illustrations show examples'}
         </small>
       </footer>
     </div>

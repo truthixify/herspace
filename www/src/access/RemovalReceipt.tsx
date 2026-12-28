@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { ArrowLeft, Check, Copy, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { RemovalStatus } from '../../../src/access/removals';
 import { useApi, errorMessage } from '../api';
-import { IdentityPicker, proofFor, type Identity } from './Identity';
+import { IdentityPicker, type Identity } from './Identity';
+import { proofFor } from './verification';
 
 export type ReceiptLink = { reference: string; receipt?: RemovalStatus };
 export type CloseAccount = (id: string, identity: Identity, cleanup: boolean) => Promise<void>;
@@ -37,8 +38,8 @@ export function Support({ reference }: { reference?: string }) {
     <div className="flow">
       <h3>Help with a failed action</h3>
       <p>
-        Share only the support reference with the person running this local preview. Leave out
-        names, photos, symptoms and files. No message is sent here.
+        Share only the support reference with support. Leave out names, photos, symptoms and files.
+        No message is sent here.
       </p>
       {reference ? (
         <Reference kind="Support reference" value={reference} />
@@ -56,14 +57,18 @@ export function Support({ reference }: { reference?: string }) {
   );
 }
 function Details({ receipt: r }: { receipt: RemovalStatus }) {
-  const memory: Record<RemovalStatus['memory'], string> = {
+  const memory: Partial<Record<RemovalStatus['memory'], string>> = {
     blocked: 'Cleanup is blocked. A copy may remain. You can authorize another attempt.',
     'awaiting-approval': 'A memory copy may remain. Authorize cleanup separately below.',
     pending: 'Cleanup is pending. Check again later.',
     processing: 'Cleanup is in progress. Check again later.',
     'not-shared': 'No shared memory copies were recorded for this request.',
-    'simulated-removed':
-      'The simulated memory copy was removed. No external deletion was verified.',
+    ...(__HERSPACE_DEV__
+      ? {
+          'simulated-removed':
+            'The simulated memory copy was removed. No external deletion was verified.',
+        }
+      : {}),
     'verified-removed': 'The provider check found no remaining requested memory copies.',
   };
   return (
@@ -87,7 +92,7 @@ function Details({ receipt: r }: { receipt: RemovalStatus }) {
           )}
         </dd>
         <dt>Memory</dt>
-        <dd>{memory[r.memory]}</dd>
+        <dd>{memory[r.memory] ?? 'Removal has not been verified.'}</dd>
         {r.backups !== 'not-requested' && (
           <>
             <dt>Recovery copies</dt>
@@ -186,7 +191,7 @@ export function ReceiptChecker({ initial, done }: { initial?: ReceiptLink; done:
               />
             </label>
           )}
-          <IdentityPicker value={identity} change={select} />
+          {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
           {retry && (
             <label className="agreement">
               <input

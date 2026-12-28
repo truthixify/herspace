@@ -7,13 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && npm run build --prefix www",
+    "build": "npm run build:owner --prefix www && npm run build:site --prefix www && npm run build --prefix www && node scripts/inspect-release.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "vitest run",
     "lint": "tsc --noEmit && npm run lint --prefix www",
     "fmt": "prettier --write .",
     "fmt-check": "prettier --check .",
-    "start": "node dist/server/index.js"
+    "start": "node dist/release/owner/owner.js"
   },
   "dependencies": {
     "@capacitor/android": "9.2.1",

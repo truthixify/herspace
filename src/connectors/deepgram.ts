@@ -24,15 +24,12 @@ const transcription = z.object({
 export class DeepgramVoiceClient {
   constructor(private gateway: SpritesConnectorClient) {}
 
-  async transcribeAudio({
-    bytes,
-    mimeType,
-    previewTranscript,
-  }: {
+  async transcribeAudio(input: {
     bytes: Uint8Array;
     mimeType: string;
     previewTranscript?: string;
   }) {
+    const { bytes, mimeType } = input;
     if (!bytes.length || bytes.length >= audioLimit)
       throw new VoiceInputError('Choose a nonempty recording under 10 MiB.');
     const type = recordingType(mimeType);
@@ -46,24 +43,28 @@ export class DeepgramVoiceClient {
         body: new Uint8Array(bytes),
         headers: { 'content-type': type },
         timeoutMs: 120000,
-        preview: () =>
-          Response.json({
-            metadata: { duration: 0 },
-            results: {
-              channels: [
-                {
-                  alternatives: [
-                    {
-                      transcript:
-                        previewTranscript ??
-                        'My lower back cramps are rough today and I’m exhausted.',
-                      confidence: 0,
-                    },
-                  ],
-                },
-              ],
-            },
-          }),
+        ...(globalThis.__HERSPACE_DEV__
+          ? {
+              preview: () =>
+                Response.json({
+                  metadata: { duration: 0 },
+                  results: {
+                    channels: [
+                      {
+                        alternatives: [
+                          {
+                            transcript:
+                              input.previewTranscript ??
+                              'My lower back cramps are rough today and I’m exhausted.',
+                            confidence: 0,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                }),
+            }
+          : {}),
       }),
     );
     const result = transcription.parse(await response.json());
@@ -93,10 +94,14 @@ export class DeepgramVoiceClient {
         headers: { 'content-type': 'application/json', accept: 'audio/mpeg' },
         body: JSON.stringify({ text: script }),
         timeoutMs: 120000,
-        preview: () =>
-          new Response(previewSilence(), {
-            headers: { 'content-type': 'audio/wav' },
-          }),
+        ...(globalThis.__HERSPACE_DEV__
+          ? {
+              preview: () =>
+                new Response(previewSilence(), {
+                  headers: { 'content-type': 'audio/wav' },
+                }),
+            }
+          : {}),
       }),
     );
     const contentType = response.headers.get('content-type')?.split(';')[0] ?? 'audio/mpeg';

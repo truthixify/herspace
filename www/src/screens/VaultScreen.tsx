@@ -9,7 +9,7 @@ import '../styles/vault.css';
 interface Props {
   data: State;
   refresh: () => Promise<void>;
-  choose: (id: string) => void;
+  choose?: (id: string) => void;
 }
 export function VaultScreen({ data, refresh, choose }: Props) {
   const api = useApi();
@@ -20,8 +20,10 @@ export function VaultScreen({ data, refresh, choose }: Props) {
   const [open, setOpen] = useState<VaultRecord>();
   const [brief, setBrief] = useState<Brief>();
   const picker = useRef<HTMLInputElement>(null);
-  const preview = data.mode === 'preview';
-  const canSync = data.demo || data.consents.some((row) => row.purpose === 'box' && row.enabled);
+  const preview = __HERSPACE_DEV__ && data.mode === 'preview';
+  const canSync =
+    (__HERSPACE_DEV__ && data.demo) ||
+    data.consents.some((row) => row.purpose === 'box' && row.enabled);
   const files = data.records.filter((record) => record.record_kind !== 'visit_brief');
   const briefs = data.records.filter((record) => record.record_kind === 'visit_brief');
   async function process(action: NonNullable<typeof pending>, file?: File) {
@@ -102,11 +104,11 @@ export function VaultScreen({ data, refresh, choose }: Props) {
     <div className="screen vault">
       <div className="section-head vault-head">
         <h1>Vault</h1>
-        {data.demo && (
+        {__HERSPACE_DEV__ && data.demo && (
           <select
             aria-label="Preview profile"
             value={data.profile.id}
-            onChange={(e) => choose(e.target.value)}
+            onChange={(e) => choose?.(e.target.value)}
             disabled={!!pending}
           >
             <option value="amara">Amara</option>
@@ -122,7 +124,7 @@ export function VaultScreen({ data, refresh, choose }: Props) {
           <Settings2 size={21} />
         </button>
       </div>
-      {data.demo ? (
+      {__HERSPACE_DEV__ && data.demo ? (
         <ModeSettings data={data} refresh={refresh} />
       ) : (
         <Tracking data={data} refresh={refresh} />
@@ -188,7 +190,7 @@ export function VaultScreen({ data, refresh, choose }: Props) {
           data={data}
           refresh={refresh}
           record={data.records.find((item) => item.id === open.id) ?? open}
-          brief={data.demo && brief?.record.id === open.id ? brief : undefined}
+          brief={__HERSPACE_DEV__ && data.demo && brief?.record.id === open.id ? brief : undefined}
           close={() => setOpen(undefined)}
         />
       )}

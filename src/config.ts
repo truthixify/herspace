@@ -9,13 +9,17 @@ const connection = z
   .optional();
 
 const settings = z.object({
-  HERSPACE_SURFACE: z.enum(['development', 'managed', 'sample', 'personal']).optional(),
+  HERSPACE_SURFACE: globalThis.__HERSPACE_DEV__
+    ? z.enum(['development', 'managed', 'sample', 'personal']).optional()
+    : z.literal('personal'),
   HERSPACE_LOCAL_CAPACITY: z.coerce.number().int().min(0).max(1000).default(16),
   HERSPACE_BIND_HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   HERSPACE_DB_PATH: z.string().trim().min(1).default('./data/herspace.db'),
   HERSPACE_GATEWAY_BASE_URL: z.enum([spriteGateway, legacyGateway]).default(spriteGateway),
-  HERSPACE_CONNECTOR_MODE: z.enum(['preview', 'live']).default('preview'),
+  HERSPACE_CONNECTOR_MODE: globalThis.__HERSPACE_DEV__
+    ? z.enum(['preview', 'live']).default('preview')
+    : z.literal('live'),
   HERSPACE_BOX_CONN_ID: connection,
   HERSPACE_DEEPGRAM_CONN_ID: connection,
   HERSPACE_PINECONE_CONN_ID: connection,
@@ -33,7 +37,9 @@ const settings = z.object({
   HERSPACE_WORKOS_ORG_ID: connection,
   HERSPACE_WORKOS_CLIENT_ID: connection,
   HERSPACE_WORKOS_USER_ID: connection,
-  HERSPACE_DEMO_MODE: z.enum(['true', 'false']).optional(),
+  HERSPACE_DEMO_MODE: globalThis.__HERSPACE_DEV__
+    ? z.enum(['true', 'false']).optional()
+    : z.literal('false'),
   HERSPACE_DEEPGRAM_TTS_MODEL: z
     .string()
     .regex(/^[a-z0-9-]+$/)

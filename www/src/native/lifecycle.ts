@@ -62,7 +62,9 @@ export function launchPhone() {
   );
   document.documentElement.dataset.platform = phone.platform;
   history.replaceState(null, '', '/app');
-  paintPhone(document.documentElement.dataset.theme === 'dark');
+  const repaint = () => paintPhone(document.documentElement.dataset.theme === 'dark');
+  window.addEventListener('herspace-theme-change', repaint);
+  repaint();
   void App.addListener('appUrlOpen', ({ url }) => openLink(url));
   void App.getLaunchUrl().then((result) => {
     if (result?.url) openLink(result.url);

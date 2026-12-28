@@ -86,9 +86,9 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const recordCitations = context.records
     .filter(
       (r) =>
-        (consent.demonstration || aboutRecords) &&
+        ((globalThis.__HERSPACE_DEV__ && consent.demonstration) || aboutRecords) &&
         r.record_kind !== 'visit_brief' &&
-        (consent.demonstration
+        (globalThis.__HERSPACE_DEV__ && consent.demonstration
           ? r.reviewStatus === 'reviewed'
           : modelApproved(store, profile.id, r.id, consent)),
     )
@@ -137,11 +137,11 @@ export async function companionTurn(services: Services, profile: Profile, input:
   }
   checkTracking();
   const prompt = {
-    example: consent.demonstration,
+    example: globalThis.__HERSPACE_DEV__ && consent.demonstration,
     context: {
       ...context,
       care: context.suggestions.length ? context.care : [],
-      todayLog: consent.demonstration ? context.todayLog : null,
+      todayLog: globalThis.__HERSPACE_DEV__ && consent.demonstration ? context.todayLog : null,
       records: consent.allows('document-model') ? recordCitations : [],
     },
     text: transcript,
@@ -193,7 +193,8 @@ export async function companionTurn(services: Services, profile: Profile, input:
     : recordCitations.filter(
         (r) =>
           r.id === response.usedRecord &&
-          (consent.demonstration || modelApproved(store, profile.id, r.id, consent)),
+          ((globalThis.__HERSPACE_DEV__ && consent.demonstration) ||
+            modelApproved(store, profile.id, r.id, consent)),
       );
   transaction(services.db, () => {
     const turn = store.conversations.create({

@@ -81,8 +81,8 @@ export function createEpisodes(db: DatabaseSync) {
       db,
       profile,
       profile.updated_at,
-      profile.id === 'nadia',
-      profile.id === 'nadia',
+      globalThis.__HERSPACE_DEV__ && profile.id === 'nadia',
+      globalThis.__HERSPACE_DEV__ && profile.id === 'nadia',
     );
     const start = profile.due_date ? addDays(profile.due_date, -280) : profile.lmp_date;
     db.prepare(
@@ -90,7 +90,7 @@ export function createEpisodes(db: DatabaseSync) {
       (kind IN ('log','movement','conversation','care') AND local_date>=? OR
       kind='care' AND source_id IN (SELECT id FROM relief_sessions WHERE profile_id=? AND phase_or_trimester LIKE 'Trimester %') AND ? IS NULL)`,
     ).run(id, profile.id, start, profile.id, start);
-    if (profile.id !== 'nadia')
+    if (!globalThis.__HERSPACE_DEV__ || profile.id !== 'nadia')
       db.prepare(
         "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND status!='acknowledged'",
       ).run(profile.id);

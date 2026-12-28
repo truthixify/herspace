@@ -165,7 +165,7 @@ export function reviewEvidence(
     source.revision + 1,
     JSON.stringify(input.decisions),
     now.toISOString(),
-    consent ? 'owner' : 'fixture',
+    globalThis.__HERSPACE_DEV__ && !consent ? 'fixture' : 'owner',
     input.shareWithModel && consent ? consent.grant('model') : null,
     input.shareWithModel && consent ? consent.grant('document-model') : null,
   );

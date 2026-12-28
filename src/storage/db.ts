@@ -109,7 +109,7 @@ CREATE TABLE connector_traces (
   gateway_path TEXT NOT NULL,
   status_code INTEGER NOT NULL,
   latency_ms INTEGER NOT NULL CHECK(latency_ms >= 0),
-  outcome TEXT NOT NULL CHECK(outcome IN ('ok','blocked_by_gateway','error','preview_mock')),
+  outcome TEXT NOT NULL CHECK(outcome IN ('ok','blocked_by_gateway','error'${globalThis.__HERSPACE_DEV__ ? ",'preview_mock'" : ''})),
   note TEXT NOT NULL,
   created_at TEXT NOT NULL
 ) STRICT;
@@ -140,10 +140,17 @@ export function transaction<T>(db: DatabaseSync, write: () => T): T {
   }
 }
 
-export function openDatabase(path: string): DatabaseSync {
+export function openDatabase(path: string, verify?: (db: DatabaseSync) => void): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path);
   try {
+    if (
+      globalThis.__HERSPACE_DEV__ &&
+      !verify &&
+      db.prepare('PRAGMA application_id').get()?.application_id !== 0
+    )
+      throw new Error('Private data cannot be opened by a development service.');
+    verify?.(db);
     db.exec(
       'PRAGMA busy_timeout = 5000; PRAGMA secure_delete=ON; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;',
     );

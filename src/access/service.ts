@@ -81,7 +81,7 @@ export function createLocalAccess(options: Options) {
     capacity = 16,
     clock = () => new Date(),
     sampleOnly = false,
-    webRoot = resolve('www/dist'),
+    webRoot = resolve('dist/development/www'),
   } = options;
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const registry = new AccessRegistry(join(directory, 'access.db'), clock);

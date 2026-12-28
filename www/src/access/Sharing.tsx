@@ -10,7 +10,7 @@ const labels: Record<string, string> = {
   degraded: 'Connection failed',
   waiting: 'Waiting',
   unavailable: 'Unavailable',
-  simulated: 'Simulated',
+  ...(__HERSPACE_DEV__ ? { simulated: 'Simulated' } : {}),
 };
 interface Props {
   data: State;
@@ -160,7 +160,7 @@ export function Sharing({ data, reload, cleanup }: Props) {
             Keep tracking, reviewing your history and preparing a visit with everything off. Choose
             each use separately.
           </p>
-          {data.mode === 'preview' && (
+          {__HERSPACE_DEV__ && data.mode === 'preview' && (
             <p className="access-note">Fictional examples only. No external delivery.</p>
           )}
           <div className="rights-menu">

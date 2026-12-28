@@ -111,12 +111,15 @@ export class ConsentLedger {
     private clock: () => Date,
   ) {}
   get demonstration() {
-    return !this.gate && this.config.HERSPACE_CONNECTOR_MODE === 'preview';
+    return (
+      globalThis.__HERSPACE_DEV__ && !this.gate && this.config.HERSPACE_CONNECTOR_MODE === 'preview'
+    );
   }
   private disclosure(purpose: Purpose) {
     const policy = policies[purpose];
     const provider = policy.provider;
-    const fixture = this.config.HERSPACE_CONNECTOR_MODE === 'preview';
+    const fixture =
+      globalThis.__HERSPACE_DEV__ && this.config.HERSPACE_CONNECTOR_MODE === 'preview';
     const connection = connectorIds(this.config)[provider];
     const terms = this.gate?.providers?.[provider];
     const recipient = provider === 'llm' ? this.config.HERSPACE_LLM_PROVIDER : recipients[provider];
@@ -126,7 +129,8 @@ export class ConsentLedger {
             ?.account_digest
         : undefined;
     const configured = fixture
-      ? (this.demonstration || (!!this.gate?.synthetic && provider !== 'deepgram')) &&
+      ? ((globalThis.__HERSPACE_DEV__ && this.demonstration) ||
+          (!!this.gate?.synthetic && provider !== 'deepgram')) &&
         provider !== 'workos'
       : !!(
           connection &&
@@ -171,7 +175,7 @@ export class ConsentLedger {
     return row ? decision.parse(row) : null;
   }
   private current(purpose: Purpose) {
-    if (this.demonstration) return 1;
+    if (globalThis.__HERSPACE_DEV__ && this.demonstration) return 1;
     const record = this.latest(purpose);
     if (!record?.granted) return 0;
     const info = this.disclosure(purpose);
@@ -191,7 +195,7 @@ export class ConsentLedger {
   }
   atCapture(purpose: Purpose, occurredAt: string) {
     const grant = this.grant(purpose);
-    if (this.demonstration) return grant;
+    if (globalThis.__HERSPACE_DEV__ && this.demonstration) return grant;
     return grant && String(this.latest(purpose)?.effective_at) <= occurredAt ? grant : 0;
   }
   allows(purpose: Purpose): boolean {
@@ -206,7 +210,7 @@ export class ConsentLedger {
       );
   }
   run<T>(work: () => T) {
-    if (this.demonstration) return work();
+    if (globalThis.__HERSPACE_DEV__ && this.demonstration) return work();
     const snapshot = new Map(
       consentPurpose.options.map((purpose) => [purpose, this.current(purpose)] as const),
     );
@@ -233,7 +237,7 @@ export class ConsentLedger {
       const enabled = granted && (!info.requires || !!this.current(info.requires));
       const status = !info.configured
         ? 'unavailable'
-        : this.demonstration
+        : globalThis.__HERSPACE_DEV__ && this.demonstration
           ? 'simulated'
           : !granted
             ? 'off'
@@ -260,7 +264,7 @@ export class ConsentLedger {
     });
   }
   decide(purpose: Purpose, granted: boolean, version: number) {
-    if (this.demonstration)
+    if (globalThis.__HERSPACE_DEV__ && this.demonstration)
       throw new SharingError(403, 'Fictional examples use simulated connectors.');
     const info = this.disclosure(purpose);
     if (version !== info.version)
@@ -308,7 +312,7 @@ export class ConsentLedger {
     return this.list();
   }
   remember(source: string, document = false, revision = 1) {
-    if (this.demonstration) return;
+    if (globalThis.__HERSPACE_DEV__ && this.demonstration) return;
     this.require('memory');
     if (document) this.require('document-memory');
     this.db
@@ -328,7 +332,7 @@ export class ConsentLedger {
       );
   }
   canRecall(source: string, forModel = false, revision?: number) {
-    if (this.demonstration) {
+    if (globalThis.__HERSPACE_DEV__ && this.demonstration) {
       const entry = this.db
         .prepare('SELECT revision FROM entry_sources WHERE source_id=? AND removed_at IS NULL')
         .get(source);

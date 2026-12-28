@@ -9,7 +9,8 @@ import { api, clientFor, Requests, errorMessage, type State, type PairedDevice }
 import { FirstUse } from './FirstUse';
 import { ReceiptChecker, type CloseAccount, type ReceiptLink } from './RemovalReceipt';
 import type { RemovalStatus } from '../../../src/access/removals';
-import { IdentityForm, proofFor } from './Identity';
+import { IdentityForm } from './Identity';
+import { proofFor } from './verification';
 import { Mark, Garden, Sprig, Blossom } from '../components/Botanical';
 import { AppShell } from '../components/AppShell';
 import { HelpButton } from '../components/Sheet';
@@ -90,7 +91,11 @@ function Private({
     report('');
     try {
       const state = await client<State>('state');
-      if (state.demo || state.profile.id !== 'owner')
+      if (
+        (!__HERSPACE_DEV__ && state.mode !== 'live') ||
+        state.demo ||
+        state.profile.id !== 'owner'
+      )
         throw new Error('The private destination could not be confirmed.');
       if (phone.installed) {
         prepared.current ??= prepareWrites(device, state).catch(() => {
@@ -256,6 +261,18 @@ export default function Companion() {
           ? { authenticated: false, surface: 'managed', synthetic: phone.preview }
           : await api<Session>('session');
       if (id !== request.current) return;
+      if (__HERSPACE_DEV__ && session.surface === 'managed' && !session.synthetic)
+        throw new Error('Use the personal app for this account.');
+      if (
+        !__HERSPACE_DEV__ &&
+        (session.synthetic !== false ||
+          session.surface !== 'managed' ||
+          typeof session.authenticated !== 'boolean' ||
+          session.sample)
+      )
+        throw new Error(
+          'This service cannot open a private account. Check the connection and try again.',
+        );
       if (session.authenticated) {
         if (ended.current) {
           ended.current = false;
@@ -271,8 +288,9 @@ export default function Companion() {
       ended.current = false;
       update(session);
       go(
-        session.sample ||
-          (session.surface === 'development' && readSetting('herspace-example', true) === 'open')
+        __HERSPACE_DEV__ &&
+          (session.sample ||
+            (session.surface === 'development' && readSetting('herspace-example', true) === 'open'))
           ? 'sample'
           : 'welcome',
       );
@@ -310,7 +328,7 @@ export default function Companion() {
   useEffect(() => {
     if (device) return;
     return phoneNavigation(() => {
-      if (screen === 'welcome' || screen === 'sample') return false;
+      if (screen === 'welcome' || (__HERSPACE_DEV__ && screen === 'sample')) return false;
       go('welcome');
       return true;
     });
@@ -318,7 +336,7 @@ export default function Companion() {
   if (device) return <Private device={device} recover={screen === 'reconnect'} leave={leave} />;
   const development = session?.surface === 'development';
   const managed = session?.surface === 'managed' && session.synthetic;
-  if (development && screen === 'sample') return <AppShell />;
+  if (__HERSPACE_DEV__ && development && screen === 'sample') return <AppShell />;
   function choose() {
     say('');
     if (development) saveSetting('herspace-example', 'open', true);
@@ -362,7 +380,7 @@ export default function Companion() {
         </>
       ) : !session ? (
         <p role="status">Checking this device…</p>
-      ) : phone.installed && !managed ? (
+      ) : !__HERSPACE_DEV__ || (phone.installed && !managed) ? (
         <>
           <div className="access-sprig">
             <Blossom />
@@ -371,10 +389,7 @@ export default function Companion() {
           <h1>
             Welcome to <i>HerSpace.</i>
           </h1>
-          <p>
-            Personal enrollment is closed for this build. You can still open urgent help on this
-            phone.
-          </p>
+          <p>Personal enrollment is closed for this build. You can still open urgent help here.</p>
           {!phone.atDefault && (
             <button
               className="secondary"

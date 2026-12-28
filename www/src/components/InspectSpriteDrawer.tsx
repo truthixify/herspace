@@ -29,6 +29,7 @@ function TraceTable({ traces }: { traces: Trace[] }) {
         <tbody>
           {traces.map((trace) => {
             const simulated =
+              __HERSPACE_DEV__ &&
               trace.outcome === 'preview_mock' &&
               trace.provider === 'box' &&
               trace.method === 'DELETE' &&
@@ -124,7 +125,7 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
       setTesting(false);
     }
   }
-  const preview = data?.mode === 'preview';
+  const preview = __HERSPACE_DEV__ && data?.mode === 'preview';
   const verified = data?.zeroKeysVerified;
   const count = Object.values(data?.counts ?? {}).reduce((sum, n) => sum + n, 0);
   const AuditIcon = verified ? ShieldCheck : ShieldAlert;
@@ -226,7 +227,7 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
               <p>WorkOS optional · unconfigured</p>
             )}
           </div>
-          {!api.owner && (
+          {__HERSPACE_DEV__ && !api.owner && (
             <section className="probe">
               <button className="primary" disabled={testing} onClick={verify}>
                 <ShieldCheck size={18} />

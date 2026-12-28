@@ -1,4 +1,4 @@
-.PHONY: android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
+.PHONY: android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
 
 setup:
 	npm ci
@@ -12,24 +12,57 @@ test:
 build dev lint fmt fmt-check:
 	npm run $@
 
-ci: fmt-check lint test build
+ci: fmt-check lint test build mobile-assets-check
+	node --import tsx --test test/owner-release.mjs
+
+build-development:
+	node_modules/.bin/tsc -p tsconfig.build.json
+	npm run build:development --prefix www
 
 mobile-preview:
 	HERSPACE_CONNECTOR_MODE=preview HERSPACE_SURFACE=managed HERSPACE_BIND_HOST=127.0.0.1 HERSPACE_DB_PATH=data/mobile.db PORT=8096 node_modules/.bin/tsx src/server/index.ts
 
-mobile-sync:
+mobile-assets:
+	node scripts/generate-mobile-assets.mjs
+
+mobile-assets-check:
+	node scripts/generate-mobile-assets.mjs --check
+
+mobile-sync: mobile-assets-check
 	npm run build --prefix www
+	node scripts/inspect-release.mjs personal
 	node_modules/.bin/cap sync
+	node scripts/inspect-release.mjs ios android
 	diff -rq -x cordova.js -x cordova_plugins.js www/dist ios/App/App/public
 	diff -rq -x cordova.js -x cordova_plugins.js www/dist android/app/src/main/assets/public
+
+mobile-sync-development: mobile-assets-check
+	npm run build:development --prefix www
+	HERSPACE_DEVELOPMENT_SYNC=1 node_modules/.bin/cap sync
+	diff -rq -x cordova.js -x cordova_plugins.js dist/development/www ios/App/App/public
+	diff -rq -x cordova.js -x cordova_plugins.js dist/development/www android/app/src/main/assets/public
+
+android-apk: mobile-sync
+	node scripts/mobile-release.mjs
+
+ios-ipa: mobile-sync
+	node scripts/ios-release.mjs
+
+mobile-artifacts:
+	node --import tsx scripts/package-mobile.mjs
 
 android-debug: mobile-sync
 	cd android && ./gradlew :app:assembleDebug
 
+android-development: mobile-sync-development
+	cd android && ./gradlew :app:assembleDebug -PdevelopmentClient
+
 IOS_DERIVED_DATA ?= $(CURDIR)/ios/DerivedData
-ios-simulator ios-simulator-test: mobile-sync
+ios-simulator-development ios-simulator-test: mobile-sync-development
+ios-simulator: mobile-sync
+ios-simulator ios-simulator-development ios-simulator-test:
 	xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator \
-		-configuration Debug -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
+		-configuration $(if $(filter ios-simulator,$@),Release,Debug) NODE_BINARY="$(shell command -v node)" -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
 		-derivedDataPath "$(IOS_DERIVED_DATA)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO \
 		$(if $(filter ios-simulator-test,$@),test,build)
 

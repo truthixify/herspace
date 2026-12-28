@@ -4,7 +4,8 @@ import { ArrowLeft, ChevronRight } from 'lucide-react';
 import type { HistoryItem, history } from '../../../src/server/history';
 import type { RemovalStatus } from '../../../src/access/removals';
 import { ApiFailure, errorMessage, shortDate, useApi, type State } from '../api';
-import { IdentityPicker, proofFor, type Identity } from './Identity';
+import { IdentityPicker, type Identity } from './Identity';
+import { proofFor } from './verification';
 import { CopiesList } from './Export';
 import { ReceiptChecker, type CloseAccount, Reference } from './RemovalReceipt';
 
@@ -296,7 +297,7 @@ export function Removal({
             ? 'I understand that closing is permanent'
             : 'I authorize removal of these memory copies'}
         </label>
-        <IdentityPicker value={identity} change={select} />
+        {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
         {error && (
           <>
             <p role="alert" className="access-error">

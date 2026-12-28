@@ -15,7 +15,7 @@ const headers = [
   'x-herspace-request',
   'x-herspace-scope',
   'x-herspace-verification',
-  'x-herspace-sample',
+  ...(globalThis.__HERSPACE_DEV__ ? ['x-herspace-sample'] : []),
 ];
 
 export function nativeOrigin(req: IncomingMessage) {
@@ -29,7 +29,9 @@ export function nativeRequest(req: IncomingMessage, res: ServerResponse) {
   res.setHeader('Access-Control-Allow-Origin', req.headers.origin!);
   res.setHeader(
     'Access-Control-Expose-Headers',
-    'Content-Disposition, ETag, X-HerSpace-Sample, X-HerSpace-Session',
+    globalThis.__HERSPACE_DEV__
+      ? 'Content-Disposition, ETag, X-HerSpace-Sample, X-HerSpace-Session'
+      : 'Content-Disposition, ETag, X-HerSpace-Session',
   );
   if (req.method === 'OPTIONS') {
     const method = req.headers['access-control-request-method'];

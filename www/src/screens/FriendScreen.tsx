@@ -117,7 +117,7 @@ function VoiceReview({
                 ? 'WebM'
                 : file.type) +
             ' · Stays on this phone. Nothing was transcribed or sent.'
-          : preview
+          : __HERSPACE_DEV__ && preview
             ? 'This test uses a fixed transcript and silent reply. The sample does not assess your words.'
             : 'Sending shares this audio with Deepgram for transcription.'}
       </p>
@@ -146,10 +146,16 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   const thread = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const preview = data.demo && data.mode === 'preview';
+  const preview = __HERSPACE_DEV__ && data.demo && data.mode === 'preview';
   const voiceAvailable =
-    data.demo || data.consents.some((row) => row.purpose === 'voice' && row.enabled);
-  const localCheck = phone.installed && phone.preview && !voiceAvailable && data.mode === 'preview';
+    (__HERSPACE_DEV__ && data.demo) ||
+    data.consents.some((row) => row.purpose === 'voice' && row.enabled);
+  const localCheck =
+    __HERSPACE_DEV__ &&
+    phone.installed &&
+    phone.preview &&
+    !voiceAvailable &&
+    data.mode === 'preview';
   const [testing, test] = useState(false);
   const canRecord = voiceAvailable || (localCheck && testing);
   const voiceEnabled = !!data.profile.voice_enabled;
@@ -238,7 +244,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         const form = new FormData();
         const extension = body.type.split(';')[0]?.split('/')[1] ?? 'webm';
         form.set('audio', body, 'message.' + extension);
-        if (preview) form.set('previewTranscript', sample);
+        if (__HERSPACE_DEV__ && preview) form.set('previewTranscript', sample);
         turn = await api<Turn>('companion/voice', form);
       }
       const checked = higherSafety(
@@ -324,7 +330,14 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
                 'I’m listening.'
               ) : (
                 <>
-                  What’s on your mind, <em>{data.profile.display_name}?</em>
+                  What’s on your mind
+                  {data.profile.display_name ? (
+                    <>
+                      , <em>{data.profile.display_name}?</em>
+                    </>
+                  ) : (
+                    '?'
+                  )}
                 </>
               )}
             </h2>
@@ -458,7 +471,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             </button>
           </div>
         )}
-        {!alert && preview && !occupied && (
+        {__HERSPACE_DEV__ && !alert && preview && !occupied && (
           <div className="sample-control">
             <button
               className="text-btn"

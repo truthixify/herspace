@@ -35,7 +35,7 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
           due_date: kind === 'due_date' ? value('date') : null,
         }
       : {
-          display_name: value('name'),
+          ...(value('name').trim() ? { display_name: value('name') } : {}),
           timezone: value('timezone'),
           average_cycle_length: Number(value('length')),
           average_period_length: Number(value('period')),
@@ -94,7 +94,12 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
           <>
             <label>
               First name
-              <input name="name" required defaultValue={profile.display_name} maxLength={64} />
+              <input
+                name="name"
+                required={!!profile.display_name}
+                defaultValue={profile.display_name}
+                maxLength={64}
+              />
             </label>
             <label>
               Time zone

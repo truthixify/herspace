@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { join } from 'node:path';
-import { createLocalAccess } from '../dist/access/service.js';
+import { createLocalAccess } from '../dist/development/service/access/service.js';
 import { auditScreen, installAccessibilityChecks } from './check-accessibility.mjs';
 
 export async function withAccountService(directory, label, run, options = {}) {

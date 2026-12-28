@@ -26,10 +26,14 @@ export interface Options {
   webRoot?: string;
 }
 
-export function createRuntime({ db, config, fetchImpl, gate, clock = () => new Date() }: Options) {
+export function createRuntime(options: Options) {
+  const { db, config, gate } = options;
+  const clock = globalThis.__HERSPACE_DEV__ && options.clock ? options.clock : () => new Date();
+  const fetchImpl = globalThis.__HERSPACE_DEV__ ? options.fetchImpl : undefined;
   const consent = new ConsentLedger(db, config, gate, clock);
   const gateway = new SpritesConnectorClient(config, db, fetchImpl, consent);
   const demo =
+    globalThis.__HERSPACE_DEV__ &&
     !gate &&
     (config.HERSPACE_DEMO_MODE === undefined
       ? gateway.preview
@@ -52,10 +56,16 @@ export function createRuntime({ db, config, fetchImpl, gate, clock = () => new D
 
   async function initialize(id: Owner) {
     const now = clock();
-    const profile = ensureProfile(db, id, now);
+    const profile = globalThis.__HERSPACE_DEV__
+      ? ensureProfile(db, id, now)
+      : store.profiles.get('owner');
+    if (!profile || profile.id !== id) throw new Error('The owner profile is unavailable.');
     const scope = { profile_id: id };
-    const box = new BoxVaultClient(gateway, id === 'nadia' ? 'ultrasound' : 'lab');
-    if (gateway.preview && demo) {
+    const box = new BoxVaultClient(
+      gateway,
+      globalThis.__HERSPACE_DEV__ && id === 'nadia' ? 'ultrasound' : 'lab',
+    );
+    if (globalThis.__HERSPACE_DEV__ && gateway.preview && demo) {
       if (demo && !store.records.list(scope).length) await syncRecords(store, box, id, now);
       for (const session of store.sessions.list(scope)) {
         if (session.completed_at) await remember(memory, outcomeMemory(session));

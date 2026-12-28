@@ -74,7 +74,7 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
   if (kind === 'json') return Buffer.from(JSON.stringify(data, null, 2) + '\n');
   const lines = [
     'HerSpace • Private health history',
-    profile.display_name + ' · ' + profile.timezone,
+    [profile.display_name, profile.timezone].filter(Boolean).join(' · '),
     'Prepared ' + data.generatedAt,
     'Keep this file private. It contains sensitive records and previous versions.',
     '',

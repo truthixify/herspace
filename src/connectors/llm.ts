@@ -98,7 +98,8 @@ function compose(choice: Choice, { context, memories, text, example }: Prompt) {
           (reviewed.flag === 'info' ? '' : ' marked ' + reviewed.flag) +
           '. We can add a question about it to your visit brief.'
         : 'You can review your records and prepare a visit brief in Vault.';
-  const exampleReport = example && forCare && history ? context.records[0] : undefined;
+  const exampleReport =
+    globalThis.__HERSPACE_DEV__ && example && forCare && history ? context.records[0] : undefined;
   const body =
     choice.focus === 'calendar'
       ? calendar
@@ -179,7 +180,7 @@ export class CompanionModel {
         max_tokens: 200,
       };
     } else if (provider === 'google-gemini') {
-      path = `/v1beta/models/${model ?? 'preview'}:generateContent`;
+      path = `/v1beta/models/${model ?? (globalThis.__HERSPACE_DEV__ ? 'preview' : '')}:generateContent`;
       body = {
         systemInstruction: { parts: [{ text: instructions }] },
         contents: [{ role: 'user', parts: [{ text: message }] }],
@@ -205,11 +206,12 @@ export class CompanionModel {
           path,
           headers,
           body: JSON.stringify(body),
-          preview: () => Response.json(fallback),
+          ...(globalThis.__HERSPACE_DEV__ ? { preview: () => Response.json(fallback) } : {}),
         }),
       );
       const json: unknown = await response.json();
-      if (this.gateway.preview) return compose(choiceSchema.parse(json), input);
+      if (globalThis.__HERSPACE_DEV__ && this.gateway.preview)
+        return compose(choiceSchema.parse(json), input);
       const raw =
         provider === 'anthropic'
           ? z.object({ content: z.array(z.object({ text: z.string() })) }).parse(json).content[0]

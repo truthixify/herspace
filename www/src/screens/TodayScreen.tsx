@@ -93,7 +93,7 @@ export function TodayScreen({
         <p className="eyebrow">{date}</p>
         <h1>
           {greeting}
-          {profile.display_name === 'Friend' ? (
+          {!profile.display_name || (__HERSPACE_DEV__ && profile.display_name === 'Friend') ? (
             '.'
           ) : (
             <>

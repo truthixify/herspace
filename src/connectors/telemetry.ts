@@ -27,8 +27,14 @@ export function auditSpriteEnvironment(
   const mode = config.HERSPACE_CONNECTOR_MODE;
   const configuredConnectors = Object.entries(connectorIds(config)).flatMap(
     ([provider, connectionId]) =>
-      connectionId || (mode === 'preview' && provider !== 'workos')
-        ? [{ provider, connectionId: connectionId ?? 'preview', mode }]
+      connectionId || (globalThis.__HERSPACE_DEV__ && mode === 'preview' && provider !== 'workos')
+        ? [
+            {
+              provider,
+              connectionId: connectionId ?? (globalThis.__HERSPACE_DEV__ ? 'preview' : undefined),
+              mode,
+            },
+          ]
         : [],
   );
   return {

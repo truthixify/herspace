@@ -41,7 +41,7 @@ export function surface(native: boolean, platform: string, path: string) {
 }
 
 export function verifiedOrigin(installation: Pick<Installation, 'origin' | 'debug'>) {
-  if (!installation.origin) return installation.debug ? local : '';
+  if (!installation.origin) return __HERSPACE_DEV__ && installation.debug ? local : '';
   if (
     !/^https:\/\/[a-z\d.-]+\.[a-z]{2,}$/.test(installation.origin) ||
     new URL(installation.origin).origin !== installation.origin
@@ -120,7 +120,7 @@ export class PhoneTransport {
     return !!this.grant;
   }
   get preview() {
-    return this.endpoint === local;
+    return __HERSPACE_DEV__ && this.endpoint === local;
   }
   get origin() {
     return this.endpoint;
@@ -247,7 +247,7 @@ export class PhoneTransport {
     if (this.suspended && path !== 'session') throw new Error('Unlock this phone to continue.');
     await this.prepare();
     if (!this.endpoint) throw new Error('Personal enrollment is closed for this build.');
-    if (path.startsWith('identity/preview') && !this.preview)
+    if (__HERSPACE_DEV__ && path.startsWith('identity/preview') && !this.preview)
       throw new Error('Test accounts are available only in the local preview.');
     const url = new URL('/api/' + path, this.endpoint);
     if (url.origin !== this.endpoint || !url.pathname.startsWith('/api/') || url.hash)
@@ -265,7 +265,7 @@ export class PhoneTransport {
       headers.set('X-HerSpace-Scope', recovery.scope);
     }
     if (current) headers.set('Authorization', 'Bearer ' + current.token);
-    if (!current && this.sample) headers.set('X-HerSpace-Sample', this.sample);
+    if (__HERSPACE_DEV__ && !current && this.sample) headers.set('X-HerSpace-Sample', this.sample);
     const res = await fetch(url, {
       ...init,
       headers,
@@ -274,10 +274,12 @@ export class PhoneTransport {
       referrerPolicy: 'no-referrer',
     });
     if (version !== this.version) throw new Error('This phone session ended.');
-    const sample = res.headers.get('X-HerSpace-Sample');
-    if (!current && sample && token.test(sample) && res.ok) this.sample = sample;
-    if ((path === 'sample/exit' && res.ok) || (path.startsWith('sample/') && res.status === 401))
-      this.sample = undefined;
+    if (__HERSPACE_DEV__) {
+      const sample = res.headers.get('X-HerSpace-Sample');
+      if (!current && sample && token.test(sample) && res.ok) this.sample = sample;
+      if ((path === 'sample/exit' && res.ok) || (path.startsWith('sample/') && res.status === 401))
+        this.sample = undefined;
+    }
     if (res.ok && (path === 'devices/pair' || path === 'session/refresh')) {
       const data: unknown = await res.clone().json();
       if (!data || typeof data !== 'object') throw new Error('The device could not be paired.');
@@ -305,7 +307,11 @@ export class PhoneTransport {
         !('synthetic' in session)
       )
         throw new Error('Please verify this device.');
-      if (session.surface === 'development' || (session.synthetic && !this.preview))
+      if (
+        __HERSPACE_DEV__
+          ? session.surface === 'development' || (session.synthetic && !this.preview)
+          : session.surface !== 'managed' || session.synthetic !== false
+      )
         throw new Error('The paired service could not be confirmed.');
       if (!session.authenticated && current && current === this.grant)
         await this.forget(current, res.headers.get('X-HerSpace-Session') === 'expired');

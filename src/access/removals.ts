@@ -20,7 +20,7 @@ const schema = z.object({
     'pending',
     'processing',
     'blocked',
-    'simulated-removed',
+    ...(globalThis.__HERSPACE_DEV__ ? ['simulated-removed' as const] : []),
     'verified-removed',
   ]),
   backup_at: z.number().nullable(),

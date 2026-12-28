@@ -105,7 +105,9 @@ export class WorkOSAccess {
         path: '/audit_logs/events',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ organization_id: config.HERSPACE_WORKOS_ORG_ID, event }),
-        preview: () => new Response(null, { status: 201 }),
+        ...(globalThis.__HERSPACE_DEV__
+          ? { preview: () => new Response(null, { status: 201 }) }
+          : {}),
       }),
     );
   }

@@ -6,6 +6,8 @@
 
 [First use](#1-product-experience) · [Access](#2-architecture-and-access) · [Providers](#3-runtime-and-provider-contracts) · [Clinical safety](#44-clinical-safety) · [API](#5-http-api-contract) · [Web](#6-website-and-companion) · [Mobile](#7-native-mobile-apps) · [Release checks](#8-release-evidence)
 
+**Build isolation.** The [build guide](mobile.md#build-a-local-copy) identifies the separate client and service targets. Personal storage carries a distinct SQLite application ID and an immutable association between the opaque owner and environment in `owner_binding`. Reject an unassigned or mismatched file before migration. Never turn a development database into an owner's workspace.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

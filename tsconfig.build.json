@@ -3,8 +3,8 @@
   "compilerOptions": {
     "noEmit": false,
     "rootDir": "src",
-    "outDir": "dist",
+    "outDir": "dist/development/service",
     "sourceMap": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/server/index.ts", "src/target.d.ts"]
 }

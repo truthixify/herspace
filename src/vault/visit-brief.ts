@@ -156,7 +156,7 @@ export async function buildVisitBrief(store: Store, profile: Profile, now: Date)
   const name = concise(profile.display_name, 35);
   const markdown = [
     `# ${title}`,
-    `${name} · ${range}`,
+    [name, range].filter(Boolean).join(' · '),
     ...sections.map((s) => '## ' + s.title + '\n' + s.lines.map((line) => '- ' + line).join('\n')),
     'Personal tracking summary for discussion with a clinician. Check results against the original reports.',
   ].join('\n\n');

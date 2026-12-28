@@ -38,14 +38,33 @@ import {
 import { createRuntime, type Options } from './runtime.js';
 
 export function createApp(options: Options) {
-  const { db, config, env = process.env, webRoot = resolve('www/dist') } = options;
+  const {
+    db,
+    config,
+    env = process.env,
+    webRoot = resolve(globalThis.__HERSPACE_DEV__ ? 'dist/development/www' : 'www/dist'),
+  } = options;
   const gate = options.gate;
+  if (
+    !globalThis.__HERSPACE_DEV__ &&
+    (!gate ||
+      gate.synthetic ||
+      options.clock ||
+      options.fetchImpl ||
+      config.HERSPACE_SURFACE !== 'personal' ||
+      config.HERSPACE_CONNECTOR_MODE !== 'live' ||
+      config.HERSPACE_DEMO_MODE !== 'false')
+  )
+    throw new Error('This runtime requires a live, verified personal service.');
   if (
     (config.HERSPACE_CONNECTOR_MODE === 'live' || config.HERSPACE_SURFACE === 'personal') &&
     !gate
   )
     throw new Error('Personal access requires an owner and device authorization service.');
-  if (config.HERSPACE_SURFACE === 'sample' || config.HERSPACE_SURFACE === 'managed')
+  if (
+    globalThis.__HERSPACE_DEV__ &&
+    (config.HERSPACE_SURFACE === 'sample' || config.HERSPACE_SURFACE === 'managed')
+  )
     throw new Error('Use the isolated access service for this surface.');
   if (
     gate &&
@@ -99,7 +118,13 @@ export function createApp(options: Options) {
     setResponsePolicy(res);
     const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://localhost');
     const key = req.method + ' ' + path;
+    if (
+      !globalThis.__HERSPACE_DEV__ &&
+      (searchParams.has('now') || searchParams.has('clock') || searchParams.has('simulate'))
+    )
+      throw new HTTPError(422, 'Unsupported request parameters.');
     if (!path.startsWith('/api/')) {
+      if (!globalThis.__HERSPACE_DEV__) throw new HTTPError(404, 'Unknown route.');
       if (req.method !== 'GET' && req.method !== 'HEAD')
         throw new HTTPError(405, 'Unsupported method.');
       return serveWeb(webRoot, path, res, req.method === 'HEAD');
@@ -111,7 +136,7 @@ export function createApp(options: Options) {
     )
       throw new HTTPError(403, 'Same-origin requests only.');
     if (key === 'GET /api/health') return sendJson(res, { ok: true, mode });
-    if (!gate && key === 'GET /api/session')
+    if (globalThis.__HERSPACE_DEV__ && !gate && key === 'GET /api/session')
       return sendJson(res, { surface: 'development', synthetic: true, authenticated: false });
     if (gate && key === 'POST /api/cron/tick') {
       if (!gate.scheduler(req)) throw new HTTPError(403, 'Scheduler authorization required.');
@@ -128,6 +153,7 @@ export function createApp(options: Options) {
       throw new HTTPError(403, 'This space is unavailable.');
     authority?.check();
     if (
+      globalThis.__HERSPACE_DEV__ &&
       !gate &&
       access.privateAccess &&
       !(await access.authorized(cookie(req, '__Host-herspace_session'), clock()))
@@ -149,7 +175,7 @@ export function createApp(options: Options) {
         connector_traces: store.traces.list({}, 40),
       });
     }
-    if (key === 'POST /api/demo/load-persona') {
+    if (globalThis.__HERSPACE_DEV__ && key === 'POST /api/demo/load-persona') {
       if (!demo) throw new HTTPError(403, 'Demo profiles are disabled.');
       const { persona } = z
         .strictObject({ persona: z.enum(['amara', 'nadia']) })
@@ -161,10 +187,40 @@ export function createApp(options: Options) {
       );
       return sendJson(res, state(profile, now));
     }
-    const id = demo ? (cookie(req, 'herspace_persona') === 'nadia' ? 'nadia' : 'amara') : 'owner';
+    const id =
+      globalThis.__HERSPACE_DEV__ && demo
+        ? cookie(req, 'herspace_persona') === 'nadia'
+          ? 'nadia'
+          : 'amara'
+        : 'owner';
     const scope = await runtime.forProfile(id);
     authority?.check();
     const { profile, now, box, memory } = scope;
+    if (globalThis.__HERSPACE_DEV__ && key === 'POST /api/cron/tick') {
+      const { simulate } = z
+        .strictObject({ simulate: z.boolean().optional() })
+        .parse(await readJson());
+      if (!simulate) return sendJson(res, { delivered: tick(id) });
+      if (!demo) throw new HTTPError(403, 'Demo check-ins are disabled.');
+      const timestamp = now.toISOString();
+      const reminder = store.reminders.create({
+        id: randomUUID(),
+        profile_id: id,
+        kind: 'gentle_checkin',
+        title: 'How are you feeling?',
+        message: 'Take a moment to check in with yourself.',
+        due_at: timestamp,
+        created_at: timestamp,
+        delivered_at: timestamp,
+        status: 'delivered',
+      });
+      events.emit({ type: 'reminder_due', profileId: id, reminder });
+      return sendJson(res, { delivered: [reminder] });
+    }
+    if (globalThis.__HERSPACE_DEV__ && key === 'POST /api/sprite/verify-box-guard') {
+      if (gate) throw new HTTPError(403, 'This check requires a dedicated test environment.');
+      return sendJson(res, await box.verifyDeleteProtection());
+    }
     const write = async <T>(
       action: (
         context: typeof scope,
@@ -270,7 +326,7 @@ export function createApp(options: Options) {
         const { bytes, mimeType, form } = await multipart(req, 'audio', audioLimit - 1);
         authority?.check();
         const previewTranscript =
-          mode === 'preview' && demo
+          globalThis.__HERSPACE_DEV__ && mode === 'preview' && demo
             ? z
                 .string()
                 .trim()
@@ -282,7 +338,9 @@ export function createApp(options: Options) {
         const result = await companionTurn(
           scope,
           store.profiles.get(id)!,
-          { bytes, mimeType, previewTranscript },
+          globalThis.__HERSPACE_DEV__
+            ? { bytes, mimeType, previewTranscript }
+            : { bytes, mimeType },
           now,
         );
         schedule(id);
@@ -372,6 +430,7 @@ export function createApp(options: Options) {
         const records = await syncRecords(store, box, id, now);
         for (const record of records)
           if (
+            globalThis.__HERSPACE_DEV__ &&
             consent.demonstration &&
             record.record_kind !== 'visit_brief' &&
             !record.pinecone_synced
@@ -388,15 +447,21 @@ export function createApp(options: Options) {
         const { filename, bytes } = await multipart(req, 'file', maxBoxUpload);
         authority?.check();
         const record = await uploadRecord(store, box, id, now, filename, bytes);
-        if (demo && consent.demonstration) await verifyFixture(store, record, now);
-        const indexed = consent.demonstration ? await indexRecord(store, memory, record) : record;
+        if (globalThis.__HERSPACE_DEV__ && demo && consent.demonstration)
+          await verifyFixture(store, record, now);
+        const indexed =
+          globalThis.__HERSPACE_DEV__ && consent.demonstration
+            ? await indexRecord(store, memory, record)
+            : record;
         events.emit({ type: 'vault_synced', profileId: id, count: 1 });
         return sendJson(res, { record: recordView(store, indexed) });
       }
       case 'POST /api/vault/visit-brief': {
         const { saveToBox, previewId } = z
           .strictObject({
-            saveToBox: z.boolean().default(demo && consent.demonstration),
+            saveToBox: z
+              .boolean()
+              .default(demo && globalThis.__HERSPACE_DEV__ && consent.demonstration),
             previewId: z.uuid().optional(),
           })
           .parse(await readJson());
@@ -433,32 +498,7 @@ export function createApp(options: Options) {
           authority?.check,
           searchParams.get('schedule') === '1',
         );
-      case 'POST /api/cron/tick': {
-        const { simulate } = z
-          .strictObject({ simulate: z.boolean().optional() })
-          .parse(await readJson());
-        if (simulate) {
-          if (!demo) throw new HTTPError(403, 'Demo check-ins are disabled.');
-          const timestamp = now.toISOString();
-          const reminder = store.reminders.create({
-            id: randomUUID(),
-            profile_id: id,
-            kind: 'gentle_checkin',
-            title: 'How are you feeling?',
-            message: 'Take a moment to check in with yourself.',
-            due_at: timestamp,
-            created_at: timestamp,
-            delivered_at: timestamp,
-            status: 'delivered',
-          });
-          events.emit({ type: 'reminder_due', profileId: id, reminder });
-          return sendJson(res, { delivered: [reminder] });
-        }
-        return sendJson(res, { delivered: tick(id) });
-      }
-      case 'POST /api/sprite/verify-box-guard':
-        if (gate) throw new HTTPError(403, 'This check requires a dedicated test environment.');
-        return sendJson(res, await box.verifyDeleteProtection());
+
       default: {
         const match = path.match(/^\/api\/reminders\/([^/]+)\/ack$/);
         if (req.method === 'POST' && match)
@@ -482,7 +522,8 @@ export function createApp(options: Options) {
   const server = createServer(handle);
   const timer = setInterval(() => {
     if (gate?.active && !gate.active()) return;
-    const profiles = demo ? (['amara', 'nadia'] as const) : (['owner'] as const);
+    const profiles =
+      globalThis.__HERSPACE_DEV__ && demo ? (['amara', 'nadia'] as const) : (['owner'] as const);
     for (const id of profiles) {
       tick(id);
       if (

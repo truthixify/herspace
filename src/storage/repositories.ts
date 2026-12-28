@@ -19,7 +19,7 @@ export const biomarkerSchema = z.object({
 export const schemas = {
   profile: z.object({
     id,
-    display_name: id,
+    display_name: z.string(),
     mode: z.enum(['cycle', 'pregnancy']),
     timezone: id.refine((value) => {
       try {
@@ -122,7 +122,12 @@ export const schemas = {
     gateway_path: id,
     status_code: z.int().min(0).max(599),
     latency_ms: z.int().nonnegative(),
-    outcome: z.enum(['ok', 'blocked_by_gateway', 'error', 'preview_mock']),
+    outcome: z.enum([
+      'ok',
+      'blocked_by_gateway',
+      'error',
+      ...(globalThis.__HERSPACE_DEV__ ? ['preview_mock' as const] : []),
+    ]),
     note: z.string(),
     created_at,
   }),

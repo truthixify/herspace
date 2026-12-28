@@ -46,7 +46,7 @@ export function changeProfile(scope: Scope, body: unknown) {
   if (patch.lmp_date && patch.due_date === undefined) updated.due_date = null;
   const change =
     patch.mode !== undefined || patch.lmp_date !== undefined || patch.due_date !== undefined;
-  if (change && !consent.demonstration)
+  if (change && (!globalThis.__HERSPACE_DEV__ || !consent.demonstration))
     throw new HTTPError(409, 'Use pregnancy tracking to change these settings.');
   if (change && updated.mode === 'pregnancy') {
     if (!updated.lmp_date && !updated.due_date) updated.lmp_date = updated.last_period_start;
@@ -55,7 +55,7 @@ export function changeProfile(scope: Scope, body: unknown) {
       throw new HTTPError(400, 'Enter a current last period or due date.');
   }
   transaction(db, () => {
-    if (change) updatePreviewTracking(scope, updated);
+    if (globalThis.__HERSPACE_DEV__ && change) updatePreviewTracking(scope, updated);
     store.profiles.update(profile.id, updated);
   });
   if (change) events.emit({ type: 'tracking_changed', profileId: profile.id });

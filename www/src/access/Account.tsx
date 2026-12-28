@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { errorMessage, useApi, type State } from '../api';
-import { IdentityPicker, proofFor, type Identity } from './Identity';
+import { IdentityPicker, type Identity } from './Identity';
+import { proofFor } from './verification';
 import { Sharing } from './Sharing';
 import { Removal, EntryList } from './Removal';
 import { Support, ReceiptChecker, type CloseAccount } from './RemovalReceipt';
@@ -167,7 +168,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
                         ))}
                     </select>
                   </label>
-                  <IdentityPicker value={identity} change={select} />
+                  {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
                   <PendingEntries exit />
                   {draft && <p role="alert">Your unsaved form will be discarded.</p>}
                   {error && <p role="alert">{error}</p>}
@@ -256,7 +257,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               This ends its server access immediately. An offline phone can clear its information
               only when it reconnects. Unsynced entries on it may be lost.
             </p>
-            <IdentityPicker value={identity} change={select} />
+            {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
             <button disabled={busy || !identity} className="primary">
               Verify and remove
             </button>
@@ -268,8 +269,8 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
         ) : (
           <>
             <p>
-              {data.mode === 'preview' ? 'Fictional test account · ' : ''}Last sync{' '}
-              {timeLabel(data.syncedAt)}
+              {__HERSPACE_DEV__ && data.mode === 'preview' ? 'Fictional test account · ' : ''}Last
+              sync {timeLabel(data.syncedAt)}
             </p>
             <section>
               <div className="section-head">
@@ -346,8 +347,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               </button>
             </details>
             <p className="muted">
-              Need help? Give the person who set up this preview only your error reference. Leave
-              out health information.
+              Need help? Share only your error reference with support. Leave out health information.
             </p>
             <button
               className="secondary"

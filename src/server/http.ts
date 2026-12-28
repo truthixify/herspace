@@ -132,6 +132,11 @@ export async function multipart(request: IncomingMessage, field: string, limit: 
     .catch(() => {
       throw new HTTPError(400, 'Invalid upload.');
     });
+  if (
+    !globalThis.__HERSPACE_DEV__ &&
+    ([...form.keys()].some((name) => name !== field) || form.getAll(field).length !== 1)
+  )
+    throw new HTTPError(422, 'Submit a single file.');
   const file = form.get(field);
   if (!(file instanceof File) || !file.size)
     throw new HTTPError(400, 'A nonempty file is required.');

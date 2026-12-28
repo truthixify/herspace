@@ -88,7 +88,7 @@ export class SpritesConnectorClient {
     readonly consent?: ConsentLedger,
   ) {}
   get preview() {
-    return this.config.HERSPACE_CONNECTOR_MODE === 'preview';
+    return globalThis.__HERSPACE_DEV__ && this.config.HERSPACE_CONNECTOR_MODE === 'preview';
   }
 
   async request(input: GatewayRequest): Promise<Response> {
@@ -101,7 +101,10 @@ export class SpritesConnectorClient {
           ? 'custom_api'
           : provider;
     const configured = connectorIds(this.config)[provider];
-    const connection = input.connectionId ?? configured ?? (this.preview ? 'preview' : undefined);
+    const connection =
+      input.connectionId ??
+      configured ??
+      (globalThis.__HERSPACE_DEV__ && this.preview ? 'preview' : undefined);
     if (!connection || !/^[\w-]+$/.test(connection) || (configured && configured !== connection))
       throw new Error('Invalid connector ID');
     const path = input.path.replace(/^\//, '');
@@ -125,7 +128,7 @@ export class SpritesConnectorClient {
     const started = performance.now();
     let response: Response | undefined;
     try {
-      if (this.preview) {
+      if (globalThis.__HERSPACE_DEV__ && this.preview) {
         if (!input.preview) throw new Error('A local connector response is required in preview');
         response = await input.preview();
       } else {
@@ -152,22 +155,24 @@ export class SpritesConnectorClient {
         gateway_path: tracePath(gatewayProvider, path),
         status_code: status,
         latency_ms: Math.round(performance.now() - started),
-        outcome: this.preview
-          ? 'preview_mock'
-          : refused
-            ? 'blocked_by_gateway'
-            : response?.ok
-              ? 'ok'
-              : 'error',
-        note: this.preview
-          ? refused
-            ? 'Simulated refusal'
-            : 'Local preview'
-          : refused
-            ? 'Request refused'
-            : response?.ok
-              ? ''
-              : 'Connector error',
+        outcome:
+          globalThis.__HERSPACE_DEV__ && this.preview
+            ? 'preview_mock'
+            : refused
+              ? 'blocked_by_gateway'
+              : response?.ok
+                ? 'ok'
+                : 'error',
+        note:
+          globalThis.__HERSPACE_DEV__ && this.preview
+            ? refused
+              ? 'Simulated refusal'
+              : 'Local preview'
+            : refused
+              ? 'Request refused'
+              : response?.ok
+                ? ''
+                : 'Connector error',
         created_at: new Date().toISOString(),
       });
     }

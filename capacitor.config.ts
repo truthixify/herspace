@@ -12,10 +12,12 @@ for (const address of approved) {
   if (!/^https:\/\/[a-z\d.-]+\.[a-z]{2,}$/.test(address) || new URL(address).origin !== address)
     throw new Error('Approved phone services must be canonical HTTPS origins.');
 }
+if (process.env.HERSPACE_DEVELOPMENT_SYNC === '1' && (origin || approved.length))
+  throw new Error('The development app requires its isolated local service.');
 const config: CapacitorConfig = {
   appId: 'xyz.herspace.app',
   appName: 'HerSpace',
-  webDir: 'www/dist',
+  webDir: process.env.HERSPACE_DEVELOPMENT_SYNC === '1' ? 'dist/development/www' : 'www/dist',
   loggingBehavior: 'none',
   zoomEnabled: true,
   ios: { contentInset: 'never', preferredContentMode: 'mobile' },

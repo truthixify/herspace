@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { extractText } from 'unpdf';
 import { accountPage, withAccountService } from './check-access.mjs';
-import { renderPdf } from '../dist/vault/pdf.js';
+import { renderPdf } from '../dist/development/service/vault/pdf.js';
 
 export async function checkRecords(browser, directory) {
   for (const theme of ['light', 'dark']) {

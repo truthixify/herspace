@@ -68,7 +68,7 @@ export function RecordViewer({
   const [approve, ask] = useState(false);
   const isBrief = record.record_kind === 'visit_brief';
   const enabled = data.consents.some((choice) => choice.purpose === 'box' && choice.enabled);
-  const preview = data.mode === 'preview';
+  const preview = __HERSPACE_DEV__ && data.mode === 'preview';
   const outdated = record.outdated || document?.outdated;
   const destination = document?.destination ?? record.destination;
   const delivered = destination === 'box';

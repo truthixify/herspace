@@ -66,7 +66,9 @@ export function FirstUse({
   }
   return (
     <>
-      <span className="eyebrow">Paired · Local preview</span>
+      <span className="eyebrow">
+        {__HERSPACE_DEV__ ? 'Paired · Local preview' : 'Your private space'}
+      </span>
       <h1>
         What would you like to <i>track?</i>
       </h1>
@@ -78,7 +80,11 @@ export function FirstUse({
         <fieldset className="form-stack" disabled={busy}>
           <label>
             Preferred name (optional)
-            <input name="name" maxLength={64} placeholder="A fictional name" />
+            <input
+              name="name"
+              maxLength={64}
+              placeholder={__HERSPACE_DEV__ ? 'A fictional name' : 'Your preferred name'}
+            />
           </label>
           <label>
             Time zone

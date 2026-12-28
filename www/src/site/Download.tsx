@@ -59,7 +59,11 @@ export function DownloadPage() {
         <h1>
           HerSpace on <i>your phone.</i>
         </h1>
-        <p>The web preview is open. Use fictional details while personal enrollment is closed.</p>
+        <p>
+          {__HERSPACE_DEV__
+            ? 'The web preview is open. Use fictional details while personal enrollment is closed.'
+            : 'Personal enrollment is closed. Verified installation options appear here when available.'}
+        </p>
       </header>
       <div className="platforms" aria-live="polite">
         <section>
@@ -130,8 +134,9 @@ export function DownloadPage() {
         <h2>Before you begin</h2>
         <div>
           <p>
-            The preview uses simulated providers. Entries in the editable example can persist on
-            this computer. Avoid real health information.
+            {__HERSPACE_DEV__
+              ? 'The preview uses simulated providers. Entries in the editable example can persist on this computer. Avoid real health information.'
+              : 'Review how your records are stored and which services can receive information before you choose to share.'}
           </p>
           <a href="/privacy" className="site-link">
             Read about privacy <ArrowUpRight size={16} />

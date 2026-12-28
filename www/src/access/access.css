@@ -35,22 +35,6 @@
 .access-content > .text-btn {
   min-height: 44px;
 }
-.guided {
-  display: grid;
-  gap: 16px;
-}
-.guided-response {
-  display: grid;
-  gap: 8px;
-  padding: 16px;
-  background: var(--glass);
-  border-radius: var(--radius-card);
-}
-.guided-actions {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-}
 @media (min-width: 640px) {
   .access-wrap {
     padding-block: 40px;

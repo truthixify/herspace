@@ -187,20 +187,12 @@
 .compose > .muted {
   padding: 6px 0;
 }
-.sample-control,
 .voice-controls,
 .composer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-.sample-control span {
-  max-width: 132px;
-  font-size: 11px;
-  line-height: 1.35;
-  text-align: right;
-  color: var(--ink-secondary);
 }
 .voice-controls:first-child {
   padding-top: 12px;

@@ -1,3 +1,4 @@
+import '../demo/enable.js';
 import { createLocalAccess } from '../access/service.js';
 import { loadConfig } from '../config.js';
 import { auditSpriteEnvironment } from '../connectors/telemetry.js';

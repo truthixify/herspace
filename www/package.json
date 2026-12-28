@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build --mode personal",
+    "build:site": "vite build --mode site",
+    "build:owner": "vite build --config vite.service.ts --mode owner",
+    "build:development": "vite build --mode fixture",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

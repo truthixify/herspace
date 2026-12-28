@@ -62,7 +62,7 @@ function similarity(a: string, b: string) {
 }
 
 export class PineconeMemoryClient {
-  private local = new Map<string, Map<string, Memory>>();
+  private local = globalThis.__HERSPACE_DEV__ ? new Map<string, Map<string, Memory>>() : undefined;
   constructor(
     private gateway: SpritesConnectorClient,
     private readonly ownerNamespace?: string,
@@ -99,14 +99,16 @@ export class PineconeMemoryClient {
         parameters: { input_type, truncate: 'END' },
         inputs: [{ text }],
       },
-      () => {
-        const bins = Array<number>(128).fill(0);
-        for (const word of text.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
-          const slot = [...word].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % bins.length, 0);
-          bins[slot] = (bins[slot] ?? 0) + 1;
-        }
-        return Response.json({ data: [{ values: bins }] });
-      },
+      globalThis.__HERSPACE_DEV__
+        ? () => {
+            const bins = Array<number>(128).fill(0);
+            for (const word of text.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+              const slot = [...word].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % bins.length, 0);
+              bins[slot] = (bins[slot] ?? 0) + 1;
+            }
+            return Response.json({ data: [{ values: bins }] });
+          }
+        : undefined,
     );
     return z
       .object({ data: z.array(z.object({ values: z.array(z.number()).min(1) })).min(1) })
@@ -123,12 +125,14 @@ export class PineconeMemoryClient {
     const namespace = namespaceFor(this.ownerNamespace ?? memory.profileId);
     const metadata = { ...memory.metadata, kind: memory.kind, text: memory.text };
     fields.parse(metadata);
-    const preview = () => {
-      const entries = this.local.get(namespace) ?? new Map<string, Memory>();
-      entries.set(memory.id, memory);
-      this.local.set(namespace, entries);
-      return Response.json({ upserted_count: 1 });
-    };
+    const preview = globalThis.__HERSPACE_DEV__
+      ? () => {
+          const entries = this.local!.get(namespace) ?? new Map<string, Memory>();
+          entries.set(memory.id, memory);
+          this.local!.set(namespace, entries);
+          return Response.json({ upserted_count: 1 });
+        }
+      : undefined;
     if (this.useVectors) {
       await this.post(
         this.prefix + '/vectors/upsert',
@@ -163,7 +167,7 @@ export class PineconeMemoryClient {
     )
       throw new Error('Check the cleanup binding.');
     const namespace = namespaceFor(environment);
-    const entries = this.local.get(namespace);
+    const entries = globalThis.__HERSPACE_DEV__ ? this.local!.get(namespace) : undefined;
     const headers = {
       'X-Pinecone-Api-Version': this.useVectors ? '2025-10' : '2026-10',
       'Content-Type': 'application/json',
@@ -180,10 +184,14 @@ export class PineconeMemoryClient {
           path: prefix + '/delete',
           headers,
           body: JSON.stringify(this.useVectors ? { namespace, ids: batch } : { ids: batch }),
-          preview: () => {
-            for (const id of batch) entries?.delete(id);
-            return Response.json({});
-          },
+          ...(globalThis.__HERSPACE_DEV__
+            ? {
+                preview: () => {
+                  for (const id of batch) entries?.delete(id);
+                  return Response.json({});
+                },
+              }
+            : {}),
         }),
       );
       await response.body?.cancel();
@@ -199,12 +207,16 @@ export class PineconeMemoryClient {
           body: this.useVectors
             ? undefined
             : JSON.stringify({ ids: batch, include_fields: ['revision'] }),
-          preview: () => {
-            const remaining = Object.fromEntries(
-              batch.filter((id) => entries?.has(id)).map((id) => [id, {}]),
-            );
-            return Response.json({ namespace, documents: remaining, vectors: remaining });
-          },
+          ...(globalThis.__HERSPACE_DEV__
+            ? {
+                preview: () => {
+                  const remaining = Object.fromEntries(
+                    batch.filter((id) => entries?.has(id)).map((id) => [id, {}]),
+                  );
+                  return Response.json({ namespace, documents: remaining, vectors: remaining });
+                },
+              }
+            : {}),
         }),
       );
       const result = z
@@ -217,21 +229,25 @@ export class PineconeMemoryClient {
       const remaining = this.useVectors ? result.vectors : result.documents;
       if (!remaining || batch.some((id) => Object.hasOwn(remaining, id))) return 'blocked' as const;
     }
-    return gateway.preview ? ('simulated-removed' as const) : ('verified-removed' as const);
+    return globalThis.__HERSPACE_DEV__ && gateway.preview
+      ? ('simulated-removed' as const)
+      : ('verified-removed' as const);
   }
 
   async hasRevision(profileId: string, id: string, revision: number) {
     this.gateway.consent?.require('memory');
     const namespace = namespaceFor(this.ownerNamespace ?? profileId);
-    const preview = () => {
-      const item = this.local.get(namespace)?.get(id);
-      const metadata = item ? { revision: item.metadata.revision } : undefined;
-      return Response.json({
-        namespace,
-        documents: metadata ? { [id]: metadata } : {},
-        vectors: metadata ? { [id]: { metadata } } : {},
-      });
-    };
+    const preview = globalThis.__HERSPACE_DEV__
+      ? () => {
+          const item = this.local!.get(namespace)?.get(id);
+          const metadata = item ? { revision: item.metadata.revision } : undefined;
+          return Response.json({
+            namespace,
+            documents: metadata ? { [id]: metadata } : {},
+            vectors: metadata ? { [id]: { metadata } } : {},
+          });
+        }
+      : undefined;
     const response = this.useVectors
       ? requireSuccess(
           'pinecone',
@@ -268,28 +284,30 @@ export class PineconeMemoryClient {
     const namespace = namespaceFor(this.ownerNamespace ?? profileId);
     z.int().min(1).max(50).parse(topK);
     const filter = filterKind ? { kind: { $eq: filterKind } } : undefined;
-    const preview = () => {
-      const entries = [...(this.local.get(namespace)?.values() ?? [])].filter(
-        (m) => !filterKind || m.kind === filterKind,
-      );
-      const matches = entries
-        .map((m) => ({
-          _id: m.id,
-          kind: m.kind,
-          text: m.text,
-          recordedDate: m.metadata.recordedDate,
-          revision: m.metadata.revision,
-          _score: similarity(m.text, queryText),
-        }))
-        .sort((a, b) => b._score - a._score || b.recordedDate.localeCompare(a.recordedDate))
-        .slice(0, topK);
-      return Response.json({
-        namespace,
-        matches: this.useVectors
-          ? matches.map((m) => ({ id: m._id, score: m._score, metadata: m }))
-          : matches,
-      });
-    };
+    const preview = globalThis.__HERSPACE_DEV__
+      ? () => {
+          const entries = [...(this.local!.get(namespace)?.values() ?? [])].filter(
+            (m) => !filterKind || m.kind === filterKind,
+          );
+          const matches = entries
+            .map((m) => ({
+              _id: m.id,
+              kind: m.kind,
+              text: m.text,
+              recordedDate: m.metadata.recordedDate,
+              revision: m.metadata.revision,
+              _score: similarity(m.text, queryText),
+            }))
+            .sort((a, b) => b._score - a._score || b.recordedDate.localeCompare(a.recordedDate))
+            .slice(0, topK);
+          return Response.json({
+            namespace,
+            matches: this.useVectors
+              ? matches.map((m) => ({ id: m._id, score: m._score, metadata: m }))
+              : matches,
+          });
+        }
+      : undefined;
     const result = this.useVectors
       ? await this.searchVectors(namespace, queryText, topK, filter, preview)
       : documents.parse(
@@ -330,7 +348,7 @@ export class PineconeMemoryClient {
     text: string,
     topK: number,
     filter: object | undefined,
-    preview: () => Response,
+    preview?: () => Response,
   ) {
     const response = await this.post(
       this.prefix + '/query',

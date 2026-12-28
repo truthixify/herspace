@@ -1,5 +1,3 @@
-import { phone } from '../native/runtime';
-import { paintPhone } from '../native/lifecycle';
 import { useEffect, useState } from 'react';
 import { saveSetting } from '../storage';
 export function useTheme() {
@@ -7,8 +5,9 @@ export function useTheme() {
   useEffect(() => {
     const theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
-    if (!phone.installed) saveSetting('herspace-theme', theme);
-    paintPhone(dark);
+    if (document.documentElement.dataset.platform)
+      window.dispatchEvent(new Event('herspace-theme-change'));
+    else saveSetting('herspace-theme', theme);
     for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
       meta.setAttribute(
         'content',
