@@ -310,3 +310,12 @@
 .viewer small {
   color: var(--ink-secondary);
 }
+.review-transfer {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.review-transfer li {
+  margin-bottom: 6px;
+}

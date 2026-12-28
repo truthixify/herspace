@@ -213,6 +213,25 @@ export async function companionTurn(services: Services, profile: Profile, input:
   }
   checkTracking();
   review();
+  function checkDocuments() {
+    if (globalThis.__HERSPACE_DEV__ && consent.demonstration) return;
+    if (
+      recordCitations.some(
+        (r) =>
+          !modelApproved(store, profile.id, r.id, consent) ||
+          services.db
+            .prepare(
+              'SELECT revision FROM entry_sources WHERE profile_id=? AND source_id=? AND removed_at IS NULL',
+            )
+            .get(profile.id, r.id)?.revision !== r.revision,
+      )
+    )
+      throw new HTTPError(
+        409,
+        'A report or sharing choice changed. Ask again with your current choices.',
+      );
+  }
+  checkDocuments();
   const prompt = {
     example: globalThis.__HERSPACE_DEV__ && consent.demonstration,
     context: {
@@ -223,18 +242,19 @@ export async function companionTurn(services: Services, profile: Profile, input:
     },
     text: transcript,
     memories: memoryCitations.filter(
-      (m) =>
-        consent.canRecall(m.id, true) &&
-        (!store.records.get(m.id) || recordCitations.some((r) => r.id === m.id)),
+      (m) => consent.canRecall(m.id, true) && !store.records.get(m.id),
     ),
     safety: initial,
   };
   const response = consent.allows('model')
     ? prompt.context.records.length
-      ? await consent.withDocument('document-model', () => model.reply(prompt))
+      ? await consent.whileCurrent(checkDocuments, () =>
+          consent.withDocument('document-model', () => model.reply(prompt)),
+        )
       : await model.reply(prompt)
     : model.local(prompt);
   checkTracking();
+  checkDocuments();
   if (!consent.allows('memory')) memoryCitations.length = 0;
   const candidate = sanitizeCompanionReply(response.text, initial);
   review();
@@ -251,9 +271,12 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const replyText = safety === initial ? candidate : sanitizeCompanionReply(response.text, safety);
   const speech =
     profile.voice_enabled && consent.allows('voice')
-      ? await voice.synthesizeSpeech({ text: replyText }).catch(() => null)
+      ? await consent
+          .whileCurrent(checkDocuments, () => voice.synthesizeSpeech({ text: replyText }))
+          .catch(() => null)
       : null;
   checkTracking();
+  checkDocuments();
   review();
   const id = randomUUID();
   const usedMemory = memoryCitations.filter(

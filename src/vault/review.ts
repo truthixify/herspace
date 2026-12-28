@@ -1,4 +1,5 @@
 import { documentInfo } from './original.js';
+import { forMemory, locateValues, reviewPermissions } from './evidence.js';
 import { sourceInfo } from './import.js';
 import { sampleRecordPdf } from './pdf.js';
 import { extractRecord } from './pdf-extractor.js';
@@ -17,15 +18,21 @@ import { HTTPError } from '../server/http.js';
 import { checkRevision } from '../server/pregnancies.js';
 import { enqueueMemory, processMemory, type JobContext } from '../agent/jobs.js';
 
+const clean = z
+  .string()
+  .trim()
+  .regex(/^[^\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]*$/u);
 const amendment = biomarkerSchema
   .extend({
-    name: z.string().trim().min(1).max(48),
-    value: z.union([z.number(), z.string().trim().min(1).max(24)]),
-    unit: z.string().trim().max(24),
+    name: clean.min(1).max(48),
+    value: z.union([z.number().finite(), clean.min(1).max(24)]),
+    unit: clean.max(24),
   })
   .strict()
   .refine(
-    (value) => typeof value.value !== 'number' || !!value.unit,
+    (value) =>
+      !!value.unit ||
+      (typeof value.value === 'string' && !/^[\s+.,\d<>≤≥=%-]+$/u.test(value.value)),
     'Include the unit shown in the report.',
   );
 const decision = z.discriminatedUnion('action', [
@@ -37,6 +44,18 @@ const decisions = z.array(decision).max(1000);
 const submission = z.strictObject({
   sourceVersion: z.int().positive(),
   decisions,
+  permissions: z
+    .strictObject({
+      memory: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+      model: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+    })
+    .optional(),
   shareWithMemory: z.boolean().default(false),
   shareWithModel: z.boolean().default(false),
 });
@@ -139,6 +158,25 @@ export function modelApproved(store: Store, owner: string, id: string, consent: 
   );
 }
 
+export function reviewSharing(store: Store, record: MedicalRecord, consent: ConsentLedger) {
+  const { revision } = reviewFor(store, record);
+  const memory =
+    consent.allows('document-memory') &&
+    !!store.records
+      .connection()
+      .prepare(
+        "SELECT 1 FROM provider_jobs WHERE profile_id=? AND source_id=? AND revision=? AND destination='memory' AND grant_id=? AND document_grant_id=? AND status!='cancelled'",
+      )
+      .get(
+        record.profile_id,
+        record.id,
+        revision,
+        consent.grant('memory'),
+        consent.grant('document-memory'),
+      );
+  return { memory, model: modelApproved(store, record.profile_id, record.id, consent) };
+}
+
 export function reviewEvidence(
   store: Store,
   record: MedicalRecord,
@@ -169,8 +207,45 @@ export function reviewEvidence(
     input.decisions.some((d) => !record.biomarkers_json[d.index])
   )
     throw new HTTPError(422, 'Choose once for every result before saving.');
-  if (input.shareWithMemory) consent?.require('document-memory');
-  if (input.shareWithModel) consent?.require('document-model');
+  const { evidence } = locateValues(store, record, input.sourceVersion);
+  const included: Biomarker[] = [];
+  input.decisions.sort((a, b) => a.index - b.index);
+  for (const choice of input.decisions) {
+    const reading = evidence[choice.index];
+    if (
+      choice.action === 'confirm' &&
+      (!reading || reading.basis === 'uncertain' || reading.clipped)
+    )
+      throw new HTTPError(422, 'Check the original and correct or exclude the uncertain result.');
+    if (
+      choice.action === 'amend' &&
+      !choice.result.unit &&
+      record.biomarkers_json[choice.index]!.unit
+    )
+      throw new HTTPError(422, 'Add the original unit to this correction.');
+    if (choice.action !== 'exclude')
+      included.push(
+        choice.action === 'amend' ? choice.result : record.biomarkers_json[choice.index]!,
+      );
+  }
+  if (input.shareWithMemory || input.shareWithModel) {
+    if (!consent) throw new HTTPError(403, 'Review sharing choices before sending results.');
+    if (!included.length) throw new HTTPError(422, 'No reviewed values were selected for sharing.');
+    if (input.shareWithMemory) consent.require('document-memory');
+    if (input.shareWithModel) consent.require('document-model');
+    const current = reviewPermissions(consent, record.id, input.sourceVersion, source.revision);
+    if (
+      !globalThis.__HERSPACE_DEV__ &&
+      ((input.shareWithMemory && input.permissions?.memory !== current.memory) ||
+        (input.shareWithModel && input.permissions?.model !== current.model))
+    )
+      throw new HTTPError(412, 'The sharing choices changed. Review them before continuing.');
+    if (input.shareWithMemory && forMemory(included).length > 1000)
+      throw new HTTPError(
+        422,
+        'Too many values for one memory. Save the review with memory sharing off.',
+      );
+  }
   const cleanup = retireRevision(db, source, now, { ...record, review: previous });
   db.prepare('INSERT INTO report_reviews VALUES(?,?,?,?,?,?,?,?,?)').run(
     record.profile_id,
@@ -236,5 +311,12 @@ export async function reviewRecord(
   const current = store.records.get(id);
   if (!current || reviewFor(store, current).revision !== info.record.revision)
     throw new HTTPError(409, 'This record changed. Refresh to see its latest review.');
-  return { record: recordView(store, current), memoryStatus, cleanup: info.cleanup };
+  const record = recordView(store, current);
+  return {
+    record,
+    memoryStatus,
+    cleanup: info.cleanup,
+    sharing: reviewSharing(store, current, consent),
+    permissions: reviewPermissions(consent, id, record.sourceVersion, record.revision),
+  };
 }

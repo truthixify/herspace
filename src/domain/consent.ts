@@ -110,6 +110,7 @@ export class ConsentLedger {
     check?: () => void;
   }>();
   private extra = new AsyncLocalStorage<Purpose>();
+  private evidence = new AsyncLocalStorage<() => void>();
   private failures = new Set<Provider>();
   constructor(
     private db: DatabaseSync,
@@ -261,7 +262,12 @@ export class ConsentLedger {
     this.require(purpose);
     return this.extra.run(purpose, work);
   }
+  whileCurrent<T>(check: () => void, work: () => T) {
+    check();
+    return this.evidence.run(check, work);
+  }
   authorize(provider: Provider) {
+    this.evidence.getStore()?.();
     if (
       ['llm', 'deepgram', 'pinecone', 'workos'].includes(provider) &&
       openNotice(this.db, 'owner')

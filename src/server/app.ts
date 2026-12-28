@@ -7,7 +7,7 @@ import { nativeOrigin } from '../access/native.js';
 import { setUpProfile, setupFor } from './setup.js';
 import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
 import { history, changeHistory, historyEntry } from './history.js';
-import { startPregnancy, modifyPregnancy } from './pregnancies.js';
+import { checkRevision, startPregnancy, modifyPregnancy } from './pregnancies.js';
 import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
 import { capturedWrite } from './receipts.js';
@@ -27,12 +27,25 @@ import { auditSpriteEnvironment } from '../connectors/telemetry.js';
 import { streamEvents } from '../domain/events.js';
 import { runSchedulerTick } from '../domain/scheduler.js';
 import { schemas } from '../storage/repositories.js';
-import { documentInfo, readOriginal, savePrivate } from '../vault/original.js';
+import { readOriginal, savePrivate } from '../vault/original.js';
 import { documentType } from '../vault/documents.js';
-import { extractRecord, extractBiomarkers } from '../vault/pdf-extractor.js';
-import { uploadVerified, browseBox, importBox, sourceInfo } from '../vault/import.js';
+import { locateValues, reviewPermissions } from '../vault/evidence.js';
+import { extractRecord } from '../vault/pdf-extractor.js';
+import {
+  checkBoxReview,
+  uploadVerified,
+  browseBox,
+  importBox,
+  sourceInfo,
+} from '../vault/import.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
-import { recordView, reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
+import {
+  recordView,
+  reviewFor,
+  reviewRecord,
+  reviewSharing,
+  verifyFixture,
+} from '../vault/review.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
 import { reliefSession } from './care.js';
 import { changeProfile, saveLog, savePeriod, acknowledge } from './actions.js';
@@ -500,7 +513,16 @@ export function createApp(options: Options) {
     }
     const reviewId = path.match(/^\/api\/vault\/records\/([^/]+)\/review$/)?.[1];
     if (req.method === 'POST' && reviewId) {
-      const review = await reviewRecord(scope, reviewId, await readJson(), req.headers['if-match']);
+      const input = await readJson();
+      const original = store.records.get(reviewId);
+      if (original?.profile_id === id && box.space && consent.allows('box')) {
+        checkRevision(reviewFor(store, original).revision, req.headers['if-match']);
+        await checkBoxReview(store, box.space, original, now, () =>
+          events.emit({ type: 'vault_synced', profileId: id, count: 1 }),
+        );
+        authority?.check();
+      }
+      const review = await reviewRecord(scope, reviewId, input, req.headers['if-match']);
       events.emit({ type: 'vault_synced', profileId: id, count: 1 });
       return sendJson(res, review);
     }
@@ -666,20 +688,6 @@ export function createApp(options: Options) {
               outdated: !!file?.outdated,
             });
           }
-          const lines = text.split(/[\n\r;]+/).flatMap((line) =>
-            extractBiomarkers(line).map((result) => ({
-              result,
-              line: line.trim().slice(0, 600),
-            })),
-          );
-          const sourceLines = record.biomarkers_json.map((field, i) => {
-            const matched = lines[i];
-            return matched?.result.name === field.name &&
-              matched.result.value === field.value &&
-              matched.result.unit === field.unit
-              ? matched.line
-              : null;
-          });
           const { revision, sourceVersion, reviewStatus, decisions, reviewedAt, provenance } =
             reviewFor(store, record);
           return sendJson(res, {
@@ -691,9 +699,10 @@ export function createApp(options: Options) {
             reviewedAt,
             provenance,
             boxSource: sourceInfo(store, record),
-            original: documentInfo(store, record, sourceVersion),
+            ...locateValues(store, record, sourceVersion),
+            sharing: reviewSharing(store, record, consent),
+            permissions: reviewPermissions(consent, record.id, sourceVersion, revision),
             extracted: record.biomarkers_json,
-            sourceLines,
           });
         }
         return sendJson(res, { records: contextFor(store, profile, now).records });

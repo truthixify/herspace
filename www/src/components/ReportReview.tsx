@@ -1,3 +1,4 @@
+import type { locateValues, reviewPermissions } from '../../../src/vault/evidence';
 import { useState, type FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import type { ResultDecision } from '../../../src/vault/review';
@@ -10,6 +11,10 @@ export type Source = {
   revision: number;
   sourceVersion: number;
   sourceLines: (string | null)[];
+  evidence: ReturnType<typeof locateValues>['evidence'];
+  permissions: ReturnType<typeof reviewPermissions>;
+  reviewedAt: string | null;
+  sharing: { memory: boolean; model: boolean };
   extracted: Result[];
   decisions: ResultDecision[];
 };
@@ -33,28 +38,52 @@ function Finding({
   value,
   index,
   line,
+  reading,
   previous,
 }: {
   value: Result;
   index: number;
   line?: string | null;
+  reading: Source['evidence'][number];
   previous?: ResultDecision;
 }) {
   const [action, select] = useState(previous?.action ?? '');
+  const uncertain = !reading || reading.basis === 'uncertain' || reading.clipped;
   const start = previous?.action === 'amend' ? previous.result : value;
   return (
     <fieldset className="form-stack finding">
       <legend>{value.name}</legend>
       <div>
-        <small>Source text</small>
+        <small>
+          Source text{reading ? ' · Page ' + reading.page + ' · Line ' + reading.line : ''}
+        </small>
         <blockquote>
           {line ?? 'Check the full text below. The source line couldn’t be matched.'}
         </blockquote>
       </div>
       <p>
-        Extracted · {value.value} {value.unit}
-        {value.flag === 'info' ? '' : ' · ' + value.flag}
+        Extracted · {reading?.token ?? value.value} {reading?.printedUnit ?? value.unit}
       </p>
+      {uncertain ? (
+        <p>Check this field against your original. Correct it or exclude it before saving.</p>
+      ) : (
+        <p>
+          {reading.basis === 'range'
+            ? 'Compared with the printed range ' + reading.mark + ' · ' + value.flag
+            : reading.basis === 'printed'
+              ? 'Report flag · ' + reading.mark + ' (' + value.flag + ')'
+              : 'No flag identified'}
+        </p>
+      )}
+      {previous && (
+        <small>
+          {previous.action === 'exclude'
+            ? 'Previously excluded'
+            : previous.action === 'amend'
+              ? 'Previously corrected'
+              : 'Previously included'}
+        </small>
+      )}
       <label>
         Decision for {value.name}
         <select
@@ -64,7 +93,7 @@ function Finding({
           onChange={(e) => select(e.target.value)}
         >
           <option value="">Choose one</option>
-          <option value="confirm">Include as shown</option>
+          {!uncertain && <option value="confirm">Include as shown</option>}
           <option value="amend">Correct and include</option>
           <option value="exclude">Exclude this result</option>
         </select>
@@ -82,12 +111,22 @@ function Finding({
             </label>
             <label>
               Unit
-              <input name={'unit' + index} defaultValue={start.unit} maxLength={24} />
+              <input
+                name={'unit' + index}
+                defaultValue={start.unit}
+                required={!!value.unit}
+                maxLength={24}
+              />
             </label>
           </div>
           <label>
             Report flag
-            <select name={'flag' + index} defaultValue={start.flag}>
+            <select
+              name={'flag' + index}
+              defaultValue={
+                previous?.action === 'amend' || reading?.basis === 'printed' ? start.flag : 'info'
+              }
+            >
               <option value="info">No flag</option>
               <option value="low">Low</option>
               <option value="normal">Normal</option>
@@ -100,6 +139,12 @@ function Finding({
   );
 }
 
+type Approval = { decisions: ResultDecision[]; memory: boolean; model: boolean; values: Result[] };
+function approved(decisions: ResultDecision[], original: Result[]) {
+  return decisions.flatMap((d) =>
+    d.action === 'exclude' ? [] : [d.action === 'confirm' ? original[d.index]! : d.result],
+  );
+}
 export function ReportReview({
   data,
   record,
@@ -119,36 +164,99 @@ export function ReportReview({
   const [notice, say] = useState('');
   const [saved, setSaved] = useState(source.revision);
   const [changed, stale] = useState(false);
-  const memory = data.consents.some((row) => row.purpose === 'document-memory' && row.enabled);
+  const [previous, remember] = useState(source.decisions);
+  const [pending, confirm] = useState<Approval>();
+  const [permissions, bind] = useState(source.permissions);
+  const [sharing, setSharing] = useState(source.sharing);
+  const memory = data.consents.find((row) => row.purpose === 'document-memory' && row.enabled);
   const model = data.consents.find((row) => row.purpose === 'document-model' && row.enabled);
-  const conflict = changed || record.revision > saved;
-  async function submit(e: FormEvent<HTMLFormElement>) {
+  const conflict =
+    changed || record.revision > saved || source.sourceVersion !== record.sourceVersion;
+  function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || conflict) return;
+    if (busy || conflict || pending) return;
     const form = new FormData(e.currentTarget);
-    pause(true);
     report('');
     say('');
     try {
       const decisions = source.extracted.map((_, i) => choice(form, i));
-      const response = await api<{ record: VaultRecord; memoryStatus: string }>(
+      const values = approved(decisions, source.extracted);
+      const approval = {
+        decisions,
+        memory: !!memory && form.has('memory'),
+        model: !!model && form.has('model'),
+        values,
+      };
+      if (!__HERSPACE_DEV__ && (approval.memory || approval.model)) {
+        if (!values.length)
+          throw new Error('No values to share. Turn off both sharing options to save this review.');
+        confirm(approval);
+      } else void save(approval);
+    } catch (error) {
+      report(errorMessage(error));
+    }
+  }
+  async function save(approval: Approval) {
+    if (busy || conflict) return;
+    pause(true);
+    report('');
+    say('');
+    try {
+      if (
+        (approval.memory && (!permissions.memory || !memory)) ||
+        (approval.model && (!permissions.model || !model))
+      )
+        throw new ApiFailure(412, 'Review the latest sharing choices before continuing.');
+      const response = await api<{
+        record: VaultRecord;
+        memoryStatus: string;
+        permissions: Source['permissions'];
+        sharing: Source['sharing'];
+      }>(
         'vault/records/' + record.id + '/review',
         {
           sourceVersion: source.sourceVersion,
-          decisions,
-          shareWithMemory: memory && form.has('memory'),
-          shareWithModel: !!model && form.has('model'),
+          decisions: approval.decisions,
+          shareWithMemory: approval.memory,
+          shareWithModel: approval.model,
+          permissions: {
+            ...(approval.memory ? { memory: permissions.memory } : {}),
+            ...(approval.model ? { model: permissions.model } : {}),
+          },
         },
         'POST',
         { 'If-Match': '"' + saved + '"' },
       );
+      const actual = response.record;
+      if (
+        !actual ||
+        actual.id !== record.id ||
+        actual.sourceVersion !== source.sourceVersion ||
+        actual.revision !== saved + 1 ||
+        actual.biomarkers_json.length !== approval.values.length ||
+        !response.permissions ||
+        !response.sharing ||
+        approval.values.some((v, i) => {
+          const a = actual.biomarkers_json[i];
+          return (
+            !a || v.name !== a.name || v.value !== a.value || v.unit !== a.unit || v.flag !== a.flag
+          );
+        })
+      )
+        throw new ApiFailure(
+          412,
+          'Couldn’t verify the saved values. Reopen this report before continuing.',
+        );
+      remember(approval.decisions);
+      bind(response.permissions);
+      setSharing(response.sharing);
       setSaved(response.record.revision);
       const included = response.record.biomarkers_json.length;
       say(
         'Review saved. ' +
           included +
           (included === 1 ? ' result included.' : ' results included.') +
-          (response.memoryStatus !== 'off' && response.memoryStatus !== 'complete'
+          (approval.memory && response.memoryStatus !== 'complete'
             ? ' Memory delivery is unconfirmed.'
             : ''),
       );
@@ -157,6 +265,7 @@ export function ReportReview({
       if (e instanceof ApiFailure && e.status === 412) stale(true);
       report(errorMessage(e));
     } finally {
+      confirm(undefined);
       pause(false);
     }
   }
@@ -170,35 +279,57 @@ export function ReportReview({
   return (
     <form className="form-stack" onSubmit={submit} autoComplete="off" onChange={() => say('')}>
       <h3>Review extracted results</h3>
+      <small>
+        Extraction {source.sourceVersion} · Revision {saved}
+      </small>
+      {sharing?.model && model && (
+        <p>These reviewed values can be used for report questions by {model.recipient}.</p>
+      )}
+      {sharing?.memory && memory && (
+        <p>
+          Memory access was approved for this review. Check Sharing choices for delivery status.
+        </p>
+      )}
       <p>
         Compare each value, unit and flag with your original. A correction changes your summary and
         future briefs. The original stays intact.
       </p>
-      <fieldset className="form-stack" disabled={busy || conflict}>
+      <fieldset className="form-stack" disabled={busy || conflict || !!pending}>
         {source.extracted.map((value, index) => (
           <Finding
             key={index}
             value={value}
             index={index}
+            reading={source.evidence[index] ?? null}
             line={source.sourceLines[index]}
-            previous={source.decisions.find((d) => d.index === index)}
+            previous={previous.find((d) => d.index === index)}
           />
         ))}
         <p>
           Included values go into local visit preparation. Each review replaces earlier choices for
           this report. You control any existing shared copies in Account &amp; privacy.
         </p>
-        {memory && (
-          <label className="agreement">
+        <h3>Optional sharing</h3>
+        <p>
+          Leave both off to keep this review in your private space. A fresh review replaces all
+          previous choices.
+        </p>
+        {memory && permissions.memory && (
+          <label key={'memory' + saved} className="agreement">
             <input name="memory" type="checkbox" />
             Send these reviewed results to Pinecone for memory
           </label>
         )}
-        {model && (
-          <label className="agreement">
+        {model && permissions.model && (
+          <label key={'model' + saved} className="agreement">
             <input name="model" type="checkbox" />
             Allow {model.recipient} to use these reviewed results for report questions
           </label>
+        )}
+        {((memory && !permissions.memory) || (model && !permissions.model)) && (
+          <button className="text-btn" type="button" onClick={reload}>
+            Reload to review current permissions
+          </button>
         )}
         {!memory && !model && (
           <p className="muted">
@@ -211,6 +342,49 @@ export function ReportReview({
           Save review
         </button>
       </fieldset>
+      {pending && !conflict && (
+        <div className="flow review-transfer">
+          <h3>Check what you’re sharing</h3>
+          <ul>
+            {pending.values.map((v, i) => (
+              <li key={i}>
+                {v.name} · {v.value} {v.unit}
+                {pending.model && v.flag !== 'info' ? ' · ' + v.flag : ''}
+              </li>
+            ))}
+          </ul>
+          {pending.memory && (
+            <p>
+              {memory?.recipient} receives the included names, values, units and date for memory
+              when you confirm.
+            </p>
+          )}
+          {pending.model && (
+            <p>
+              {model?.recipient} may receive these names, values, units and flags when you ask about
+              reports.
+            </p>
+          )}
+          <p>Excluded fields and the original stay out of these requests.</p>
+          <button
+            className="primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void save(pending)}
+          >
+            Confirm sharing and save
+          </button>
+          <button
+            className="secondary"
+            type="button"
+            disabled={busy}
+            onClick={() => confirm(undefined)}
+          >
+            Edit choices
+          </button>
+        </div>
+      )}
+      {busy && <p role="status">Checking this version and saving your review…</p>}
       {notice && (
         <p className="access-note" role="status">
           {notice}

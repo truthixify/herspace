@@ -1,5 +1,6 @@
 import { openNotice } from '../storage/notices.js';
 import { randomUUID } from 'node:crypto';
+import { forMemory } from '../vault/evidence.js';
 import { recordView } from '../vault/review.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -94,7 +95,7 @@ function source(scope: JobContext, job: Job): Memory | null {
       profileId: profile.id,
       document: true,
       kind: report.record_kind === 'ultrasound' ? 'pregnancy_note' : 'lab_finding',
-      text: view.summary.slice(0, 1000),
+      text: forMemory(view.biomarkers_json),
       metadata: { recordedDate: view.recorded_date },
     };
   }
@@ -162,11 +163,18 @@ export async function processMemory(scope: JobContext, sourceId: string) {
     if (!source(scope, job)) return finish('cancelled');
     if (received) consent.remember(sourceId, current.document, job.revision);
     else if (attempts >= 3) return finish('failed');
-    else
-      await memory.upsertMemory({
-        ...current,
-        metadata: { ...current.metadata, revision: job.revision },
-      });
+    else {
+      const save = () =>
+        memory.upsertMemory({
+          ...current,
+          metadata: { ...current.metadata, revision: job.revision },
+        });
+      if (current.document)
+        await consent.whileCurrent(() => {
+          if (!source(scope, job)) throw new Error('The review changed before transfer.');
+        }, save);
+      else await save();
+    }
     if (!source(scope, job)) return finish('cancelled');
     if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
     return finish('complete', false, received ? 'confirmed' : 'accepted');

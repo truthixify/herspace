@@ -438,3 +438,65 @@ export async function uploadVerified(
   check();
   return saveBoxRecord(store, space, where, match, parsed, verified.digest, bytes, new Date());
 }
+export async function checkBoxReview(
+  store: Store,
+  space: BoxSpace,
+  record: MedicalRecord,
+  now: Date,
+  notify: () => void,
+) {
+  const origin = sourceInfo(store, record);
+  if (!origin || origin.superseded) return;
+  const where = space.location();
+  if (!where || where.records !== origin.folder || space.identity().account !== origin.account)
+    throw new HTTPError(409, 'Select the original private Records folder to check this version.');
+  let changed = false;
+  try {
+    const file = await space.inspect('records', where, origin.file);
+    changed = file.file_version.id !== origin.version || file.size !== origin.bytes;
+    if (!changed) {
+      const raw = store.records
+        .connection()
+        .prepare(
+          'SELECT original FROM report_documents WHERE profile_id=? AND source_id=? ORDER BY version DESC LIMIT 1',
+        )
+        .get(record.profile_id, record.id)?.original;
+      if (raw instanceof Uint8Array)
+        changed =
+          checksum(raw) !== origin.sha256 ||
+          createHash('sha1').update(raw).digest('hex') !== file.sha1.toLowerCase();
+    }
+  } catch (error) {
+    if (!(error instanceof HTTPError) || ![409, 403].includes(error.status)) throw error;
+    space.check(where);
+    changed = true;
+  }
+  if (!changed) return;
+  const db = store.records.connection();
+  const invalidated = transaction(db, () => {
+    space.check(where);
+    const source = findSource(db, record.profile_id, record.id);
+    const current = store.records.get(record.id);
+    const latest = previous(store, origin.account, origin.file);
+    if (
+      !source ||
+      !current ||
+      !latest ||
+      latest.source_id !== record.id ||
+      latest.superseded_at ||
+      latest.file_version !== origin.version
+    )
+      return false;
+    retireRevision(db, source, now, current);
+    store.records.update(record.id, { pinecone_synced: 0 });
+    db.prepare(
+      'UPDATE box_sources SET superseded_at=? WHERE profile_id=? AND source_id=? AND version=?',
+    ).run(now.toISOString(), record.profile_id, record.id, latest.version);
+    return true;
+  });
+  if (invalidated) notify();
+  throw new HTTPError(
+    412,
+    'Box could not confirm this private version. Choose the current file in Vault.',
+  );
+}
