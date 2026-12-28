@@ -53,21 +53,23 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
             : data.trackingStatus === 'quiet'
               ? 'Your space'
               : 'Add your dates';
-  const size = pregnancy?.milestone.size;
+  const size = pregnancy?.milestone?.size;
   const hint =
     pregnancy && size
       ? /^(a|an) /i.test(size)
         ? 'Size of ' + size.toLowerCase()
         : size
-      : !cycle
-        ? data.trackingStatus === 'cycle'
-          ? 'Log your period'
-          : 'Tracking preferences'
-        : cycle.daysOverdue
-          ? `${cycle.daysOverdue}d past estimate`
-          : cycle.daysUntilNextPeriod === 0
-            ? 'Period expected today'
-            : `Next period in ${cycle.daysUntilNextPeriod} ${cycle.daysUntilNextPeriod === 1 ? 'day' : 'days'}`;
+      : pregnancy
+        ? 'Estimated from your dates'
+        : !cycle
+          ? data.trackingStatus === 'cycle'
+            ? 'Log your period'
+            : 'Tracking preferences'
+          : cycle.daysOverdue
+            ? `${cycle.daysOverdue}d past estimate`
+            : cycle.daysUntilNextPeriod === 0
+              ? 'Period expected today'
+              : `Next period in ${cycle.daysUntilNextPeriod} ${cycle.daysUntilNextPeriod === 1 ? 'day' : 'days'}`;
   return (
     <button className={pregnancy ? 'cycle-ring prenatal' : 'cycle-ring'} onClick={open}>
       <svg aria-hidden="true" viewBox="0 0 260 260" fill="none">

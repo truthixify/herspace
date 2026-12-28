@@ -31,6 +31,7 @@ export function confirmedPeriod(value: unknown, capture: Capture, payload: objec
 }
 const ack = z.object({
   receipt: receiptSchema,
+  episodeId: z.string().min(1).nullable().optional(),
   log: z.object({ id: z.string().min(1), created_at: z.iso.datetime(), log_date: z.iso.date() }),
   safetyLevel: level,
   memoryStatus: z.enum([
@@ -65,6 +66,7 @@ export function confirmedLog(result: unknown, capture: Capture, payload: object)
       ? payload.log_date
       : localTime(new Date(capture.occurredAt), capture.timeZone).date;
   if (
+    (checked.data.episodeId ?? null) === (capture.episodeId ?? null) &&
     receipt.clientEventId === capture.clientEventId &&
     receipt.entryId === log.id &&
     safetyLevel === safety.level &&

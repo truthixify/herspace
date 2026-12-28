@@ -1,3 +1,6 @@
+import { delivery } from '../native/phoneEffects';
+import { phone } from '../native/runtime';
+import { validateSpace } from '../access/session';
 import { useLog } from '../native/drafts';
 import { useState, useRef, type FormEvent } from 'react';
 import { ArrowRight, CalendarDays, Pause, Plus, Settings2 } from 'lucide-react';
@@ -16,10 +19,11 @@ const title = {
   cycle: 'Return to cycle tracking',
 };
 type Action = keyof typeof title;
-type Options = { data: State; refresh: () => Promise<void> };
+type Options = { data: State; refresh: () => Promise<void>; apply: (next: State) => void };
 function TrackingChange({
   action,
   data,
+  apply,
   refresh,
   close,
 }: Options & { action: Action; close: () => void }) {
@@ -47,23 +51,63 @@ function TrackingChange({
       ...(action === 'end' ? { outcome: value('outcome'), endDate: value('endDate') } : {}),
       ...(ending ? { support } : {}),
       ...(ask
-        ? { reminders, ...(prenatal ? { prenatal: reminders && form.has('prenatal') } : {}) }
+        ? {
+            reminders,
+            ...(prenatal
+              ? {
+                  prenatal: reminders && form.has('prenatal'),
+                  contentLocale: value('contentLocale'),
+                }
+              : {}),
+          }
         : {}),
     };
     report('');
     pause(true);
+    const localOwner =
+      phone.installed && api.owner ? api.owner.scope + '|' + api.owner.deviceId : null;
+    const silence = localOwner
+      ? delivery.hold(localOwner, data.scheduleRevision).then(
+          () => true,
+          () => false,
+        )
+      : Promise.resolve(true);
     try {
-      if (action === 'start') await write('pregnancies', changes);
+      let next: State;
+      if (action === 'start') next = await write<State>('pregnancies', changes);
       else if (original)
-        await api<State>('pregnancies/' + original.id, { action, ...changes }, 'PATCH', {
+        next = await api<State>('pregnancies/' + original.id, { action, ...changes }, 'PATCH', {
           'If-Match': '"' + original.revision + '"',
         });
       else throw new Error('Reopen tracking settings.');
-      await refresh();
+      if (
+        !next.episode ||
+        next.scheduleRevision <= data.scheduleRevision ||
+        (action === 'start'
+          ? next.episode.status !== 'active' || next.episodeId === original?.id
+          : next.episode.id !== original?.id || next.episode.revision !== original.revision + 1)
+      )
+        throw new Error('Check your current tracking status before trying again.');
+      apply(validateSpace(next));
+      const cleared = await silence;
+      if (!cleared) {
+        report(
+          'Tracking changed. This phone could not confirm alert cancellation. Check phone reminders before leaving.',
+        );
+        return;
+      }
       close();
+      void refresh();
     } catch (e) {
       if (e instanceof ApiFailure && e.status === 412) await refresh();
-      report(errorMessage(e));
+      report(
+        errorMessage(e) +
+          (localOwner
+            ? (await silence)
+              ? ' The earlier schedule was paused on this phone. Verify your choices before enabling phone reminders again.'
+              : ' This phone could not confirm cancellation. Check phone reminders.'
+            : ''),
+      );
     } finally {
       pause(false);
     }
@@ -165,6 +209,23 @@ function TrackingChange({
               <p className="muted">Period estimates stay off until you ask for them.</p>
             </>
           )}
+          {ask && prenatal && data.weeklyLocales.length > 0 && (
+            <label>
+              Weekly guidance region
+              <select
+                name="contentLocale"
+                defaultValue={action === 'preferences' ? (original?.content_locale ?? '') : ''}
+              >
+                <option value="">No weekly guidance</option>
+                {data.weeklyLocales.map((locale) => (
+                  <option value={locale} key={locale}>
+                    {new Intl.DisplayNames(['en'], { type: 'region' }).of(locale.slice(-2))} ·
+                    English
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {ask && (
             <>
               <label className="agreement">
@@ -191,14 +252,13 @@ function TrackingChange({
             <small>Offline devices update when they reconnect.</small>
           )}
         </fieldset>
-        {stale ? (
+        {stale && !busy ? (
           <p role="alert">
             Your tracking settings changed on another device. Close this page to review the latest
             choices.
           </p>
-        ) : (
-          error && <p role="alert">{error}</p>
-        )}
+        ) : null}
+        {error && <p role="alert">{error}</p>}
         <button className="primary" disabled={busy || stale}>
           {action === 'end'
             ? 'End this timeline'
@@ -218,12 +278,13 @@ function TrackingChange({
   );
 }
 
-export function Tracking({ data, refresh }: Options) {
+export function Tracking({ data, refresh, apply }: Options) {
   const [action, open] = useState<Action>();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const { episode, pregnancy, trackingStatus: status } = data;
   const [error, report] = useState('');
   const [busy, pause] = useState(false);
+  const [saved, confirmSave] = useState<{ id: string | null; text: string }>();
   const saveLog = useLog(data);
   const current = episode && episode.status !== 'ended';
   const quiet = status === 'quiet' || status === 'recovery';
@@ -245,8 +306,15 @@ export function Tracking({ data, refresh }: Options) {
     if (busy) return;
     pause(true);
     report('');
+    confirmSave(undefined);
     try {
       const confirmed = await saveLog({ fetal_kicks: 1 });
+      confirmSave({
+        id: data.episodeId,
+        text: confirmed
+          ? 'Saved to your space.'
+          : 'Saved on this phone. The count updates after sync.',
+      });
       if (confirmed) await refresh();
     } catch (e) {
       report(errorMessage(e));
@@ -275,7 +343,18 @@ export function Tracking({ data, refresh }: Options) {
             Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
           </strong>
           <p>Estimated due date · {shortDate(pregnancy.estimatedDueDate, true)}</p>
-          <p>{pregnancy.milestone.bodyChanges}</p>
+          <p>
+            Based on {episode?.due_date ? 'your due date' : 'your last period'}. You can update this
+            estimate with your clinician’s dates.
+          </p>
+          {pregnancy.milestone ? (
+            <>
+              <p>{pregnancy.milestone.bodyChanges}</p>
+              <p>{pregnancy.milestone.question}</p>
+            </>
+          ) : (
+            <p>Weekly guidance is off. Your reported dates and entries remain available.</p>
+          )}
         </>
       ) : (
         data.trackingPrompt && (
@@ -313,6 +392,7 @@ export function Tracking({ data, refresh }: Options) {
             If movements slow, stop or change, contact your maternity team immediately. Don’t wait
             to log a count.
           </p>
+          {saved?.id === data.episodeId && <p role="status">{saved.text}</p>}
           {error && <p role="alert">{error}</p>}
         </div>
       )}
@@ -340,6 +420,7 @@ export function Tracking({ data, refresh }: Options) {
         <TrackingChange
           action={action}
           data={data}
+          apply={apply}
           refresh={refresh}
           close={() => {
             open(undefined);

@@ -225,6 +225,10 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         ALTER TABLE daily_logs ADD COLUMN declined_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(declined_json) AND json_type(declined_json)='array');
         ALTER TABLE daily_logs ADD COLUMN cravings TEXT CHECK(length(cravings) BETWEEN 1 AND 500);
         `);
+      if (version < 15)
+        db.exec(
+          'ALTER TABLE pregnancies ADD COLUMN content_locale TEXT CHECK(content_locale IS NULL OR length(content_locale)=5)',
+        );
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

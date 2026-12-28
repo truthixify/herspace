@@ -1,3 +1,4 @@
+import { localTime } from '../../../src/domain/dates';
 import { fieldName, type Answer } from '../../../src/domain/check-in';
 import { useContext, useState } from 'react';
 import { CloudOff, RefreshCw } from 'lucide-react';
@@ -38,21 +39,33 @@ function details(info: {
 function Comparison({ entry }: { entry: Draft }) {
   const api = useApi();
   const queue = useContext(Drafts);
+  const [when, setOriginal] = useState('');
+  const [pending, lock] = useState(false);
   const [saved, show] = useState('');
   const [confirming, confirm] = useState(false);
   const [error, report] = useState('');
   async function compare() {
     report('');
+    show('');
+    setOriginal('');
+    lock(true);
     try {
       const kind = 'fetal_kicks' in entry.payload ? 'movement' : 'log';
       let cursor: string | null = null;
+      const date = localTime(new Date(entry.occurredAt), entry.timeZone).date;
+      let closed: string | undefined;
       do {
         const page: ReturnType<typeof history> = await api(
           'history?kind=' +
             kind +
-            '&limit=50' +
+            '&limit=50&episodeId=' +
+            encodeURIComponent(entry.episodeId ?? 'cycle') +
+            (kind === 'movement' ? '&on=' + date : '') +
             (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
         );
+        closed = page.episodes.find(
+          (row) => row.id === entry.episodeId && row.status === 'ended',
+        )?.startedAt;
         const match = page.items.find(
           (i) =>
             i.occurredAt === entry.occurredAt &&
@@ -77,11 +90,25 @@ function Comparison({ entry }: { entry: Draft }) {
         }
         cursor = page.nextCursor;
       } while (cursor);
+      if (closed && kind === 'movement')
+        setOriginal(localTime(new Date(closed), entry.timeZone).date);
       show(
         'No entry at this time in the original timeline. Check History before entering it again.',
       );
     } catch (e) {
       report(errorMessage(e));
+    } finally {
+      lock(false);
+    }
+  }
+  async function keep() {
+    lock(true);
+    try {
+      await queue?.keepOriginalMovement(entry.clientEventId);
+    } catch (e) {
+      report(errorMessage(e));
+    } finally {
+      lock(false);
     }
   }
   return (
@@ -91,10 +118,21 @@ function Comparison({ entry }: { entry: Draft }) {
         Tracking or the saved entry may have changed. Sync is paused. This copy stays in its
         original timeline.
       </p>
-      <button className="secondary" onClick={compare}>
+      <button className="secondary" disabled={pending} onClick={compare}>
         Compare with history
       </button>
       {saved && <p role="status">{saved}</p>}
+      {when && (
+        <>
+          <p>
+            Timeline started {when}. This movement can only go in that history. It won’t count
+            toward a later pregnancy.
+          </p>
+          <button disabled={pending} className="secondary" onClick={keep}>
+            Save in the original history
+          </button>
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
       {confirming ? (
         <>
@@ -114,7 +152,7 @@ function Comparison({ entry }: { entry: Draft }) {
           </button>
         </>
       ) : (
-        <button className="text-btn" onClick={() => confirm(true)}>
+        <button className="text-btn" disabled={pending} onClick={() => confirm(true)}>
           Discard this copy
         </button>
       )}

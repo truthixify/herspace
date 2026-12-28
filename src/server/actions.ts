@@ -9,7 +9,7 @@ import { periodSafety } from '../domain/period.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { transaction } from '../storage/db.js';
 import { trackingFor, sourceMatches, reconcilePeriodReminders } from '../storage/episodes.js';
-import { updatePreviewTracking, verifyEpisode } from './pregnancies.js';
+import { updatePreviewTracking, verifyEpisode, originalMovement } from './pregnancies.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -153,7 +153,12 @@ const logSchema = schemas.daily_logs
   .strict();
 export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   const { store, profile, now, events } = scope;
-  const data = logSchema.parse(body);
+  const resolving = z
+    .strictObject({ fetal_kicks: z.literal(1), resolution: z.literal('original') })
+    .safeParse(body);
+  const data = logSchema.parse(
+    resolving.success ? { fetal_kicks: resolving.data.fetal_kicks } : body,
+  );
   data.symptoms = [...new Set(data.symptoms)].sort();
   if (data.declined) data.declined.sort();
   const issue = checkAnswers(data);
@@ -177,7 +182,8 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     data,
     capture,
     () => {
-      verifyEpisode(scope, capture, data.fetal_kicks != null);
+      const original = resolving.success ? originalMovement(scope, capture) : null;
+      if (!original) verifyEpisode(scope, capture, data.fetal_kicks != null);
       const id = randomUUID();
       const entry = store.logs.create({
         id,
@@ -195,6 +201,16 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
         free_text: data.free_text,
         created_at,
       });
+      if (original) {
+        const linked = scope.db
+          .prepare(
+            "UPDATE entry_sources SET episode_id=?,episode_revision=? WHERE profile_id=? AND source_id=? AND kind='movement'",
+          )
+          .run(original.id, original.revision, profile.id, id);
+        if (linked.changes !== 1)
+          throw new HTTPError(409, 'Couldn’t confirm this movement’s original timeline.');
+        return { id, value: entry };
+      }
       if (entry.fetal_kicks !== null && (entry.declined_json?.length || entry.cravings))
         scope.db
           .prepare("UPDATE entry_sources SET kind='log' WHERE profile_id=? AND source_id=?")
@@ -241,9 +257,17 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     if (safety.level === 'urgent') alertUrgent(scope, profile.id, safety);
     events.emit({ type: 'log_saved', id: log.id, profileId: profile.id });
   }
-  const memoryStatus = safety.level === 'urgent' ? 'off' : await processMemory(scope, log.id);
+  const episodeId =
+    scope.db
+      .prepare('SELECT episode_id FROM entry_sources WHERE profile_id=? AND source_id=?')
+      .get(profile.id, log.id)?.episode_id ?? null;
+  const memoryStatus =
+    safety.level === 'urgent' || resolving.success || episodeId !== tracking.episodeId
+      ? 'off'
+      : await processMemory(scope, log.id);
   return {
     log,
+    episodeId,
     safety,
     safetyLevel: safety.level,
     memorySynced: memoryStatus === 'complete',

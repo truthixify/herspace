@@ -53,6 +53,7 @@ export class Delivery {
   private current?: { owner: string; revision: number };
   private generation = 0;
   private warned = false;
+  private held?: { owner: string; revision: number };
   private tactile = false;
   constructor(
     private bridge: DeliveryBridge | null,
@@ -78,7 +79,20 @@ export class Delivery {
     );
     return next;
   }
+  hold(owner: string, revision: number) {
+    const api = this.bridge;
+    if (!api || (this.current?.owner === owner && this.current.revision > revision))
+      return Promise.resolve();
+    this.held = { owner, revision };
+    return this.serial(async () => {
+      if (this.held?.owner !== owner || this.held.revision !== revision) return;
+      const prior = await api.pending();
+      if (prior.length) await api.remove(prior.map((i) => i.id));
+      await api.clearDelivered();
+    });
+  }
   reset() {
+    this.held = undefined;
     this.generation++;
     this.tactile = false;
     this.warned = false;
@@ -91,18 +105,20 @@ export class Delivery {
       await api.clearDelivered();
     });
   }
-  sync(owner: string, plan: ReminderSchedule, enabled: boolean, ask = false) {
+  sync(owner: string, plan: ReminderSchedule, enabled: boolean, ask = false, quiet = false) {
     const generation = this.generation;
     return this.serial(async () => {
       const api = this.bridge;
       if (!api || generation !== this.generation) return;
       if (this.current?.owner === owner && this.current.revision > plan.revision) return;
+      if (this.held?.owner === owner && this.held.revision >= plan.revision && !ask) return;
+      this.held = undefined;
       this.current = { owner, revision: plan.revision };
       const permission = enabled ? await api.access(ask) : ('unavailable' as const);
       const before = await api.pending();
       if (generation !== this.generation) return;
       const { items, limited } =
-        permission === 'granted' && !this.warned
+        permission === 'granted' && !this.warned && !quiet
           ? requests(owner, plan, this.clock())
           : { items: [], limited: false };
       const wanted = new Map(items.map((i) => [i.id, i.extra.stamp]));
@@ -112,8 +128,9 @@ export class Delivery {
         .map((i) => i.id);
       const add = items.filter((i) => known.get(i.id) !== i.extra.stamp);
       if (remove.length) await api.remove(remove);
-      if (permission !== 'granted' || this.warned) await api.clearDelivered();
+      if (permission !== 'granted' || this.warned || quiet) await api.clearDelivered();
       if (generation !== this.generation) return;
+      if (this.held) return;
       if (add.length && !this.warned) await api.add(add);
       return { revision: plan.revision, permission, count: items.length, limited };
     });

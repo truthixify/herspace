@@ -246,7 +246,10 @@ export function TodayScreen({
           >
             <CalendarDays className="nudge-symbol" size={23} />
             <span>
-              {pregnancy?.milestone.comfort ??
+              {pregnancy?.milestone?.comfort ??
+                (pregnancy
+                  ? 'Estimated due date · ' + shortDate(pregnancy.estimatedDueDate, true)
+                  : null) ??
                 data.trackingPrompt ??
                 cycle?.guidance ??
                 (data.setup?.goal === 'wellbeing'
@@ -288,8 +291,20 @@ export function TodayScreen({
               <h3>
                 Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
               </h3>
-              <p>{pregnancy.milestone.bodyChanges}</p>
-              <p>{pregnancy.milestone.comfort}</p>
+              {pregnancy.milestone ? (
+                <>
+                  <p>{pregnancy.milestone.bodyChanges}</p>
+                  <p>{pregnancy.milestone.comfort}</p>
+                </>
+              ) : (
+                <p>
+                  Based on{' '}
+                  {data.episode?.due_date
+                    ? 'the due date you entered'
+                    : 'your reported last period'}
+                  . You can update your dates at any time.
+                </p>
+              )}
               <p>Estimated due date · {shortDate(pregnancy.estimatedDueDate, true)}</p>
               <button
                 className="primary"

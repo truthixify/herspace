@@ -50,7 +50,9 @@ const record = z.strictObject({
   origin: z.enum(['ios', 'android']),
   payload: log,
 });
-const item = record.extend({ review: z.boolean() });
+const item = record
+  .extend({ review: z.boolean(), resolution: z.literal('original').optional() })
+  .refine((row) => !row.resolution || (!!row.episodeId && 'fetal_kicks' in row.payload));
 const address = { scope: z.uuid(), endpoint: z.string().min(1) };
 const previous = z.strictObject({ version: z.literal(1), ...address, items: z.array(record) });
 const current = z.strictObject({
@@ -255,6 +257,22 @@ export class DraftQueue {
         ...book,
         items: [...book.items, draft],
         alert: book.alert || localSafety(draft).level === 'urgent',
+      };
+    });
+  }
+  keepOriginalMovement(eventId: string) {
+    return this.update((book) => {
+      const first = book.items[0];
+      if (
+        !first?.review ||
+        !first.episodeId ||
+        first.clientEventId !== eventId ||
+        !('fetal_kicks' in first.payload)
+      )
+        throw new Error('Compare the pending movement with its original timeline first.');
+      return {
+        ...book,
+        items: [{ ...first, review: false, resolution: 'original' }, ...book.items.slice(1)],
       };
     });
   }

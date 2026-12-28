@@ -306,6 +306,15 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                     <VaultScreen
                       key={data.profile.id}
                       data={data}
+                      applyTracking={(next) => {
+                        setData((current) =>
+                          !current ||
+                          current.profile.id !== next.profile.id ||
+                          current.scheduleRevision > next.scheduleRevision
+                            ? current
+                            : next,
+                        );
+                      }}
                       choose={__HERSPACE_DEV__ ? choose : undefined}
                       refresh={refresh}
                     />

@@ -215,3 +215,37 @@ it('negotiates MP4 on iPhone, WebM on Android, and only recognized recording MIM
   expect(recordingType('audio/webm;codecs=opus')).toBe('audio/webm');
   expect(recordingType('video/mp4')).toBeUndefined();
 });
+
+it('holds an obsolete plan immediately while a tracking change is still in flight and rejects a late response', async () => {
+  const { app, api, pending, delivered, advance } = device();
+  const initial = snapshot(1, [item('one', 1), item('two', 2)]);
+  await app.sync('scope', initial, true);
+  advance(1);
+  expect(delivered).toHaveLength(1);
+  expect(pending.size).toBe(1);
+  const began = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<void>();
+  api.access.mockImplementationOnce(async () => {
+    began.resolve();
+    await late.promise;
+    return 'granted';
+  });
+  const old = app.sync('scope', initial, true);
+  await began.promise;
+  const hold = app.hold('scope', 1);
+  late.resolve();
+  await Promise.all([old, hold]);
+  expect(delivered).toHaveLength(0);
+  expect(pending.size).toBe(0);
+  expect(await app.sync('scope', initial, true)).toBeUndefined();
+  const revised = snapshot(2, [item('changed', 2, 2)]);
+  expect((await app.sync('scope', revised, true))?.count).toBe(1);
+  await app.hold('scope', 1);
+  expect(pending.size).toBe(1);
+  delivered.push(1);
+  await app.sync('scope', snapshot(3, []), true, false, true);
+  expect(delivered).toHaveLength(0);
+  expect(pending.size).toBe(0);
+  await app.sync('scope', revised, true);
+  expect(pending.size).toBe(0);
+});

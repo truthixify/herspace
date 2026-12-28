@@ -37,6 +37,8 @@ export async function prepareWrites(owner: { scope: string; deviceId: string }, 
     owner.scope + '|' + owner.deviceId,
     state.reminderSchedule,
     await option('phoneReminders'),
+    false,
+    !state.remindersEnabled,
   );
   if (!applied || !phone.paired) throw new Error('Reopen your space to check your reminders.');
   return queue;

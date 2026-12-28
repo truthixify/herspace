@@ -37,6 +37,7 @@ export function PhoneControls({
           plan,
           wanted,
           choice === true,
+          !data.remindersEnabled,
         );
         if (!result || !phone.paired || ticket !== revision.current) return;
         const active = result.permission === 'granted';
@@ -44,13 +45,15 @@ export function PhoneControls({
         say(
           paused
             ? 'Routine reminders are paused while urgent help is open.'
-            : active
-              ? result.count +
-                ' reminders scheduled on this phone.' +
-                (result.limited ? ' Open the app regularly to schedule the rest.' : '')
-              : wanted
-                ? 'Notifications are unavailable. Check system settings. You can still see reminders in Today.'
-                : 'Phone reminders are off.',
+            : !data.remindersEnabled
+              ? 'Your current tracking choices have no routine alerts.'
+              : active
+                ? result.count +
+                  ' reminders scheduled on this phone.' +
+                  (result.limited ? ' Open the app regularly to schedule the rest.' : '')
+                : wanted
+                  ? 'Notifications are unavailable. Check system settings. You can still see reminders in Today.'
+                  : 'Phone reminders are off.',
         );
         const applied = result.revision + '|' + result.permission;
         if (last.current !== applied) {
@@ -71,7 +74,7 @@ export function PhoneControls({
         );
       }
     },
-    [api, owner, plan, paused, refresh],
+    [api, owner, plan, paused, refresh, data.remindersEnabled],
   );
 
   useEffect(() => {

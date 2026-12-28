@@ -59,7 +59,7 @@ function compose(choice: Choice, { context, memories, text, example }: Prompt) {
       : `Would you like to try ${activity.title.toLowerCase()}?`
     : '';
   const calendar = pregnancy
-    ? `You’re at week ${pregnancy.gestationalWeeks}, day ${pregnancy.remainderDays}, with an estimated due date of ${pregnancy.estimatedDueDate}. ${pregnancy.milestone.comfort}`
+    ? `You’re at week ${pregnancy.gestationalWeeks}, day ${pregnancy.remainderDays}, with an estimated due date of ${pregnancy.estimatedDueDate}. ${pregnancy.milestone?.comfort ?? ''}`
     : profile.mode === 'cycle' && cycle
       ? `You’re on day ${cycle.cycleDay} of an estimated ${cycle.cycleLength}-day cycle. ${cycle.daysOverdue ? cycle.guidance : 'Your next period is estimated for ' + cycle.nextPeriodDate + '.'}`
       : (context.trackingPrompt ?? 'Let’s add your dates in Vault so I can work that out.');
@@ -88,7 +88,7 @@ function compose(choice: Choice, { context, memories, text, example }: Prompt) {
       : undefined;
   const reviewed = selected?.value;
   const records =
-    appointment && pregnancy
+    appointment && pregnancy?.milestone
       ? 'One question you could bring to your visit is “' +
         pregnancy.milestone.question +
         '” You can prepare a visit brief in Vault.'

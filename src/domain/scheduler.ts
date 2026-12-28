@@ -108,15 +108,15 @@ export function recurring(now: Date, store: Store, profile: Profile, through: st
         'Your period may be close',
         'Would you like to set aside your usual supplies?',
       );
-    if (current.pregnancy) {
-      const { estimatedDueDate, gestationalWeeks, milestone } = current.pregnancy;
+    if (current.pregnancy?.milestone) {
+      const { estimatedDueDate, gestationalWeeks } = current.pregnancy;
       add(
         day,
         '07:00',
         episodeKey + estimatedDueDate + ':' + gestationalWeeks,
         'appointment_prep',
         'Planning for week ' + gestationalWeeks,
-        milestone.question,
+        current.pregnancy.milestone.question,
       );
     }
     if (current.prenatalEnabled)
@@ -159,7 +159,7 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
         row.kind === 'period_upcoming'
           ? !items.has(row.id)
           : row.kind === 'appointment_prep'
-            ? !tracking.pregnancy
+            ? !tracking.pregnancy?.milestone
             : row.kind === 'prenatal_vitamin'
               ? !tracking.prenatalEnabled
               : false;

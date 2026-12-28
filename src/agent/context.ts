@@ -88,7 +88,7 @@ export function dashboard(store: Store, profile: Profile, now: Date) {
         !context.safetyNotice &&
         context.remindersEnabled &&
         (r.kind === 'appointment_prep'
-          ? !!context.pregnancy
+          ? !!context.pregnancy?.milestone
           : r.kind === 'prenatal_vitamin'
             ? context.prenatalEnabled
             : r.kind === 'period_upcoming'

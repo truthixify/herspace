@@ -2,8 +2,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { localTime, daysBetween } from '../domain/dates.js';
 import type { EventBus } from '../domain/events.js';
+import { approvedRegions } from '../domain/weekly-review.js';
 import { transaction } from '../storage/db.js';
 import {
+  trackingFor,
   bumpSchedule,
   latestEpisode,
   insertEpisode,
@@ -26,7 +28,15 @@ const dateFields = {
   lmpDate: z.iso.date().nullable().default(null),
   dueDate: z.iso.date().nullable().default(null),
 };
-const preferences = { reminders: z.boolean().default(false), prenatal: z.boolean().default(false) };
+const preferences = {
+  contentLocale: z
+    .string()
+    .regex(/^en-[A-Z]{2}$/)
+    .nullable()
+    .optional(),
+  reminders: z.boolean().default(false),
+  prenatal: z.boolean().default(false),
+};
 const start = z.strictObject({ ...dateFields, ...preferences });
 const change = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('dates'), ...dateFields }),
@@ -79,12 +89,13 @@ function saveChanges(context: Context, previous: Episode, patch: Partial<Episode
   const next = { ...previous, ...patch, updated_at: now.toISOString() };
   db.prepare(
     `UPDATE pregnancies SET status=?, lmp_date=?,due_date=?,updated_at=?,revision=revision+1,
-    reminders=?,prenatal=?,closed_at=?,outcome=?,end_date=?,support=?,cycle_since=? WHERE id=? AND profile_id=?`,
+    content_locale=?,reminders=?,prenatal=?,closed_at=?,outcome=?,end_date=?,support=?,cycle_since=? WHERE id=? AND profile_id=?`,
   ).run(
     next.status,
     next.lmp_date,
     next.due_date,
     next.updated_at,
+    next.content_locale ?? null,
     next.reminders,
     next.prenatal,
     next.closed_at,
@@ -105,6 +116,11 @@ function saveChanges(context: Context, previous: Episode, patch: Partial<Episode
   invalidate(context);
 }
 
+function approvedLocale(value: string | null | undefined, day: string) {
+  if (value && !approvedRegions(day).includes(value))
+    throw new HTTPError(422, 'Weekly guidance is unavailable for this region.');
+  return value ?? null;
+}
 export function startPregnancy(context: Context, body: unknown, capture?: Capture) {
   const { db, profile, now, store, events } = context;
   if (!capture || capture.episodeId)
@@ -131,6 +147,7 @@ export function startPregnancy(context: Context, body: unknown, capture?: Captur
         now.toISOString(),
         data.reminders,
         data.reminders && data.prenatal,
+        approvedLocale(data.contentLocale, localTime(now, profile.timezone).date),
       );
       invalidate(context);
       return { id, value: updated };
@@ -177,6 +194,7 @@ export function modifyPregnancy(
         if (data.action === 'resume' ? current.status !== 'paused' : !active) throw invalid();
         saveChanges(context, current, {
           status: 'active',
+          content_locale: approvedLocale(data.contentLocale, today),
           reminders: Number(data.reminders),
           prenatal: Number(data.reminders && data.prenatal),
         });
@@ -243,7 +261,7 @@ export function updatePreviewTracking(context: Context, updated: Profile) {
 }
 
 export function verifyEpisode(
-  { db, profile }: Pick<Context, 'db' | 'profile'>,
+  { db, profile, now, store }: Pick<Context, 'db' | 'profile' | 'now' | 'store'>,
   capture: Capture | undefined,
   movement = false,
 ) {
@@ -254,6 +272,34 @@ export function verifyEpisode(
       409,
       'Tracking has changed. Review this entry in its original context before saving.',
     );
+  if (
+    movement &&
+    trackingFor(store, profile, localTime(now, profile.timezone).date).status === 'beyond-range'
+  )
+    throw new HTTPError(409, 'Review your dates before logging a movement.');
   if (movement && (!id || current?.status !== 'active'))
     throw new HTTPError(400, 'Movement tracking requires an active pregnancy.');
+}
+
+export function originalMovement(context: Pick<Context, 'profile' | 'db'>, capture?: Capture) {
+  if (!capture?.episodeId || capture.origin === 'web')
+    throw new HTTPError(409, 'Review this movement on the phone that saved it.');
+  const row = context.db
+    .prepare(
+      "SELECT id,revision,started_at,closed_at,end_date FROM pregnancies WHERE profile_id=? AND id=? AND status='ended'",
+    )
+    .get(context.profile.id, capture.episodeId);
+  if (
+    !row ||
+    !row.closed_at ||
+    String(row.started_at) > capture.occurredAt ||
+    String(row.closed_at) < capture.occurredAt ||
+    (row.end_date &&
+      String(row.end_date) < localTime(new Date(capture.occurredAt), capture.timeZone).date)
+  )
+    throw new HTTPError(
+      409,
+      'The original timeline could not be confirmed for this time. The movement has not been added.',
+    );
+  return { id: capture.episodeId, revision: Number(row.revision) };
 }

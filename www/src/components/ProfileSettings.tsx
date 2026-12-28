@@ -230,10 +230,10 @@ export function ModeSettings({ data, refresh }: Props) {
             <h2>
               Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
             </h2>
-            <p>{pregnancy.milestone.size}</p>
+            <p>{pregnancy.milestone?.size}</p>
             <Sprig />
           </div>
-          <p>{pregnancy.milestone.bodyChanges}</p>
+          <p>{pregnancy.milestone?.bodyChanges}</p>
           <div className="section-head">
             <span>Due {shortDate(pregnancy.estimatedDueDate, true)}</span>
             <button className="text-btn" onClick={() => setEditing(true)}>
@@ -262,7 +262,7 @@ export function ModeSettings({ data, refresh }: Props) {
           </p>
           <details>
             <summary>For your next visit</summary>
-            <p>{pregnancy.milestone.question}</p>
+            <p>{pregnancy.milestone?.question}</p>
           </details>
         </div>
       )}

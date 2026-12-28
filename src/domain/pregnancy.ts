@@ -187,6 +187,7 @@ const comfort = {
   3: 'Build in short seated breaks and keep your feet supported.',
 };
 
+export const weeklyMaterial = { milestones, comfort };
 export function calculatePregnancy(profile: Pick<Profile, 'lmp_date' | 'due_date'>, today: string) {
   const estimatedDueDate = profile.due_date ?? (profile.lmp_date && addDays(profile.lmp_date, 280));
   if (!estimatedDueDate) return null;

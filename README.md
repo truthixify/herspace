@@ -107,6 +107,8 @@ A new check-in starts blank. You can record zero, leave a question unanswered or
 
 Open **History → Calendar** to see recorded days, estimates and planned reminders. Select a day to add an observation. Changes retain the recorded time zone. If two devices disagree, compare both versions, then review your edited fields on the latest version. You can reopen a conflicting draft until you close History. Prior versions are available for review while the entry exists.
 
+Pregnancy tracking works without dates. In Vault, pause updates, adjust dates, turn on reminders separately or stop without giving a reason. A movement awaiting review on a phone stays in its original timeline. Compare it with History before deciding to keep it there or discard the phone copy. Personal weekly material is unavailable until [clinical review](docs/clinical-safety.md#weekly-material).
+
 A web check-in remains in memory when you close the sheet. Resume and retry it before reloading or leaving. Only an alert marker and an opaque acknowledgement ID are kept in tab storage when available. A failed voice request cannot assess the recording. See [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/).
 
 - Cycle estimates use the intervals between up to six recent period starts. Dates can shift. Do not rely on this calendar for contraception. See [Johns Hopkins Medicine on the fertile window](https://www.hopkinsmedicine.org/health/wellness-and-prevention/calculating-your-monthly-fertility-window).

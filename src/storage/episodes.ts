@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { addDays, localTime } from '../domain/dates.js';
+import { approvedRegions } from '../domain/weekly-review.js';
 import { calculatePregnancy } from '../domain/pregnancy.js';
 import { calculateCycle } from '../domain/cycle.js';
 import type { Profile, Store } from './repositories.js';
@@ -25,6 +26,7 @@ const episode = z.object({
   end_date: optionalDate,
   support: support,
   cycle_since: optionalDate,
+  content_locale: z.string().nullable().optional(),
 });
 export type Episode = z.infer<typeof episode>;
 
@@ -34,6 +36,7 @@ export function insertEpisode(
   at: string,
   reminders = false,
   prenatal = false,
+  locale?: string | null,
 ) {
   const id = randomUUID();
   db.prepare(
@@ -49,6 +52,12 @@ export function insertEpisode(
     Number(reminders),
     Number(prenatal),
   );
+  if (locale)
+    db.prepare('UPDATE pregnancies SET content_locale=? WHERE profile_id=? AND id=?').run(
+      locale,
+      profile.id,
+      id,
+    );
   return id;
 }
 
@@ -109,6 +118,10 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
   const closed = episode?.status === 'ended';
   const inPregnancy = episode ? !closed : profile.mode === 'pregnancy';
   const estimated = inPregnancy ? calculatePregnancy(episode ?? profile, date) : null;
+  const weeklyLocales = approvedRegions(date);
+  const weekly =
+    !!globalThis.__HERSPACE_DEV__ ||
+    (!!episode?.content_locale && weeklyLocales.includes(episode.content_locale));
   const beyond = !!estimated && estimated.gestationalDays > 300;
   const status =
     episode?.status === 'paused'
@@ -157,7 +170,11 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
     remindersEnabled,
     scheduleRevision,
     episodeId: inPregnancy ? (episode?.id ?? null) : null,
-    pregnancy: status === 'active' ? estimated : null,
+    weeklyLocales,
+    pregnancy:
+      status === 'active' && estimated
+        ? { ...estimated, milestone: weekly ? estimated.milestone : null }
+        : null,
     prenatalEnabled: remindersEnabled && inPregnancy && (!episode || !!episode.prenatal),
   };
 }

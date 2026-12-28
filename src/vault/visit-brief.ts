@@ -130,7 +130,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
   const questions = [
     ...caution.slice(0, 2).map((c) => 'Can we review this? ' + concise(c.transcript, 66)),
     ...(labs.some((l) => l.flagged) ? ['Which flagged results need follow-up, and when?'] : []),
-    ...(profile.mode === 'pregnancy' && pregnancy ? [pregnancy.milestone.question] : []),
+    ...(profile.mode === 'pregnancy' && pregnancy?.milestone ? [pregnancy.milestone.question] : []),
     'What changes in these symptoms should prompt a call?',
     'Which comfort activities are appropriate for me?',
   ];

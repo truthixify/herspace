@@ -9,9 +9,10 @@ import '../styles/vault.css';
 interface Props {
   data: State;
   refresh: () => Promise<void>;
+  applyTracking: (next: State) => void;
   choose?: (id: string) => void;
 }
-export function VaultScreen({ data, refresh, choose }: Props) {
+export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
   const api = useApi();
   const [preferences, setPreferences] = useState(false);
   const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
@@ -127,7 +128,7 @@ export function VaultScreen({ data, refresh, choose }: Props) {
       {__HERSPACE_DEV__ && data.demo ? (
         <ModeSettings data={data} refresh={refresh} />
       ) : (
-        <Tracking data={data} refresh={refresh} />
+        <Tracking data={data} refresh={refresh} apply={applyTracking} />
       )}
       <section className="vault-actions">
         <div className="section-head">

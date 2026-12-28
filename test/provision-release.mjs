@@ -257,7 +257,7 @@ test('compiled owner initialization is idempotent and never reassigns an existin
   assert.deepEqual(JSON.parse(one.stdout), {
     owner: env.HERSPACE_OWNER_ID,
     environment: env.HERSPACE_ENVIRONMENT_ID,
-    schema: 14,
+    schema: 15,
     private: true,
     empty: true,
     ready: false,
