@@ -1,10 +1,16 @@
+import { once } from 'node:events';
+import { z } from 'zod';
+import type { DatabaseSync } from 'node:sqlite';
+import { HTTPError, jsonBody, sendJson } from '../server/http.js';
+import type { Options } from '../server/runtime.js';
+import { authoritySettings, OwnerAuthority } from './authority.js';
 import { checkRuntime, verifyFreshStore } from './install.js';
 import { isAbsolute } from 'node:path';
 import type { PersonalGate } from '../access/sessions.js';
 import { loadConfig } from '../config.js';
 import { auditSpriteEnvironment } from '../connectors/telemetry.js';
 import { createApp } from '../server/app.js';
-import { bindingSchema, openOwnerStore } from './store.js';
+import { bindingSchema, openOwnerStore, validateFile } from './store.js';
 
 class StartupError extends Error {}
 
@@ -53,13 +59,22 @@ export function createOwnerService(gate: PersonalGate, env: NodeJS.ProcessEnv = 
     throw new StartupError(
       'Personal startup requires an active owner and device authorization service.',
     );
-  const db = openOwnerStore(config.HERSPACE_DB_PATH, binding);
+  return service(openOwnerStore(config.HERSPACE_DB_PATH, binding), gate, config, env);
+}
+function service(
+  db: DatabaseSync,
+  gate: PersonalGate,
+  config: Options['config'],
+  env: NodeJS.ProcessEnv,
+  internal?: Options['internal'],
+) {
   try {
-    const app = createApp({ db, gate, config, env });
+    const app = createApp({ db, gate, config, env, internal });
     return {
       server: app.server,
       close: async () => {
         try {
+          if (gate instanceof OwnerAuthority) gate.close();
           await app.close();
         } finally {
           db.close();
@@ -72,24 +87,84 @@ export function createOwnerService(gate: PersonalGate, env: NodeJS.ProcessEnv = 
   }
 }
 
+function startPersonal(env: NodeJS.ProcessEnv) {
+  const { config, binding } = ownerConfiguration(env);
+  validateFile(config.HERSPACE_DB_PATH);
+  const keys = authoritySettings(env);
+  const db = openOwnerStore(config.HERSPACE_DB_PATH, binding);
+  let gate: OwnerAuthority;
+  try {
+    gate = new OwnerAuthority(db, binding, keys);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  return service(db, gate, config, env, async (req, res) => {
+    if (req.method === 'POST' && req.url === '/internal/revoke') {
+      await gate.control(req);
+      const { session } = z.strictObject({ session: z.uuid() }).parse(await jsonBody(req));
+      gate.invalidate(session);
+      return sendJson(res, { revoked: true });
+    }
+    if (
+      req.method === 'GET' &&
+      req.url === '/internal/ready' &&
+      gate.active() &&
+      req.headers.host === '127.0.0.1:' + config.PORT &&
+      ['127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') &&
+      !Object.keys(req.headers).some((k) =>
+        /^(?:origin|authorization|cookie|forwarded|via|x-|fly-|sec-fetch-site)/.test(k),
+      )
+    ) {
+      const schema = db.prepare('PRAGMA user_version').get()?.user_version;
+      return sendJson(res, { ...binding, private: true, schema, ready: true });
+    }
+    throw new HTTPError(404, 'Unknown route.');
+  });
+}
+async function listen(config: Options['config']) {
+  const app = startPersonal(process.env);
+  try {
+    app.server.listen(config.PORT, config.HERSPACE_BIND_HOST);
+    await once(app.server, 'listening');
+  } catch {
+    await app.close();
+    throw new StartupError('Could not start the personal listener.');
+  }
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void app.close().catch(() => {
+      process.exitCode = 1;
+    });
+  };
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  console.log('Personal service ready.');
+}
+
 if (import.meta.main) {
   try {
     const { config, binding } = ownerConfiguration(process.env);
     const action = process.argv[2];
     if (action === '--provision' || action === '--check-service') {
-      const setup = verifyFreshStore(config, binding, action === '--provision');
+      const setup = verifyFreshStore(
+        config,
+        binding,
+        action === '--provision',
+        authoritySettings(process.env),
+      );
       const ready =
         action === '--check-service' && (await checkRuntime(config, binding, setup.schema));
       console.log(JSON.stringify({ ...setup, ready }));
-    } else {
-      openOwnerStore(config.HERSPACE_DB_PATH, binding).close();
-      console.log('Personal storage preflight passed. No service was started.');
-    }
+    } else if (process.argv.length === 2) await listen(config);
+    else throw new StartupError('Unsupported personal service command.');
   } catch (error) {
     console.error(
       error instanceof StartupError
         ? error.message
-        : 'Unrecognized personal storage or account binding. Check the private volume.',
+        : 'Unrecognized personal storage or account binding. Check the private volume and verification settings.',
     );
     process.exitCode = 1;
   }

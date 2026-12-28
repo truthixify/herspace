@@ -16,6 +16,10 @@ import { repositories } from '../storage/repositories.js';
 import { syncRecords } from '../vault/records.js';
 
 export interface Options {
+  internal?: (
+    req: import('node:http').IncomingMessage,
+    res: import('node:http').ServerResponse,
+  ) => Promise<void>;
   removalLedger?: import('../access/removals.js').RemovalLedger;
   db: DatabaseSync;
   gate?: PersonalGate;

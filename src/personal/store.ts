@@ -9,7 +9,7 @@ const identifier = 0x48535043;
 export const bindingSchema = z.strictObject({ owner: z.uuid(), environment: z.uuid() });
 export type Binding = z.infer<typeof bindingSchema>;
 
-function validateFile(path: string) {
+export function validateFile(path: string) {
   if (
     !isAbsolute(path) ||
     path !== resolve(path) ||

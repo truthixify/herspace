@@ -42,12 +42,15 @@ const device = z.object({
   channel: z.enum(['web', 'native']),
 });
 export type Device = z.infer<typeof device>;
-export type Authority = {
+export type RequestAuthority = {
   environment: string;
-  device: Device;
+  device: Pick<Device, 'id'>;
   check: () => void;
-  reverify: () => Promise<void>;
   watch: (res: ServerResponse) => void;
+};
+export type Authority = RequestAuthority & {
+  device: Device;
+  reverify: () => Promise<void>;
 };
 export interface ProviderTerms {
   environment: string;
@@ -63,8 +66,8 @@ export interface PersonalGate {
   synthetic?: boolean;
   providers?: Partial<Record<'box' | 'llm' | 'pinecone' | 'deepgram' | 'workos', ProviderTerms>>;
   environment: string;
-  authorize: (req: IncomingMessage) => Authority;
-  scheduler: (req: IncomingMessage) => boolean;
+  authorize: (req: IncomingMessage) => RequestAuthority | Promise<RequestAuthority>;
+  scheduler: (req: IncomingMessage) => boolean | Promise<boolean>;
 }
 
 export class AccessRegistry {

@@ -12,6 +12,8 @@
 
 **Provisioning records.** The [allocation ledger](managed.md#owner-provisioning) keeps opaque ownership, job identity, one budget reservation and measured usage outside the owner volume. The managed start and status endpoints require the verification header and operation UUID. Under uncertain creation, retain the original identity and reconcile that resource before any further action.
 
+**Personal service authorization.** The [personal runtime](managed.md#personal-runtime) pins the verification authorities, assigned service and operating term in `service_authority`. The runtime records expiring single-use request identifiers in `used_requests` and revoked session identifiers in `invalidated_sessions`. Check owner, device, active session, target and request content before personal work. The scheduler has a separate signing authority. `GET /api/health` discloses only liveness and mode.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

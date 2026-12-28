@@ -1,12 +1,13 @@
 import { serveDownload } from './downloads.js';
 import { SharingError } from '../domain/consent.js';
+import { sha } from '../personal/delegation.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import { VoiceInputError } from '../connectors/deepgram.js';
-import { FileLimitError } from '../connectors/box.js';
+import { VoiceInputError, audioLimit } from '../connectors/deepgram.js';
+import { FileLimitError, maxBoxUpload } from '../connectors/box.js';
 import { GatewayError } from '../connectors/gateway.js';
 import { RecordFormatError } from '../vault/pdf-extractor.js';
 
@@ -28,7 +29,12 @@ export class HTTPError extends Error {
   }
 }
 
+const guards = new WeakMap<ServerResponse, () => void>();
+export function guardResponse(response: ServerResponse, check: () => void) {
+  guards.set(response, check);
+}
 export function sendJson(response: ServerResponse, data: unknown, status = 200) {
+  if (status < 400) guards.get(response)?.();
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -97,13 +103,32 @@ export function sendError(response: ServerResponse, error: unknown) {
   );
 }
 
-async function readBody(request: IncomingMessage, max: number) {
+const authenticated = new WeakMap<IncomingMessage, Buffer<ArrayBuffer>>();
+export function payloadLimit(method: string, target: string) {
+  if (method === 'GET' || method === 'HEAD') return 0;
+  const path = target.split('?')[0];
+  if (method === 'POST' && path === '/api/vault/upload') return maxBoxUpload;
+  if (method === 'POST' && path === '/api/companion/voice') return audioLimit - 1 + 64 * 1024;
+  return 64 * 1024;
+}
+export async function authenticateBody(request: IncomingMessage, expected: string) {
+  const body = await readBody(request, payloadLimit(request.method ?? '', request.url ?? ''));
+  if (sha(body) !== expected) throw new HTTPError(401, 'Verify this device to continue.');
+  authenticated.set(request, body);
+}
+
+export async function readBody(request: IncomingMessage, max: number) {
   const tooLarge = new HTTPError(413, 'Request is too large.');
   if (Number(request.headers['content-length']) > max) throw tooLarge;
+  const verified = authenticated.get(request);
+  if (verified) {
+    if (verified.byteLength > max) throw tooLarge;
+    return verified;
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    const bytes = Buffer.from(chunk);
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
     if (size > max) throw tooLarge;
     chunks.push(bytes);

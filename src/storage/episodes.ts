@@ -139,8 +139,13 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
         return date <= anniversary.toISOString().slice(0, 10);
       });
   const currentOrRecentPregnancy = inPregnancy || recent;
+  const configured =
+    globalThis.__HERSPACE_DEV__ ||
+    !!db.prepare('SELECT 1 FROM profile_setup WHERE profile_id=?').get(profile.id);
   const remindersEnabled =
-    (!episode || !!episode.reminders) && !['paused', 'beyond-range', 'quiet'].includes(status);
+    configured &&
+    (!episode || !!episode.reminders) &&
+    !['paused', 'beyond-range', 'quiet'].includes(status);
   const scheduleRevision = Number(
     db.prepare('SELECT revision FROM schedule_versions WHERE profile_id=?').get(profile.id)
       ?.revision ?? 0,

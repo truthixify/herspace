@@ -236,3 +236,12 @@ test('application link origins serve only verified distribution declarations', a
     400,
   );
 });
+
+test('public liveness cannot enumerate private assignments, sessions or configuration', async (t) => {
+  const { perform } = await harness(t);
+  const result = await perform('/api/health', { navigation: true });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true, mode: 'live' });
+  assert.equal(result.headers['cache-control'], 'no-store');
+  assert.equal(result.headers['set-cookie'], undefined);
+});

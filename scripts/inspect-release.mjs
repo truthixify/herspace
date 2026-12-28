@@ -124,6 +124,11 @@ function inspect(surface) {
   } else {
     assert.doesNotMatch(source, /WORKOS_API_KEY|HERSPACE_ACCESS_SECRET|@workos-inc\/node/);
   }
+  if (name === 'owner') {
+    assert.ok(modules.includes('src/personal/authority.ts'));
+    assert.ok(!modules.includes('src/managed/sign.ts'));
+    assert.doesNotMatch(source, /HERSPACE_(?:AUTHORITY|SCHEDULER)_PRIVATE_KEY|SPRITES_ROUTE_TOKEN/);
+  }
   if (name === 'owner')
     for (const required of [
       'GET /api/state',

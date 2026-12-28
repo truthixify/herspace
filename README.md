@@ -10,7 +10,7 @@ HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. 
 
 ## Release and development builds
 
-`make build` emits the personal companion in `www/dist`, the information site in `dist/release/site` and the private service in `dist/release/owner`. Inspect the module lists, file hashes and route references in `dist/release/inventory`. The service checks its configuration and dedicated storage before opening account data. Its standalone command currently checks storage only. Starting an HTTP listener requires a verified authorization service. Personal enrollment remains closed.
+`make build` emits the personal companion in `www/dist`, the information site in `dist/release/site` and the private service in `dist/release/owner`. Inspect the module lists, file hashes and route references in `dist/release/inventory`. The service checks its configuration and dedicated storage before opening account data. After provisioning, `npm start` starts the [private API](docs/managed.md#personal-runtime) only with an active assignment and distinct request and scheduler verification keys. Personal enrollment remains closed.
 
 `make build-development` writes the loopback-only targets under `dist/development`. Development identities and simulated provider traffic belong to those targets only. Never deploy development outputs or reuse their data files for a personal account.
 

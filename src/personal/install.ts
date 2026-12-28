@@ -1,9 +1,15 @@
+import { bound, installAuthority, type AuthoritySettings } from './authority.js';
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import type { Config } from '../config.js';
 import { initializeOwnerStore, openOwnerStore, type Binding } from './store.js';
 
-export function verifyFreshStore(config: Config, binding: Binding, create: boolean) {
+export function verifyFreshStore(
+  config: Config,
+  binding: Binding,
+  create: boolean,
+  keys: AuthoritySettings,
+) {
   const path = config.HERSPACE_DB_PATH;
   if (create && !existsSync(path)) initializeOwnerStore(path, binding);
   const db = openOwnerStore(path, binding);
@@ -26,6 +32,8 @@ export function verifyFreshStore(config: Config, binding: Binding, create: boole
       db.prepare('PRAGMA foreign_key_check').get()
     )
       throw new Error('Private storage must be empty and healthy.');
+    if (create) installAuthority(db, keys);
+    if (!bound(db, keys)) throw new Error('Invalid service assignment.');
     const schema = z.int().positive().parse(db.prepare('PRAGMA user_version').get()?.user_version);
     return { ...binding, schema, private: true, empty };
   } finally {

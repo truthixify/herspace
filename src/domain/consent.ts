@@ -101,7 +101,10 @@ export class SharingError extends Error {
 }
 
 export class ConsentLedger {
-  private operations = new AsyncLocalStorage<Map<Purpose, number>>();
+  private operations = new AsyncLocalStorage<{
+    grants: Map<Purpose, number>;
+    check?: () => void;
+  }>();
   private extra = new AsyncLocalStorage<Purpose>();
   private failures = new Set<Provider>();
   constructor(
@@ -189,7 +192,8 @@ export class ConsentLedger {
     if (this.gate?.active && !this.gate.active()) return 0;
     const current = this.current(purpose);
     const snapshot = this.operations.getStore();
-    if (snapshot && snapshot.get(purpose) !== current) return 0;
+    snapshot?.check?.();
+    if (snapshot && snapshot.grants.get(purpose) !== current) return 0;
     const dependency = policies[purpose].requires;
     return dependency && !this.grant(dependency) ? 0 : current;
   }
@@ -209,12 +213,12 @@ export class ConsentLedger {
           ' is unavailable or sharing is off. Review Account & privacy.',
       );
   }
-  run<T>(work: () => T) {
+  run<T>(work: () => T, check?: () => void) {
     if (globalThis.__HERSPACE_DEV__ && this.demonstration) return work();
     const snapshot = new Map(
       consentPurpose.options.map((purpose) => [purpose, this.current(purpose)] as const),
     );
-    return this.operations.run(snapshot, work);
+    return this.operations.run({ grants: snapshot, check }, work);
   }
   withDocument<T>(purpose: 'document-memory' | 'document-model', work: () => T) {
     this.require(purpose);

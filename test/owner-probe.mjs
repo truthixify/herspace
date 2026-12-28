@@ -1,0 +1,46 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+export async function probe(signed) {
+  assert.notEqual(process.getuid(), 0);
+  assert.equal(existsSync('node_modules/@workos-inc'), false);
+  assert.equal(existsSync('src'), false);
+  console.log(process.platform, process.arch, process.version, 'uid', process.getuid());
+  const exec = (arg) => {
+    const r = spawnSync(process.execPath, ['owner.js', arg], { encoding: 'utf8' });
+    assert.equal(r.status, 0);
+    return JSON.parse(r.stdout);
+  };
+  assert.equal(exec('--provision').empty, true);
+  for (const i of [0, 1]) {
+    const child = spawn(process.execPath, ['owner.js']);
+    const [out] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) });
+    assert.equal(out.toString().trim(), 'Personal service ready.');
+    const check = exec('--check-service');
+    assert.equal(check.ready, true);
+    assert.equal(check.empty, true);
+    const base = 'http://127.0.0.1:8080';
+    assert.deepEqual(await (await fetch(base + '/api/health')).json(), { ok: true, mode: 'live' });
+    const route = base + '/api/state';
+    assert.equal((await fetch(route)).status, 401);
+    const reply = await fetch(route, { headers: { 'x-herspace-delegation': signed } });
+    assert.equal(reply.status, i === 0 ? 200 : 401);
+    if (!i) {
+      const state = await reply.json();
+      assert.equal(state.setup, null);
+      assert.equal(state.demo, false);
+      assert.deepEqual(state.reminderSchedule.items, []);
+    }
+    const stopped = once(child, 'exit');
+    child.kill('SIGTERM');
+    assert.deepEqual(await stopped, [0, null]);
+    console.log(
+      'Linux service ready, schema',
+      check.schema,
+      'anonymous reads refused, signed request',
+      reply.status,
+      'shut down cleanly',
+    );
+  }
+}

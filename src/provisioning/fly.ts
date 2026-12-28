@@ -1,4 +1,5 @@
-import { createHash, createPublicKey } from 'node:crypto';
+import { readKey } from '../personal/delegation.js';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Allocation } from './ledger.js';
 
@@ -7,6 +8,7 @@ const settings = z.object({
   HERSPACE_SPRITES_ORG: z.string().regex(/^[a-z0-9-]+$/),
   HERSPACE_OWNER_IMAGE: z.string().regex(/^[a-z0-9.-]+\/[a-z0-9._\/-]+@sha256:[0-9a-f]{64}$/),
   HERSPACE_AUTHORITY_PUBLIC_KEY: z.string().regex(/^[a-zA-Z0-9_-]{59}$/),
+  HERSPACE_SCHEDULER_PUBLIC_KEY: z.string().regex(/^[a-zA-Z0-9_-]{59}$/),
   SPRITES_PROVISION_TOKEN: z.string().regex(/^\S+$/),
   HERSPACE_IMAGE_AUTH: z
     .string()
@@ -19,7 +21,7 @@ export function provisionSettings(env: NodeJS.ProcessEnv) {
   if (
     !result.success ||
     Object.keys(env).some((k) =>
-      /^(WORKOS_|HERSPACE_ACCESS_(?!DB_PATH)|HERSPACE_AUTHORITY_PRIVATE)/.test(k),
+      /^(WORKOS_|HERSPACE_ACCESS_(?!DB_PATH)|HERSPACE_(?:AUTHORITY|SCHEDULER)_PRIVATE)/.test(k),
     ) ||
     env.SPRITE_ID ||
     env.SPRITE_NAME ||
@@ -30,14 +32,17 @@ export function provisionSettings(env: NodeJS.ProcessEnv) {
       'Use isolated provisioning credentials, a pinned image and the public authority key.',
     );
   const input = result.data;
-  const bytes = Buffer.from(input.HERSPACE_AUTHORITY_PUBLIC_KEY, 'base64url');
-  const key = createPublicKey({ key: bytes, format: 'der', type: 'spki' });
-  if (
-    key.asymmetricKeyType !== 'ed25519' ||
-    !key.export({ format: 'der', type: 'spki' }).equals(bytes)
-  )
-    throw new Error('Unrecognized authority key.');
-  return { ...input, keyId: createHash('sha256').update(bytes).digest('hex') };
+  const access = input.HERSPACE_AUTHORITY_PUBLIC_KEY;
+  const scheduler = input.HERSPACE_SCHEDULER_PUBLIC_KEY;
+  if (access === scheduler) throw new Error('Use separate owner and scheduler authorities.');
+  readKey(access);
+  readKey(scheduler);
+  return {
+    ...input,
+    keyId: createHash('sha256')
+      .update(access + '.' + scheduler)
+      .digest('hex'),
+  };
 }
 export type ProvisionSettings = ReturnType<typeof provisionSettings>;
 export class ProvisionError extends Error {
@@ -128,6 +133,8 @@ const environment = (a: Allocation, c: ProvisionSettings) => ({
   HERSPACE_OWNER_ID: a.owner,
   HERSPACE_ENVIRONMENT_ID: a.environment,
   HERSPACE_AUTHORITY_PUBLIC_KEY: c.HERSPACE_AUTHORITY_PUBLIC_KEY,
+  HERSPACE_SCHEDULER_PUBLIC_KEY: c.HERSPACE_SCHEDULER_PUBLIC_KEY,
+  HERSPACE_SERVICE_END: new Date(a.end).toISOString(),
   HERSPACE_SPRITE_REF: a.name,
   HERSPACE_BIND_HOST: '0.0.0.0',
   PORT: '8080',

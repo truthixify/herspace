@@ -7,7 +7,7 @@ import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
 import { capturedWrite } from './receipts.js';
 import { drainMemory } from '../agent/jobs.js';
-import { cookie } from '../access/sessions.js';
+import { cookie, type RequestAuthority } from '../access/sessions.js';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
@@ -28,6 +28,7 @@ import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
 import { changeProfile, saveLog, savePeriod, reliefSession, acknowledge } from './actions.js';
 import {
   HTTPError,
+  guardResponse,
   jsonBody,
   multipart,
   sendError,
@@ -123,6 +124,8 @@ export function createApp(options: Options) {
       (searchParams.has('now') || searchParams.has('clock') || searchParams.has('simulate'))
     )
       throw new HTTPError(422, 'Unsupported request parameters.');
+    if (options.internal && gate && path.startsWith('/internal/'))
+      return options.internal(req, res);
     if (!path.startsWith('/api/')) {
       if (!globalThis.__HERSPACE_DEV__) throw new HTTPError(404, 'Unknown route.');
       if (req.method !== 'GET' && req.method !== 'HEAD')
@@ -139,19 +142,34 @@ export function createApp(options: Options) {
     if (globalThis.__HERSPACE_DEV__ && !gate && key === 'GET /api/session')
       return sendJson(res, { surface: 'development', synthetic: true, authenticated: false });
     if (gate && key === 'POST /api/cron/tick') {
-      if (!gate.scheduler(req)) throw new HTTPError(403, 'Scheduler authorization required.');
+      if (!(await gate.scheduler(req)))
+        throw new HTTPError(403, 'Scheduler authorization required.');
       z.strictObject({}).parse(await jsonBody(req));
       return sendJson(res, { delivered: tick('owner').length });
     }
-    const authority = gate?.authorize(req);
+    const authority = await gate?.authorize(req);
+    if (gate && (!authority || authority.environment !== gate.environment))
+      throw new HTTPError(403, 'This space is unavailable.');
+    if (authority) {
+      authority.check();
+      guardResponse(res, authority.check);
+    }
+    return consent.run(() => authorized(req, res, path, searchParams, authority), authority?.check);
+  }
+  async function authorized(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    searchParams: URLSearchParams,
+    authority?: RequestAuthority,
+  ) {
+    const key = req.method + ' ' + path;
+
     const readJson = async () => {
       const body = await jsonBody(req);
       authority?.check();
       return body;
     };
-    if (gate && (!authority || authority.environment !== gate.environment))
-      throw new HTTPError(403, 'This space is unavailable.');
-    authority?.check();
     if (
       globalThis.__HERSPACE_DEV__ &&
       !gate &&
@@ -518,7 +536,7 @@ export function createApp(options: Options) {
     return work.finally(() => outstanding.delete(work));
   }
   const handle = (req: IncomingMessage, res: ServerResponse) =>
-    track(consent.run(() => route(req, res)).catch((error) => sendError(res, error)));
+    track(route(req, res).catch((error) => sendError(res, error)));
   const server = createServer(handle);
   const timer = setInterval(() => {
     if (gate?.active && !gate.active()) return;
@@ -546,11 +564,13 @@ export function createApp(options: Options) {
   async function close() {
     clearInterval(timer);
     for (const response of streams) response.end();
+    const draining = server.listening
+      ? new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        )
+      : Promise.resolve();
+    await draining;
     await Promise.allSettled(outstanding);
-    if (server.listening)
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
   }
   return { server, close, events, handle, removeMemory: runtime.removeMemory };
 }

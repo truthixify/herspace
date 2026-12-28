@@ -22,14 +22,16 @@ const offer = (limit = 2, budget = 500) =>
     HERSPACE_OWNER_RESERVE_CENTS: '250',
     HERSPACE_PILOT_REVISION: 'a',
   });
-function environment(t) {
-  const { root } = isolated(t);
-  const key = generateKeyPairSync('ed25519')
+const verificationKey = () =>
+  generateKeyPairSync('ed25519')
     .publicKey.export({ format: 'der', type: 'spki' })
     .toString('base64url');
+function environment(t) {
+  const { root } = isolated(t);
   const config = provisionSettings({
     HERSPACE_ACCESS_DB_PATH: join(root, 'store.db'),
-    HERSPACE_AUTHORITY_PUBLIC_KEY: key,
+    HERSPACE_AUTHORITY_PUBLIC_KEY: verificationKey(),
+    HERSPACE_SCHEDULER_PUBLIC_KEY: verificationKey(),
     HERSPACE_SPRITES_ORG: 'unit-org',
     HERSPACE_OWNER_IMAGE: 'registry.invalid/owner@sha256:' + 'a'.repeat(64),
     SPRITES_PROVISION_TOKEN: secret(),
@@ -332,6 +334,10 @@ test('compiled owner initialization is idempotent and never reassigns an existin
   const file = join(root, 'owner.db');
   const env = {
     HERSPACE_DB_PATH: file,
+    HERSPACE_AUTHORITY_PUBLIC_KEY: verificationKey(),
+    HERSPACE_SCHEDULER_PUBLIC_KEY: verificationKey(),
+    HERSPACE_SERVICE_END: new Date(Date.now() + 3600000).toISOString(),
+    HERSPACE_SPRITE_REF: 'hs-' + randomUUID(),
     HERSPACE_OWNER_ID: randomUUID(),
     HERSPACE_ENVIRONMENT_ID: randomUUID(),
     HERSPACE_SURFACE: 'personal',

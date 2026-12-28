@@ -53,6 +53,8 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         if (req.method !== 'GET' || url.search) throw new HTTPError(404, 'Page unavailable.');
         return associations(c, path, res);
       }
+      if (req.method === 'GET' && path === '/api/health' && !url.search)
+        return sendJson(res, { ok: true, mode: 'live' });
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD')
           throw new HTTPError(405, 'Page unavailable.');
