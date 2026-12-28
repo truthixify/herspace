@@ -1,3 +1,4 @@
+import { identityLink } from '../access/authorization';
 import { stopDelivery } from './phoneEffects';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { SystemBars, SystemBarsStyle } from '@capacitor/core';
@@ -27,6 +28,7 @@ export function phoneNavigation(back: () => boolean, navigate?: (tab: Tab) => vo
 }
 
 function openLink(url: string) {
+  if (!__HERSPACE_DEV__ && url.startsWith('https://')) return identityLink(url);
   const tab = appLink(url);
   if (!tab) return;
   if (!phone.suspended && showTab && !document.hidden && !document.querySelector('dialog[open]'))
@@ -87,6 +89,7 @@ export function launchPhone() {
 
 export function resumePhone(recheck: boolean) {
   phone.suspended = false;
+  if (!__HERSPACE_DEV__) window.dispatchEvent(new Event('herspace-signin'));
   if (recheck) window.dispatchEvent(new Event('herspace-resume'));
   if (queued && showTab && !document.querySelector('dialog[open]')) {
     showTab(queued);

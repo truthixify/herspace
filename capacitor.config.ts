@@ -7,6 +7,17 @@ if (
 )
   throw new Error('Use an approved HTTPS mobile service origin without paths or credentials.');
 
+const linkOrigin = process.env.HERSPACE_LINK_ORIGIN ?? '';
+if (
+  linkOrigin &&
+  (!origin ||
+    linkOrigin === origin ||
+    !/^https:\/\/[a-z\d.-]+\.[a-z]{2,}$/.test(linkOrigin) ||
+    new URL(linkOrigin).origin !== linkOrigin)
+)
+  throw new Error(
+    'Use a distinct verified HTTPS application link domain with the managed service.',
+  );
 const approved = (process.env.HERSPACE_MOBILE_ENDPOINTS ?? '').split(',').filter(Boolean);
 for (const address of approved) {
   if (!/^https:\/\/[a-z\d.-]+\.[a-z]{2,}$/.test(address) || new URL(address).origin !== address)
@@ -24,7 +35,7 @@ const config: CapacitorConfig = {
   server: { hostname: 'localhost', androidScheme: 'https', iosScheme: 'capacitor' },
   plugins: {
     SystemBars: { insetsHandling: 'disable' },
-    HerSpaceDevice: { origin, approved: approved.join(',') },
+    HerSpaceDevice: { origin, linkOrigin, approved: approved.join(',') },
     SplashScreen: { launchAutoHide: false, showSpinner: false, launchFadeOutDuration: 120 },
   },
 };

@@ -140,6 +140,13 @@ export function verifyIOSApp(app, release, signer, scratch) {
       grants['beta-reports-active'] === true,
     'The iOS signed entitlements do not match the intended TestFlight channel.',
   );
+  const links = JSON.parse(readFileSync(join(app, 'capacitor.config.json'), 'utf8')).plugins
+    .HerSpaceDevice.linkOrigin;
+  if (links)
+    requireCheck(
+      grants['com.apple.developer.associated-domains']?.includes('applinks:' + new URL(links).host),
+      'The iOS app is missing its verified return domain.',
+    );
   return bundle((name) => readFileSync(join(app, name)));
 }
 

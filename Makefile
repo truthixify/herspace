@@ -13,7 +13,7 @@ build dev lint fmt fmt-check:
 	npm run $@
 
 ci: fmt-check lint test build mobile-assets-check
-	node --import tsx --test test/owner-release.mjs
+	node --import tsx --test test/*-release.mjs
 
 build-development:
 	node_modules/.bin/tsc -p tsconfig.build.json
@@ -32,6 +32,7 @@ mobile-sync: mobile-assets-check
 	npm run build --prefix www
 	node scripts/inspect-release.mjs personal
 	node_modules/.bin/cap sync
+	node scripts/link-entitlements.mjs
 	node scripts/inspect-release.mjs ios android
 	diff -rq -x cordova.js -x cordova_plugins.js www/dist ios/App/App/public
 	diff -rq -x cordova.js -x cordova_plugins.js www/dist android/app/src/main/assets/public
@@ -39,6 +40,7 @@ mobile-sync: mobile-assets-check
 mobile-sync-development: mobile-assets-check
 	npm run build:development --prefix www
 	HERSPACE_DEVELOPMENT_SYNC=1 node_modules/.bin/cap sync
+	node scripts/link-entitlements.mjs
 	diff -rq -x cordova.js -x cordova_plugins.js dist/development/www ios/App/App/public
 	diff -rq -x cordova.js -x cordova_plugins.js dist/development/www android/app/src/main/assets/public
 

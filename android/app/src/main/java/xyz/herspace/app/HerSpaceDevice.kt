@@ -21,6 +21,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 class HerSpaceDevice : Plugin() {
     private val session by lazy { ProtectedStore(context, "session") }
 
+    private val pendingAuth by lazy { ProtectedStore(context, "authorization") }
     private val file by lazy { ProtectedStore(context, "drafts") }
     private val guard by lazy { PrivacyGuard(activity as MainActivity) { notifyListeners("privacyChanged", JSObject()) } }
 
@@ -98,11 +99,47 @@ class HerSpaceDevice : Plugin() {
     }
 
     @PluginMethod
+    fun authorization(call: PluginCall) = activity.runOnUiThread {
+        if (!guard.readable) return@runOnUiThread call.reject("Unlock this phone first.")
+        try {
+            val result = JSObject()
+            pendingAuth.read()?.let { result.put("value", it) }
+            call.resolve(result)
+        } catch (_: Exception) { call.reject("Could not open the sign-in request.") }
+    }
+
+    @PluginMethod
+    fun saveAuthorization(call: PluginCall) = activity.runOnUiThread {
+        val value = call.getString("value")
+        if (value != null && (!guard.readable || value.toByteArray().size > 2048))
+            return@runOnUiThread call.reject("Cannot protect the request on this device.")
+        try {
+            pendingAuth.write(value)
+            call.resolve()
+        } catch (_: Exception) { call.reject("Could not protect the sign-in request.") }
+    }
+
+    @PluginMethod
+    fun openIdentity(call: PluginCall) = activity.runOnUiThread {
+        try {
+            val approved = config.getString("approved", "").orEmpty().split(",") + config.getString("origin", "").orEmpty()
+            val origin = requireNotNull(call.getString("origin"))
+            val ticket = requireNotNull(call.getString("ticket"))
+            check(guard.readable && !config.getString("linkOrigin", "").isNullOrBlank())
+            require(origin in approved && origin.startsWith("https://") && Regex("[a-zA-Z0-9_-]{43}").matches(ticket))
+            val target = android.net.Uri.parse("$origin/api/identity/open?ticket=$ticket")
+            activity.startActivity(Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE))
+            call.resolve()
+        } catch (_: Exception) { call.reject("Could not open your browser.") }
+    }
+
+    @PluginMethod
     fun open(call: PluginCall) = activity.runOnUiThread {
         if (!guard.readable) return@runOnUiThread call.reject("Unlock this phone first.")
         try {
             val result = JSObject().put("debug", BuildConfig.DEBUG)
                 .put("origin", config.getString("origin", ""))
+                .put("linkOrigin", config.getString("linkOrigin", ""))
                 .put("approved", config.getString("approved", ""))
             session.read()?.let { result.put("session", it) }
             call.resolve(result)

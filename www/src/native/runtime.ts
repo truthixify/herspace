@@ -3,7 +3,13 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 type Platform = 'web' | 'ios' | 'android';
 type Device = { scope: string; deviceId: string; expiresAt: string };
 type Grant = Device & { token: string; origin: string };
-type Installation = { debug: boolean; origin: string; approved?: string; session?: string };
+type Installation = {
+  debug: boolean;
+  origin: string;
+  linkOrigin?: string;
+  approved?: string;
+  session?: string;
+};
 export type PrivacyState = {
   available: boolean;
   biometric: boolean;
@@ -17,6 +23,9 @@ interface NativeDevice {
   privacy(): Promise<PrivacyState>;
   authenticate(options: { delay?: number }): Promise<PrivacyState>;
   uncover(options: { generation: number; privateView: boolean }): Promise<{ shown: boolean }>;
+  authorization(): Promise<{ value?: string }>;
+  saveAuthorization(options: { value?: string }): Promise<void>;
+  openIdentity(options: { origin: string; ticket: string }): Promise<void>;
   drafts(): Promise<{ value?: string }>;
   saveDrafts(options: { value?: string }): Promise<void>;
   open(): Promise<Installation>;
@@ -99,6 +108,10 @@ export class PhoneTransport {
   private sample?: string;
   private ready?: Promise<void>;
   private endpoint = '';
+  private links = '';
+  get linkOrigin() {
+    return this.links;
+  }
   private version = 0;
   suspended = false;
   private approved: string[] = [];
@@ -132,6 +145,9 @@ export class PhoneTransport {
       .open()
       .then(async (device) => {
         const endpoint = verifiedOrigin(device);
+        this.links = device.linkOrigin
+          ? verifiedOrigin({ debug: false, origin: device.linkOrigin })
+          : '';
         this.base = endpoint;
         this.approved = [
           ...new Set(

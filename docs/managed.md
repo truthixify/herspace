@@ -1,0 +1,34 @@
+# Managed access
+
+The trusted access process runs outside the user's Sprite. Its job is to verify identity and mediate access to the assigned environment. Use a separate service account, an encrypted private volume and a TLS reverse proxy. Never copy broker credentials into the phone, website, development server or personal environment.
+
+## Hosted verification
+
+Install the locked dependencies with `make setup` and create the production bundles with `make build`. Launch the access process with `npm run start:access`. It listens on loopback using `PORT`, default 8080. Configure the reverse proxy to preserve the verified Host, **replace** `X-Forwarded-Proto` with `https`, reject other hosts, limit new attempts and disable request, response and query capture. Include the callback and app link origins in the log exclusions. Terminate HTTPS at this proxy. Keep the access listener unreachable from outside the service.
+
+| Setting                              | Required value                                                                                                                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HERSPACE_ACCESS_ORIGIN`             | The canonical HTTPS origin hosting the companion and browser callback. No path, credentials, port or trailing slash.                                                                                                            |
+| `HERSPACE_ACCESS_DB_PATH`            | Absolute file path inside a dedicated private directory with mode 0700. The service creates a registry with mode 0600 and a separate SQLite application ID.                                                                     |
+| `HERSPACE_ACCESS_SECRET`             | A persistent, random 32-byte secret encoded as unpadded base64url, delivered by the broker's secret manager. Preserve it with the registry. A different secret cannot address existing accounts.                                |
+| `WORKOS_CLIENT_ID`, `WORKOS_API_KEY` | Confidential application credentials for the intended WorkOS environment, available only in the trusted broker.                                                                                                                 |
+| `WORKOS_ISSUER`, `WORKOS_ORG_ID`     | The exact [configured issuer](https://workos.com/docs/authkit/sessions) and authorized organization. Require membership for sign-in. Configure enrollment policy or invitations in WorkOS. Never infer either from the browser. |
+
+Register exactly the access origin plus `/api/identity/callback` as an AuthKit redirect. The user must verify their email and sign into the configured organization. Authorization with the hosted provider uses S256 proof key exchange and [fresh authentication](https://workos.com/docs/authkit/reauthentication). Validate the returned signature, issuer, application, organization, subject, authentication time, expiry and live session. An impersonated or inactive session cannot issue a proof. The access process never saves a provider access or refresh token in browser storage or the owner database.
+
+1. `POST /api/identity/start` accepts a purpose, operation UUID, random installation value and challenge generated from a fresh verifier. A new request invalidates the earlier attempt for that installation. The reply includes an attempt identifier, expiry and a one-use browser ticket. The verifier stays in the initiating tab or device-protected native storage.
+2. A top-level browser opens `GET /api/identity/open` with the ticket. The broker consumes it, sets a short-lived, Secure, HttpOnly, SameSite=Lax browser cookie, and redirects to AuthKit. An attempt expires after ten minutes.
+3. The broker consumes the matching state and cookie at the callback before exchanging an authorization code. It returns a short-lived single-use correlation value in a fragment. It never returns an owner's identity, credentials, session or records in a redirect. The web app immediately clears the fragment.
+4. `POST /api/identity/complete` requires the attempt ID, correlation value and original verifier on the initiating platform. A verified response authorizes only the specified operation for at most two minutes and never more than five minutes after active authentication. Send the proof in `X-HerSpace-Verification`. Cancellation and failure return no proof. `POST /api/identity/cancel` drops a matching attempt. The client removes its verifier and pending state before switching accounts.
+
+All client API requests use `X-HerSpace-Request: 1`. Browser mutations require the exact access origin. The hosted sign-in is independent of consent for optional WorkOS Audit Logs. Avoid logging URLs, cookies, headers, account or session identifiers and provider errors.
+
+## Installed application links
+
+Configure `HERSPACE_MOBILE_ORIGIN` to the access origin during `make mobile-sync`. Set `HERSPACE_LINK_ORIGIN` to the same separate HTTPS return origin in both the build and broker configuration. The return host serves only the link declarations and return guidance. Each app accepts exactly `/identity/return` on the configured domain. HerSpace's custom navigation scheme cannot complete a sign-in.
+
+- Set `HERSPACE_APPLE_APP_PREFIX` to the app ID prefix from the signing profile. Enable Associated Domains for the release app. Sync generates the [Associated Domains entitlement](https://developer.apple.com/documentation/xcode/supporting-associated-domains) for the approved return domain. Verify the signed entitlement and retrieve `/.well-known/apple-app-site-association` over HTTPS without redirection.
+- Set `HERSPACE_ANDROID_CERTIFICATES` to comma-separated uppercase, colon-delimited SHA-256 fingerprints of the actual distribution signing certificates. Include the Play app-signing certificate if applicable. Check the [Android App Links](https://developer.android.com/training/app-links/configure-assetlinks) declaration at `/.well-known/assetlinks.json`. Check Android's domain verification on the installed release.
+- Return to the same app that launched the platform browser. The system browser carries no record data. A different app, a lost verifier or a mismatched return cannot complete verification. If the browser stays open, check platform link handling and start a fresh attempt in the installed app.
+
+Run `make ci` for isolated protocol checks. With Chrome and OpenSSL installed, `node --import tsx --test test/identity-browser.mjs` exercises the bundled app via a local HTTPS proxy with a test issuer. Neither test qualifies a live account, production distribution, or a device return.

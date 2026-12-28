@@ -1,0 +1,145 @@
+import { createServer, type IncomingMessage } from 'node:http';
+import { resolve } from 'node:path';
+import { HTTPError, sendError, sendJson, serveWeb, setResponsePolicy } from '../server/http.js';
+import { nativeRequest } from '../access/native.js';
+import { managedSettings, openRegistry, type Settings } from './settings.js';
+import { authKit, type HostedIdentity } from './authkit.js';
+import { Attempts, type Client } from './attempts.js';
+import { associations, canSignIn, identityRoute } from './identity.js';
+
+function checkedUrl(req: IncomingMessage, c: Settings) {
+  const target = req.url ?? '';
+  const host = req.headers.host;
+  const origin = 'https://' + host;
+  if (
+    !host ||
+    req.headers['x-forwarded-proto'] !== 'https' ||
+    (origin !== c.HERSPACE_ACCESS_ORIGIN && origin !== c.HERSPACE_LINK_ORIGIN) ||
+    !target.startsWith('/') ||
+    target.startsWith('//') ||
+    target.includes('\\') ||
+    target.includes('#') ||
+    target.length > 8192
+  )
+    throw new HTTPError(403, 'Use the verified HerSpace address.');
+  const url = new URL(target, origin);
+  if (url.origin !== origin || url.pathname !== target.split('?')[0])
+    throw new HTTPError(400, 'Request unavailable.');
+  return url;
+}
+export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)) {
+  const db = openRegistry(c.HERSPACE_ACCESS_DB_PATH);
+  let attempts: Attempts;
+  try {
+    attempts = new Attempts(db, c, provider);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const expiry = setInterval(() => attempts.expire(), 60_000).unref();
+  const server = createServer(async (req, res) => {
+    setResponsePolicy(res);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    try {
+      const url = checkedUrl(req, c);
+      const { pathname: path } = url;
+      if (url.origin === c.HERSPACE_LINK_ORIGIN) {
+        if (req.method !== 'GET' || url.search) throw new HTTPError(404, 'Page unavailable.');
+        return associations(c, path, res);
+      }
+      if (!path.startsWith('/api/')) {
+        if (req.method !== 'GET' && req.method !== 'HEAD')
+          throw new HTTPError(405, 'Page unavailable.');
+        const personal =
+          path === '/app' ||
+          path === '/app/return' ||
+          path === '/app/' ||
+          path.startsWith('/assets/');
+        if (
+          !personal &&
+          ![
+            '/',
+            '/how-it-works',
+            '/privacy',
+            '/download',
+            '/petal.svg',
+            '/manifest.webmanifest',
+            '/icon-192.png',
+            '/icon-512.png',
+          ].includes(path) &&
+          !['/site-assets/', '/fonts/', '/download/', '/images/'].some((p) => path.startsWith(p))
+        )
+          throw new HTTPError(404, 'Page unavailable.');
+        return await serveWeb(
+          resolve(personal ? 'www/dist' : 'dist/release/site'),
+          path,
+          res,
+          req.method === 'HEAD',
+        );
+      }
+      const native = nativeRequest(req, res);
+      if (res.writableEnded) return;
+      const client: Client = native
+        ? req.headers.origin === 'https://localhost'
+          ? 'android'
+          : 'ios'
+        : 'web';
+      const browser =
+        req.method === 'GET' &&
+        (path === '/api/identity/open' || path === '/api/identity/callback');
+      if (
+        !browser &&
+        !native &&
+        (req.headers.authorization ||
+          (req.headers.origin && req.headers.origin !== c.HERSPACE_ACCESS_ORIGIN) ||
+          (req.method !== 'GET' && req.headers.origin !== c.HERSPACE_ACCESS_ORIGIN) ||
+          req.headers['x-herspace-request'] !== '1' ||
+          req.headers['sec-fetch-site'] === 'cross-site')
+      )
+        throw new HTTPError(403, 'Open HerSpace and try again.');
+      if (path.startsWith('/api/identity/'))
+        return await identityRoute(c, attempts, req, res, url, client);
+      if (req.method === 'GET' && path === '/api/session' && !url.search) {
+        const access = canSignIn(c, client);
+        return sendJson(res, {
+          surface: 'managed',
+          synthetic: false,
+          authenticated: false,
+          capabilities: { verify: access },
+          next: access ? 'verify' : 'unavailable',
+        });
+      }
+      throw new HTTPError(404, 'Request unavailable.');
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+  server.on('clientError', (_error, socket) => socket.destroy());
+  server.on('close', () => {
+    clearInterval(expiry);
+    db.close();
+  });
+  return server;
+}
+if (import.meta.main) {
+  try {
+    const settings = managedSettings(process.env);
+    const server = managedServer(settings);
+    server.on('error', () => {
+      console.error('Could not start managed access.');
+      process.exitCode = 1;
+    });
+    server.listen(settings.PORT, '127.0.0.1', () =>
+      console.log('Managed access is listening behind the HTTPS proxy.'),
+    );
+    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => server.close());
+  } catch (error) {
+    console.error(
+      error instanceof Error && error.message.startsWith('Check managed access settings:')
+        ? error.message
+        : 'Check the managed access configuration and private volume.',
+    );
+    process.exitCode = 1;
+  }
+}

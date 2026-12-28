@@ -9,6 +9,7 @@ import { api, clientFor, Requests, errorMessage, type State, type PairedDevice }
 import { FirstUse } from './FirstUse';
 import { ReceiptChecker, type CloseAccount, type ReceiptLink } from './RemovalReceipt';
 import type { RemovalStatus } from '../../../src/access/removals';
+import { AccountEntry } from './AccountEntry';
 import { IdentityForm } from './Identity';
 import { proofFor } from './verification';
 import { Mark, Garden, Sprig, Blossom } from '../components/Botanical';
@@ -22,6 +23,7 @@ import './access.css';
 type Session = {
   surface: 'development' | 'managed' | 'sample';
   synthetic: boolean;
+  capabilities?: { verify?: boolean };
   sample?: boolean;
 } & ({ authenticated: false } | ({ authenticated: true } & PairedDevice));
 type Route = 'start' | 'reconnect' | 'sample' | 'welcome' | 'receipt';
@@ -257,7 +259,7 @@ export default function Companion() {
     try {
       await phone.prepare();
       const session: Session =
-        phone.installed && !phone.paired
+        phone.installed && !phone.paired && (__HERSPACE_DEV__ || !phone.origin || !phone.linkOrigin)
           ? { authenticated: false, surface: 'managed', synthetic: phone.preview }
           : await api<Session>('session');
       if (id !== request.current) return;
@@ -380,6 +382,8 @@ export default function Companion() {
         </>
       ) : !session ? (
         <p role="status">Checking this device…</p>
+      ) : !__HERSPACE_DEV__ && session.capabilities?.verify === true ? (
+        <AccountEntry />
       ) : !__HERSPACE_DEV__ || (phone.installed && !managed) ? (
         <>
           <div className="access-sprig">

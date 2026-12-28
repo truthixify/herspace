@@ -7,7 +7,13 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def bundled = file('src/main/assets/capacitor.config.json')
+def linkOrigin = bundled.exists() ? new groovy.json.JsonSlurper().parse(bundled)?.plugins?.HerSpaceDevice?.linkOrigin : null
 android {
+    if (linkOrigin) {
+        sourceSets.release.manifest.srcFile 'src/release/LinkedManifest.xml'
+        buildTypes.release.manifestPlaceholders = [herSpaceLinks: new URI(linkOrigin).host]
+    }
     namespace = "xyz.herspace.app"
     buildFeatures { buildConfig = true }
     compileSdk = rootProject.ext.compileSdkVersion

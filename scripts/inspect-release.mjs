@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const paths = { site: 'dist/release/site', owner: 'dist/release/owner', personal: 'www/dist' };
+const paths = {
+  access: 'dist/release/access',
+  site: 'dist/release/site',
+  owner: 'dist/release/owner',
+  personal: 'www/dist',
+};
 const embedded = { ios: 'ios/App/App', android: 'android/app/src/main/assets' };
 const inventory = 'dist/release/inventory';
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -103,6 +108,18 @@ function inspect(surface) {
     ),
   ].map((m) => m[1]);
   const routes = [...new Set([...direct, ...patterns, ...strings])].sort();
+  if (name === 'access') {
+    for (const path of [
+      'POST /api/identity/start',
+      'GET /api/identity/callback',
+      'POST /api/identity/complete',
+      'POST /api/identity/cancel',
+    ])
+      assert.ok(routes.includes(path), path);
+    assert.ok(modules.includes('src/managed/authkit.ts'));
+  } else {
+    assert.doesNotMatch(source, /WORKOS_API_KEY|HERSPACE_ACCESS_SECRET|@workos-inc\/node/);
+  }
   if (name === 'owner')
     for (const required of [
       'GET /api/state',

@@ -52,6 +52,9 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "privacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "uncover", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "authorization", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveAuthorization", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openIdentity", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drafts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveDrafts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
@@ -59,6 +62,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "paint", returnType: CAPPluginReturnPromise)
     ]
     private let session = ProtectedSession()
+    private let pendingAuth = ProtectedSession(account: "authorization")
 
     private let guardScreen = PrivacyGuard()
     private let file = DraftFile()
@@ -135,6 +139,44 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func authorization(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.guardScreen.readable else { return call.reject("Unlock this phone first.") }
+            do {
+                if let value = try self.pendingAuth.read() { call.resolve(["value": value]) }
+                else { call.resolve([:]) }
+            } catch { call.reject("Could not open the sign-in request.") }
+        }
+    }
+
+    @objc func saveAuthorization(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let value = call.getString("value")
+            guard value == nil || (self.guardScreen.readable && (value?.utf8.count ?? 0) <= 2048)
+                else { return call.reject("Cannot protect the request on this device.") }
+            do {
+                try self.pendingAuth.write(value)
+                call.resolve()
+            } catch { call.reject("Could not protect the sign-in request.") }
+        }
+    }
+
+    @objc func openIdentity(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let config = self.getConfig()
+            let approved = ([config.getString("origin") ?? ""] + (config.getString("approved") ?? "").components(separatedBy: ","))
+            guard self.guardScreen.readable, !(config.getString("linkOrigin") ?? "").isEmpty,
+                  let origin = call.getString("origin"), approved.contains(origin),
+                  let ticket = call.getString("ticket"), ticket.utf8.count == 43,
+                  ticket.range(of: "^[a-zA-Z0-9_-]{43}$", options: .regularExpression) != nil,
+                  let url = URL(string: origin + "/api/identity/open?ticket=" + ticket), url.scheme == "https"
+            else { return call.reject("Check your sign-in service.") }
+            UIApplication.shared.open(url, options: [:]) { opened in
+                if opened { call.resolve() } else { call.reject("Could not open your browser.") }
+            }
+        }
+    }
+
     @objc func open(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.openSession(call) }
     }
@@ -145,10 +187,12 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
             // Keychain items can outlive the installation that created them.
             if !UserDefaults.standard.bool(forKey: "installed") {
                 try session.write(nil)
+                try pendingAuth.write(nil)
                 try file.write(nil)
                 UserDefaults.standard.set(true, forKey: "installed")
             }
             var result: JSObject = ["origin": getConfig().getString("origin") ?? "",
+                                    "linkOrigin": getConfig().getString("linkOrigin") ?? "",
                                     "approved": getConfig().getString("approved") ?? ""]
             #if DEBUG
             result["debug"] = true

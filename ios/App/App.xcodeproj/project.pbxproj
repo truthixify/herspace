@@ -191,7 +191,7 @@
 			name = "Check personal client";
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nif [ \"$CONFIGURATION\" = Release ]; then\n  cd \"$PROJECT_DIR/../..\"\n  \"${NODE_BINARY:-node}\" scripts/inspect-release.mjs ios\nfi\n";
+			shellScript = "set -eu\nif [ \"$CONFIGURATION\" = Release ]; then\n  cd \"$PROJECT_DIR/../..\"\n  \"${NODE_BINARY:-node}\" scripts/inspect-release.mjs ios\n  \"${NODE_BINARY:-node}\" scripts/link-entitlements.mjs --check\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -367,6 +367,7 @@
 		504EC3181FED79650016851F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = App/Access.entitlements;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;

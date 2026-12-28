@@ -5,6 +5,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import { readSetting } from './storage';
 
+import { captureWebReturn } from './access/authorization';
 import { boot, phone } from './native/runtime';
 import { launchPhone } from './native/lifecycle';
 const app = __HERSPACE_DEV__ ? boot(location.pathname).companion : true;
@@ -21,6 +22,7 @@ document.documentElement.dataset.theme =
     window.matchMedia('(prefers-color-scheme:dark)').matches)
     ? 'dark'
     : 'light';
+if (!__HERSPACE_DEV__) captureWebReturn();
 launchPhone();
 if (app) {
   window.addEventListener('pagehide', () => {

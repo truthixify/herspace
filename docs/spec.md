@@ -8,6 +8,8 @@
 
 **Build isolation.** The [build guide](mobile.md#build-a-local-copy) identifies the separate client and service targets. Personal storage carries a distinct SQLite application ID and an immutable association between the opaque owner and environment in `owner_binding`. Reject an unassigned or mismatched file before migration. Never turn a development database into an owner's workspace.
 
+**Managed sign-in.** [Service configuration and return links](managed.md) document `POST /api/identity/start`, the system browser handoff and callback, and `POST /api/identity/complete` or `POST /api/identity/cancel`. The access registry stores expiring attempts separately from the personal database. A returned verification is bound to the initiating client, verified subject, organization, purpose and operation.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace
