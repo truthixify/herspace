@@ -1,4 +1,9 @@
-import { signedOut } from '../../../src/managed/capabilities.js';
+import type { Pair } from './offline.js';
+import {
+  managedSession,
+  signedOut,
+  type OfflinePolicy,
+} from '../../../src/managed/capabilities.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 type Platform = 'web' | 'ios' | 'android';
@@ -13,6 +18,9 @@ type Installation = {
   session?: string;
 };
 export type PrivacyState = {
+  elapsedMs: number;
+  build: string;
+  verified: boolean;
   available: boolean;
   biometric: boolean;
   locked: boolean;
@@ -118,6 +126,26 @@ function readGrant(value: object, origin: string): Grant {
 
 export class PhoneTransport {
   private grant?: Grant;
+  private policy?: OfflinePolicy | null;
+  private policyRequest = 0;
+  private policyReceived = 0;
+  onEntryPolicy?: () => void;
+  get entryPolicy() {
+    return this.policy;
+  }
+  get pairing(): Pair | undefined {
+    const device = this.grant;
+    if (!device || this.platform === 'web') return;
+    const { deviceId, scope, expiresAt, origin } = device;
+    return {
+      deviceId,
+      scope,
+      expiresAt,
+      endpoint: origin,
+      platform: this.platform,
+      limit: this.policy === null ? 0 : this.policy?.minutes,
+    };
+  }
   private recovery?: string;
   async needsRecovery() {
     if (!this.installed || this.grant) return false;
@@ -294,6 +322,7 @@ export class PhoneTransport {
     this.version++;
     this.recovery = preserve ? (this.grant?.recovery ?? this.recovery) : undefined;
     this.grant = undefined;
+    this.policy = undefined;
     this.sample = undefined;
     this.cleanup = Promise.all([
       this.bridge.store(
@@ -349,6 +378,7 @@ export class PhoneTransport {
       throw new Error('This phone session changed.');
     const current = this.grant;
     const version = this.version;
+    const policyRequest = path === 'session' ? ++this.policyRequest : 0;
     const joining = path === 'devices/pair';
     const recovery =
       joining || (!__HERSPACE_DEV__ && (path === 'account/start' || path === 'account/status'))
@@ -409,6 +439,7 @@ export class PhoneTransport {
       await this.bridge.store({ session: JSON.stringify(next) });
       if (version !== this.version) throw new Error('This phone session ended.');
       this.grant = next;
+      if (joining) this.policy = undefined;
       this.recovery = undefined;
       this.sample = undefined;
     }
@@ -429,10 +460,25 @@ export class PhoneTransport {
           : session.surface !== 'managed' || session.synthetic !== false
       )
         throw new Error('The paired service could not be confirmed.');
+      const verified = !__HERSPACE_DEV__ ? managedSession.parse(session) : undefined;
       if (!session.authenticated && current && current === this.grant)
-        await this.forget(current, res.headers.get('X-HerSpace-Session') === 'expired');
+        await this.forget(
+          current,
+          __HERSPACE_DEV__
+            ? res.headers.get('X-HerSpace-Session') === 'expired'
+            : res.headers.get('X-HerSpace-Session') !== 'revoked',
+        );
       if (session.authenticated && (!current || !hasBinding(session) || !matches(current, session)))
         throw new Error('Check the pairing on this phone.');
+      if (
+        verified?.authenticated &&
+        current === this.grant &&
+        policyRequest > this.policyReceived
+      ) {
+        this.policyReceived = policyRequest;
+        this.policy = verified.offline ?? null;
+        this.onEntryPolicy?.();
+      }
     }
     if (
       current &&
@@ -445,7 +491,10 @@ export class PhoneTransport {
     )
       await this.forget(
         current,
-        res.status === 401 && res.headers.get('X-HerSpace-Session') === 'expired',
+        res.status === 401 &&
+          (__HERSPACE_DEV__
+            ? res.headers.get('X-HerSpace-Session') === 'expired'
+            : res.headers.get('X-HerSpace-Session') !== 'revoked'),
       );
     return res;
   }

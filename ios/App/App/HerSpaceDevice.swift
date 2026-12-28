@@ -1,50 +1,8 @@
 import AVFAudio
 import Capacitor
-import Security
 import UIKit
 import WebKit
 import UserNotifications
-
-struct ProtectedSession {
-    var account = "session"
-    private var query: [String: Any] { [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "xyz.herspace.app",
-        kSecAttrAccount as String: account
-    ] }
-
-    func read() throws -> String? {
-        var request = query
-        request[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let bytes = result as? Data,
-              let text = String(data: bytes, encoding: .utf8) else {
-            throw CocoaError(.fileReadNoPermission)
-        }
-        return text
-    }
-
-    func write(_ text: String?) throws {
-        guard let text else {
-            let status = SecItemDelete(query as CFDictionary)
-            if status != errSecSuccess && status != errSecItemNotFound {
-                throw CocoaError(.fileWriteNoPermission)
-            }
-            return
-        }
-        let fields: [String: Any] = [
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: Data(text.utf8)
-        ]
-        var status = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
-        }
-        if status != errSecSuccess { throw CocoaError(.fileWriteNoPermission) }
-    }
-}
 
 @objc(HerSpaceDevice)
 public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {

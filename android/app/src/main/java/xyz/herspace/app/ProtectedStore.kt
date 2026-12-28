@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -14,6 +15,13 @@ import javax.crypto.spec.GCMParameterSpec
 class ProtectedStore(context: Context, private val name: String) {
     private val alias = "xyz.herspace.app.$name"
     private val file = AtomicFile(File(context.noBackupFilesDir, name))
+
+    private fun cannotConfirmAbsence(): Boolean {
+        val base = file.baseFile
+        val folder = base.parentFile ?: return true
+        return !folder.canRead() || base.exists() ||
+            File(base.path + ".bak").exists() || File(base.path + ".new").exists()
+    }
 
     private fun key(create: Boolean): SecretKey {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -30,8 +38,13 @@ class ProtectedStore(context: Context, private val name: String) {
     }
 
     @Synchronized fun read(): String? {
-        if (!file.baseFile.exists()) return null
-        val bytes = file.readFully()
+        // AtomicFile may still have a recoverable pre-upgrade backup without a base file.
+        val bytes = try {
+            file.readFully()
+        } catch (error: FileNotFoundException) {
+            if (cannotConfirmAbsence()) throw error
+            return null
+        }
         require(bytes.size >= 29 && bytes[0].toInt() == 1)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, bytes, 1, 12))
@@ -42,7 +55,7 @@ class ProtectedStore(context: Context, private val name: String) {
     @Synchronized fun write(value: String?) {
         if (value == null) {
             file.delete()
-            check(!file.baseFile.exists())
+            check(!cannotConfirmAbsence())
             KeyStore.getInstance("AndroidKeyStore").apply {
                 load(null)
                 if (containsAlias(alias)) deleteEntry(alias)

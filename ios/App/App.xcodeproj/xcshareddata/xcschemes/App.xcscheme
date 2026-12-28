@@ -8,11 +8,15 @@
       <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="E05C00201BAD4081807A5B14" BuildableName="HerSpaceUITests.xctest" BlueprintName="HerSpaceUITests" ReferencedContainer="container:App.xcodeproj"/>
       </BuildActionEntry>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A99D00000000000000000402" BuildableName="HerSpaceDeviceTests.xctest" BlueprintName="HerSpaceDeviceTests" ReferencedContainer="container:App.xcodeproj"/>
+      </BuildActionEntry>
     </BuildActionEntries>
   </BuildAction>
   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
     <Testables>
       <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="E05C00201BAD4081807A5B14" BuildableName="HerSpaceUITests.xctest" BlueprintName="HerSpaceUITests" ReferencedContainer="container:App.xcodeproj"/></TestableReference>
+      <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A99D00000000000000000402" BuildableName="HerSpaceDeviceTests.xctest" BlueprintName="HerSpaceDeviceTests" ReferencedContainer="container:App.xcodeproj"/></TestableReference>
     </Testables>
   </TestAction>
   <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO">

@@ -12,6 +12,7 @@ import {
   type Safety,
 } from '../../../src/domain/safety-rules.js';
 
+import { permission, type WindowRecord } from './offline.js';
 const level = z.enum(['normal', 'caution', 'urgent']);
 const checkIn = z.strictObject({
   log_date: z.iso.date().optional(),
@@ -60,6 +61,7 @@ const current = z.strictObject({
   ...address,
   items: z.array(item),
   alert: z.boolean(),
+  offline: permission.optional(),
   read: z.string().max(128).optional(),
 });
 type Book = z.infer<typeof current>;
@@ -148,7 +150,7 @@ export class DraftFile {
     void this.seal();
     return this.serial(() => this.store.saveDrafts({}));
   }
-  open(target: Target) {
+  open(target: Target, platform?: Draft['origin']) {
     void this.seal();
     const version = this.version;
     const check = () => {
@@ -159,7 +161,8 @@ export class DraftFile {
       const { value } = await this.store.drafts();
       check();
       const old = value === undefined ? empty(target) : decode(value);
-      if (!matches(old, target)) throw new Error(wrongSpace);
+      if (!matches(old, target) || (platform && old.items.some((i) => i.origin !== platform)))
+        throw new Error(wrongSpace);
       let book: Book;
       if (old.version === 1) {
         const items = old.items.map((row) => ({ ...row, review: false }));
@@ -171,18 +174,24 @@ export class DraftFile {
         await this.store.saveDrafts({ value: JSON.stringify(book) });
         check();
       } else book = old;
-      const queue = new DraftQueue(book, check, (next) =>
-        this.serial(async () => {
-          check();
-          try {
-            await this.store.saveDrafts(
-              next.items.length || next.alert || next.read ? { value: JSON.stringify(next) } : {},
-            );
-          } catch {
-            throw new Error(storageError);
-          }
-          check();
-        }),
+      const queue = new DraftQueue(
+        book,
+        check,
+        (next) =>
+          this.serial(async () => {
+            check();
+            try {
+              await this.store.saveDrafts(
+                next.items.length || next.alert || next.read || next.offline
+                  ? { value: JSON.stringify(next) }
+                  : {},
+              );
+            } catch {
+              throw new Error(storageError);
+            }
+            check();
+          }),
+        platform,
       );
       this.current = queue;
       return queue;
@@ -201,6 +210,7 @@ export class DraftQueue {
     private book: Book,
     private check: () => void,
     private save: (book: Book) => Promise<void>,
+    private platform?: Draft['origin'],
   ) {
     this.snapshot = { book, status: book.items[0]?.review ? 'review' : 'ready' };
   }
@@ -220,10 +230,17 @@ export class DraftQueue {
     this.check();
     if (this.closed) throw new Error('This protected session ended.');
   }
-  private update(change: (book: Book) => Book) {
+  private update(
+    change: (book: Book) => Book,
+    authorize?: (book: Book) => Promise<void>,
+    metadata = false,
+  ) {
     const operation = this.work.then(async () => {
       this.guard();
       const next = change(this.book);
+      if (authorize) await authorize(this.book);
+      if (next === this.book) return;
+      this.guard();
       try {
         await this.save(next);
       } catch (error) {
@@ -233,18 +250,44 @@ export class DraftQueue {
       this.guard();
       this.book = next;
       this.show(
-        next.items[0]?.review ? 'review' : this.snapshot.status === 'syncing' ? 'syncing' : 'ready',
+        next.items[0]?.review
+          ? 'review'
+          : metadata
+            ? this.snapshot.status
+            : this.snapshot.status === 'syncing'
+              ? 'syncing'
+              : 'ready',
       );
     });
     this.work = operation.catch(() => {});
     return operation;
   }
-  notice(alert: boolean, read?: string) {
-    return this.update((book) => ({ ...book, alert, read }));
+  configure(offline?: WindowRecord) {
+    return this.update(
+      (book) => {
+        if (offline && this.platform && offline.platform !== this.platform)
+          throw new Error(wrongSpace);
+        return JSON.stringify(book.offline) === JSON.stringify(offline)
+          ? book
+          : { ...book, offline };
+      },
+      undefined,
+      true,
+    );
   }
-  append(capture: z.input<typeof record>) {
+  notice(alert: boolean, read?: string) {
+    return this.update(
+      (book) => (book.alert === alert && book.read === read ? book : { ...book, alert, read }),
+      undefined,
+      true,
+    );
+  }
+  append(capture: z.input<typeof record>, authorize?: (book: Book) => Promise<void>) {
     const parsed = record.safeParse(capture);
     if (!parsed.success) throw new Error('Review the date and check-in values before saving.');
+    if (this.platform && parsed.data.origin !== this.platform) throw new Error(wrongSpace);
+    if (!parsed.data.episodeId && 'fetal_kicks' in parsed.data.payload)
+      throw new Error('Movements need their original pregnancy timeline.');
     const invalid = checkAnswers(parsed.data.payload);
     if (invalid) throw new Error(invalid);
     const draft = { ...parsed.data, review: false };
@@ -258,7 +301,7 @@ export class DraftQueue {
         items: [...book.items, draft],
         alert: book.alert || localSafety(draft).level === 'urgent',
       };
-    });
+    }, authorize);
   }
   keepOriginalMovement(eventId: string) {
     return this.update((book) => {

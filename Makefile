@@ -71,6 +71,7 @@ android-development: mobile-sync-development
 	cd android && ./gradlew :app:assembleDebug -PdevelopmentClient
 
 IOS_DERIVED_DATA ?= $(CURDIR)/ios/DerivedData
+IOS_TEST_TARGETS := ios-simulator-test ios-simulator-entry-test ios-simulator-signin-test
 ios-simulator-development ios-simulator-test: mobile-sync-development
 ios-simulator ios-simulator-entry-test ios-simulator-signin-test: mobile-sync
 ios-simulator-signin-test: IOS_TEST_SELECTION=-only-testing:HerSpaceUITests/ConnectedEntryTests
@@ -78,8 +79,9 @@ ios-simulator-entry-test: IOS_TEST_SELECTION=-only-testing:HerSpaceUITests/Perso
 ios-simulator ios-simulator-entry-test ios-simulator-signin-test ios-simulator-development ios-simulator-test:
 	xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator \
 		-configuration $(if $(filter ios-simulator ios-simulator-entry-test ios-simulator-signin-test,$@),Release,Debug) NODE_BINARY="$(shell command -v node)" -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
-		-derivedDataPath "$(IOS_DERIVED_DATA)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO $(IOS_TEST_SELECTION) \
-		$(if $(filter ios-simulator-test ios-simulator-entry-test ios-simulator-signin-test,$@),test,build)
+		-derivedDataPath "$(IOS_DERIVED_DATA)$(if $(filter $(IOS_TEST_TARGETS),$@),/TestBuilds)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO $(IOS_TEST_SELECTION) \
+		$(if $(filter $(IOS_TEST_TARGETS),$@),test,build)
+	$(if $(filter ios-simulator,$@),node scripts/ios-release.mjs --check-app "$(IOS_DERIVED_DATA)/Build/Products/Release-iphonesimulator/App.app")
 
 sprite-check:
 	curl --fail --silent --show-error "$${HERSPACE_SPRITE_URL:?Set HERSPACE_SPRITE_URL}/api/health"

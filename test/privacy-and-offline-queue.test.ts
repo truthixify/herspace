@@ -67,6 +67,9 @@ const response = (clientEventId: string) => {
       revision: 1,
       replayed: false,
     },
+    episodeId: original.episodeId,
+    timeZone: original.timeZone,
+    origin: original.origin,
     log: { id, created_at: original.occurredAt, log_date: '2026-12-27' },
     memoryStatus: 'off',
     safetyLevel: 'urgent',
@@ -521,4 +524,26 @@ it('reopens unanswered ratings, explicit choices and zero measurements exactly, 
   expect(reopened.read().status).toBe('unverified');
   expect(service.accepted).not.toHaveBeenCalled();
   expect(reopened.read().book.items).toEqual([{ ...entry, review: false }]);
+});
+
+it('retains a local capture when the receipt has a different zone, origin, revision or missing timeline', async () => {
+  const storage = new DeviceFile();
+  const queue = await new DraftFile(storage).open(target, 'ios');
+  await queue.append(original);
+  const reply = response(original.clientEventId);
+  const accepted = vi.fn();
+  for (const inconsistent of [
+    { ...reply, origin: 'android' },
+    { ...reply, timeZone: 'Europe/London' },
+    { ...reply, episodeId: undefined },
+    { ...reply, receipt: { ...reply.receipt, revision: 2 } },
+  ]) {
+    await queue.sync({ verify: async () => target, send: async () => inconsistent, accepted });
+    expect(queue.read().status).toBe('unverified');
+    expect(accepted).not.toHaveBeenCalled();
+    expect(queue.read().book.items).toEqual([{ ...original, review: false }]);
+  }
+  await queue.sync({ verify: async () => target, send: async () => reply, accepted });
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(queue.read().book.items).toHaveLength(0);
 });

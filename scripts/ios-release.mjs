@@ -107,7 +107,20 @@ export function exportOptions({ team, uuid }) {
 `;
 }
 
+export function checkApplicationContents(app) {
+  const files = readdirSync(app, { recursive: true });
+  requireCheck(
+    !files.some((name) =>
+      /(?:^|\/)(?:[^/]+\.xctest(?:plan)?|XCTest(?:Core|Support)?\.framework|XCTAutomationSupport\.framework)(?:\/|$)/i.test(
+        name,
+      ),
+    ),
+    'This app contains test code. Rebuild into a separate IOS_DERIVED_DATA directory before installation.',
+  );
+}
+
 export function verifyIOSApp(app, release, signer, scratch) {
+  checkApplicationContents(app);
   command('codesign', ['--verify', '--strict', '--deep', app]);
   const info = readFileSync(join(app, 'Info.plist'));
   requireCheck(
@@ -236,4 +249,7 @@ function buildIOS() {
   console.log('Verified device archive ' + archive);
   console.log(ipa + ' · ' + verified.ios.bytes + ' bytes · SHA-256 ' + verified.ios.sha256);
 }
-if (import.meta.main) await run(buildIOS);
+if (import.meta.main)
+  await run(
+    process.argv[2] === '--check-app' ? () => checkApplicationContents(process.argv[3]) : buildIOS,
+  );

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { nativeDevice, type PrivacyState } from './runtime';
+import { usePending } from './drafts';
 
 const choices = [
   [-1, 'Off'],
@@ -8,6 +9,7 @@ const choices = [
   [300, 'After five minutes'],
 ] as const;
 export function AppLock() {
+  const window = usePending()?.book.offline;
   const [status, set] = useState<PrivacyState>();
   const [busy, wait] = useState(false);
   const [notice, say] = useState('');
@@ -32,9 +34,20 @@ export function AppLock() {
   return (
     <section className="form-stack">
       <h3>App lock</h3>
+      <p>App previews stay covered. Reconnect before reopening history.</p>
+      <h3>Offline entries</h3>
       <p>
-        App previews stay covered. When you return from another app or reopen HerSpace, you’ll need
-        a connection to confirm your session.
+        {window ? (
+          <>
+            After device unlock, save check-ins and eligible movements for up to{' '}
+            {window.access.minutes} {window.access.minutes === 1 ? 'minute' : 'minutes'} after
+            verification. This window ends {new Date(window.access.until).toLocaleString()}. Verify
+            with your phone’s screen lock when prompted, even when app lock is off. Reconnect to
+            sync. A disconnected phone learns about access changes when it comes back online.
+          </>
+        ) : (
+          'A connection is required to verify new entries. Any saved entries stay protected until you reconnect.'
+        )}
       </p>
       {status && (
         <>

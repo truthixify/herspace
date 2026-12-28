@@ -147,6 +147,7 @@ if (role === 'links') {
     PORT: '8081',
     ...selected([
       'HERSPACE_ACCESS_ORIGIN',
+      'HERSPACE_OFFLINE_MINUTES',
       'HERSPACE_ACCESS_SECRET',
       'HERSPACE_AUTHORITY_PRIVATE_KEY',
       'SPRITES_ROUTE_TOKEN',

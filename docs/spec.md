@@ -418,6 +418,10 @@ Use `capacitor.config.ts`, `ios/`, `android/` and `www/src/native/`. Configure `
 - Use `@capacitor/haptics` for optional start, stop, save, warning and breathing cues. Always provide visible and accessible equivalents. Respect system motion and haptic settings.
 - Declare `NSMicrophoneUsageDescription`, `NSFaceIDUsageDescription`, `RECORD_AUDIO`, `POST_NOTIFICATIONS` and `USE_BIOMETRIC` where applicable. Handle unsupported formats, denied permission, incoming calls, audio interruption and route changes. A recording may never start in the background or resume without a user action.
 
+### Native entry verification
+
+The [installed entry contract](managed.md#offline-entry-permission) adds optional `offline` permission to authenticated native `GET /api/session` responses. Its duration starts at verification and ends no later than the session. Without approval, require a connection. For a captured `POST /api/logs` the service returns persisted `origin`, `timeZone` and `episodeId` alongside the receipt. Confirm the event, original instant, local day, time zone, platform, timeline and first revision before removing a protected pending entry.
+
 ### 7.2 Offline work
 
 Support offline check-ins and movement entries after a successful private pairing. Bundle the safety rules with the app. On web, run the rules while the app is loaded and keep an unsent form in memory with explicit retry. Do not promise an offline web cold start. Never silently discard an entry or report a successful save after storage failure.

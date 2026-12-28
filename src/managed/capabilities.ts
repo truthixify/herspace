@@ -29,7 +29,19 @@ export const deviceDetails = z.object({
   scope: z.uuid(),
   expiresAt: z.iso.datetime(),
 });
+export const offlinePolicy = z
+  .strictObject({
+    checkedAt: z.iso.datetime(),
+    until: z.iso.datetime(),
+    minutes: z.int().min(1).max(720),
+  })
+  .refine(({ checkedAt, until, minutes }) => {
+    const difference = Date.parse(until) - Date.parse(checkedAt);
+    return difference > 0 && difference <= minutes * 60000;
+  });
+export type OfflinePolicy = z.infer<typeof offlinePolicy>;
 export const signedIn = deviceDetails.extend({
+  offline: offlinePolicy.optional(),
   ...common,
   next: z.literal('open'),
   capabilities: z.object({
@@ -42,7 +54,11 @@ export const signedIn = deviceDetails.extend({
 export const managedSession = z
   .discriminatedUnion('authenticated', [signedOut, signedIn])
   .refine((v) => {
-    if (v.authenticated) return Date.parse(v.expiresAt) > Date.now();
+    if (v.authenticated)
+      return (
+        Date.parse(v.expiresAt) > Date.now() &&
+        (!v.offline || Date.parse(v.offline.until) <= Date.parse(v.expiresAt))
+      );
     const c = v.capabilities;
     return (
       (!c.enroll || !!(c.verify && v.enrollment?.open && v.enrollment.places > 0)) &&

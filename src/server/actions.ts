@@ -265,10 +265,12 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     if (safety.level === 'urgent') alertUrgent(scope, profile.id, safety);
     events.emit({ type: 'log_saved', id: log.id, profileId: profile.id });
   }
-  const episodeId =
-    scope.db
-      .prepare('SELECT episode_id FROM entry_sources WHERE profile_id=? AND source_id=?')
-      .get(profile.id, log.id)?.episode_id ?? null;
+  const source = scope.db
+    .prepare(
+      'SELECT episode_id, origin, time_zone FROM entry_sources WHERE profile_id=? AND source_id=?',
+    )
+    .get(profile.id, log.id);
+  const episodeId = source?.episode_id ?? null;
   const memoryStatus =
     safety.level === 'urgent' || resolving.success || episodeId !== tracking.episodeId
       ? 'off'
@@ -276,6 +278,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   return {
     log,
     episodeId,
+    ...(capture && source ? { origin: source.origin, timeZone: source.time_zone } : {}),
     safety,
     safetyLevel: safety.level,
     memorySynced: memoryStatus === 'complete',

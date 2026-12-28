@@ -1,10 +1,11 @@
 import { pendingReminders } from '../../../src/domain/reminder-plan';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Bell, BellRing, Smartphone } from 'lucide-react';
 import { ApiFailure, useApi, type State } from '../api';
 import { Sheet } from '../components/Sheet';
 import { delivery, option, changeOption } from './phoneEffects';
 import { phone } from './runtime';
+import { Drafts, updateAccess } from './drafts';
 
 export function PhoneControls({
   data,
@@ -19,6 +20,7 @@ export function PhoneControls({
 }) {
   const api = useApi();
   const owner = api.owner!;
+  const queue = useContext(Drafts);
   const [open, show] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [taps, setTaps] = useState(false);
@@ -30,6 +32,22 @@ export function PhoneControls({
   const [incomplete, recheck] = useState(false);
   const revision = useRef(0);
   const plan = data.reminderSchedule;
+  const checked = useRef<State | undefined>(undefined);
+  useEffect(() => {
+    if (!queue) return;
+    let live = true;
+    const changed = () => {
+      if (phone.entryPolicy && checked.current !== data) return;
+      void updateAccess(queue, data, checked.current === data, () => live).catch(() => {
+        if (live) say('Couldn’t update offline access. Check phone storage and reconnect.');
+      });
+    };
+    phone.onEntryPolicy = changed;
+    return () => {
+      live = false;
+      if (phone.onEntryPolicy === changed) phone.onEntryPolicy = undefined;
+    };
+  }, [queue, data]);
   const sync = useCallback(
     async (choice?: boolean) => {
       const ticket = ++revision.current;
@@ -45,6 +63,10 @@ export function PhoneControls({
           !data.remindersEnabled,
         );
         if (!result || !phone.paired || ticket !== revision.current) return;
+        const reconciled = result.confirmed && result.revision === plan.revision;
+        checked.current = reconciled ? data : undefined;
+        if (queue) await updateAccess(queue, data, reconciled, () => ticket === revision.current);
+        if (ticket !== revision.current) return;
         const active = result.permission === 'granted';
         setEnabled(active);
         recheck(!result.confirmed);
@@ -110,7 +132,7 @@ export function PhoneControls({
         );
       }
     },
-    [api, owner, plan, paused, refresh, data.remindersEnabled],
+    [api, owner, plan, paused, refresh, data, queue],
   );
 
   useEffect(() => {

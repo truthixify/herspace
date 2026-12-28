@@ -50,7 +50,9 @@ function confirmedUpdate(value: unknown, capture: Capture, path: string, payload
 }
 export const Writes = createContext<Map<string, Capture> | null>(null);
 
-export function useWrite(data: State) {
+export function useWrite(
+  data: Pick<State, 'episodeId'> & { profile: Pick<State['profile'], 'id'> },
+) {
   const api = useApi();
   const outstanding = useContext(Writes);
   return async function write<T>(path: string, payload: object, revision?: number): Promise<T> {

@@ -21,6 +21,7 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
     private val delay: Int get() = options.getInt("delay", -1)
     private var locked = delay >= 0
     private var active = false
+    private var verified = false
     private var checkSession = false
     private var generation = 0
     private var backgroundAt: Long? = null
@@ -32,6 +33,7 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
     fun cover() {
         active = false
         if (challenge == null) {
+            verified = false
             backgroundAt = SystemClock.elapsedRealtime()
             checkSession = true
         }
@@ -55,6 +57,7 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
     }
 
     fun suspendApp() {
+        verified = false
         if (backgroundAt == null) backgroundAt = SystemClock.elapsedRealtime()
         checkSession = true
     }
@@ -93,6 +96,8 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
             else -> false
         }
         return JSObject().put("delay", delay).put("biometric", biometric)
+            .put("elapsedMs", SystemClock.elapsedRealtime()).put("verified", verified && readable)
+            .put("build", BuildConfig.VERSION_CODE.toString())
             .put("available", keyguard.isDeviceSecure).put("locked", locked)
             .put("active", active).put("generation", generation).put("checkSession", checkSession)
     }
@@ -141,6 +146,7 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
             if (!options.edit().putInt("delay", it).commit()) return call.reject("App lock could not be changed.")
         }
         locked = false
+        verified = true
         backgroundAt = null
         generation++
         call.resolve(state())

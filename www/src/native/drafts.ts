@@ -6,7 +6,15 @@ import {
   useRef,
   useSyncExternalStore,
 } from 'react';
-import { useApi, type Safety, type State } from '../api';
+import { useApi, api, ApiFailure, type Safety, type State } from '../api';
+import { confirmSession } from '../access/session';
+import {
+  availableOffline,
+  movementAllowed,
+  permitted,
+  recordWindow,
+  type EntryContext,
+} from './offline';
 import type { SavedLog } from '../logReceipt';
 import { useWrite } from '../hooks/useWrite';
 import { delivery, option } from './phoneEffects';
@@ -17,6 +25,45 @@ let protectedFile: Promise<DraftFile> | undefined;
 export function draftsOnPhone() {
   if (!phone.installed) throw new Error('Protected drafts require the installed app.');
   return (protectedFile ??= import('./queue').then(({ DraftFile }) => new DraftFile(nativeDevice)));
+}
+export type EntryData = EntryContext & {
+  profile: Pick<State['profile'], 'id' | 'mode' | 'timezone'>;
+  episode?: Pick<NonNullable<State['episode']>, 'started_at'> | null;
+  demo: boolean;
+};
+export const OfflineOnly = createContext(false);
+export const UnlockEntry = createContext<(() => Promise<void>) | undefined>(undefined);
+export function disconnected(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    (error instanceof DOMException && ['TimeoutError', 'NetworkError'].includes(error.name)) ||
+    (error instanceof ApiFailure && [502, 503, 504].includes(error.status))
+  );
+}
+
+export async function updateAccess(
+  queue: DraftQueue,
+  state: State,
+  scheduled: boolean,
+  valid: () => boolean = () => true,
+) {
+  const pair = phone.pairing;
+  if (!pair || phone.suspended || __HERSPACE_DEV__) return;
+  const book = queue.read().book;
+  if (pair.scope !== book.scope || pair.endpoint !== book.endpoint) return;
+  if (!scheduled || !state.setup || !phone.entryPolicy) return queue.configure();
+  const guard = await nativeDevice.privacy();
+  if (
+    !valid() ||
+    phone.suspended ||
+    phone.pairing?.deviceId !== pair.deviceId ||
+    !guard.active ||
+    guard.locked
+  )
+    return;
+  await queue.configure(
+    recordWindow(pair, phone.entryPolicy ?? undefined, guard, state, Date.now(), book),
+  );
 }
 export const Drafts = createContext<DraftQueue | undefined>(undefined);
 export const RetrySync = createContext<(() => Promise<void>) | null>(null);
@@ -29,25 +76,53 @@ export function usePending() {
 
 export async function prepareWrites(owner: { scope: string; deviceId: string }, state: State) {
   const file = await draftsOnPhone();
-  const queue = await file.open({ scope: owner.scope, endpoint: phone.origin });
+  const pair = phone.pairing;
+  if (!pair || pair.scope !== owner.scope || pair.deviceId !== owner.deviceId)
+    throw new Error('Reconnect to the original account on this phone.');
+  const queue = await file.open({ scope: owner.scope, endpoint: phone.origin }, pair.platform);
   const saved = queue.read().book;
   const urgent = state.safetyNotice;
   delivery.urgent(saved.alert || (!!urgent && urgent.id !== saved.read));
-  await delivery
-    .sync(
+  try {
+    const plan = await delivery.sync(
       owner.scope + '|' + owner.deviceId,
       state.reminderSchedule,
-      await option('phoneReminders').catch(() => false),
+      await option('phoneReminders'),
       false,
       !state.remindersEnabled,
-    )
-    .catch(() => undefined);
-  // An unavailable notification service cannot block urgent guidance or protected drafts.
-  if (!phone.paired) throw new Error('Reopen your space to check your reminders.');
-  return queue;
+    );
+    if (!plan?.confirmed || plan.revision !== state.reminderSchedule.revision)
+      throw new Error('Reopen your space to check your reminders.');
+    if (!__HERSPACE_DEV__ && state.setup) {
+      if (phone.entryPolicy === undefined) {
+        const status = confirmSession(
+          await api('session', undefined, 'GET', {}, AbortSignal.timeout(8000)),
+        );
+        if (
+          !status.authenticated ||
+          status.deviceId !== pair.deviceId ||
+          status.scope !== pair.scope
+        )
+          throw new Error('Reconnect this phone.');
+      }
+      await updateAccess(queue, state, true);
+    } else await queue.configure();
+    if (phone.pairing?.deviceId !== pair.deviceId || phone.suspended)
+      throw new Error('Reopen your space to check your reminders.');
+    return queue;
+  } catch (e) {
+    queue.close();
+    throw e;
+  }
 }
 
-export function useLog(state: State) {
+export function useLog(state: EntryData) {
+  const request = useApi();
+  const offlineOnly = useContext(OfflineOnly);
+  const unlock = useContext(UnlockEntry);
+  const retry = useRef<{ key: string; capture: Parameters<DraftQueue['append']>[0] } | undefined>(
+    undefined,
+  );
   const queue = useContext(Drafts);
   const write = useWrite(state);
   const saving = useRef<Promise<SavedLog | undefined> | null>(null);
@@ -55,16 +130,75 @@ export function useLog(state: State) {
     if (!phone.installed) {
       return write<SavedLog>('logs', payload);
     }
-    if (!queue || phone.platform === 'web' || !phone.paired || phone.suspended)
+    const pair = phone.pairing;
+    if (!queue || !pair || (!offlineOnly && phone.suspended) || document.hidden)
       throw new Error('Unlock and reconnect before saving.');
-    await queue.append({
+    if (!__HERSPACE_DEV__ && 'fetal_kicks' in payload && !movementAllowed(state))
+      throw new Error('Check your current tracking settings.');
+    const key = JSON.stringify([
+      pair.deviceId,
+      pair.scope,
+      pair.endpoint,
+      state.episodeId,
       payload,
-      occurredAt: new Date().toISOString(),
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      clientEventId: crypto.randomUUID(),
-      episodeId: state.episodeId ?? null,
-      origin: phone.platform,
+    ]);
+    if (retry.current?.key !== key)
+      retry.current = {
+        key,
+        capture: {
+          payload,
+          occurredAt: new Date().toISOString(),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          clientEventId: crypto.randomUUID(),
+          episodeId: state.episodeId ?? null,
+          origin: pair.platform,
+        },
+      };
+    await queue.append(retry.current.capture, async (book) => {
+      const guard = await nativeDevice.privacy();
+      if (
+        !guard.active ||
+        guard.locked ||
+        document.hidden ||
+        phone.pairing?.deviceId !== pair.deviceId ||
+        pair.endpoint !== book.endpoint ||
+        pair.scope !== book.scope
+      )
+        throw new Error('Unlock the original account on this phone.');
+      if (__HERSPACE_DEV__ && phone.preview) return;
+      if (permitted(book, pair, guard, Date.now(), state)) return;
+      if (offlineOnly) throw new Error('Reconnect to verify your offline access.');
+      try {
+        const confirmed = confirmSession(
+          await request('session', undefined, 'GET', {}, AbortSignal.timeout(8000)),
+        );
+        if (
+          !confirmed.authenticated ||
+          confirmed.scope !== pair.scope ||
+          confirmed.deviceId !== pair.deviceId ||
+          phone.suspended ||
+          document.hidden ||
+          phone.pairing?.deviceId !== pair.deviceId
+        )
+          throw new Error();
+      } catch (error) {
+        if (
+          !disconnected(error) ||
+          !unlock ||
+          !availableOffline(book, phone.pairing, guard, Date.now(), state)
+        )
+          throw new Error('Reconnect to verify this phone. The form is still here.');
+        await unlock();
+        const checked = await nativeDevice.privacy();
+        if (
+          document.hidden ||
+          phone.suspended ||
+          !permitted(book, phone.pairing, checked, Date.now(), state)
+        )
+          throw new Error('Unlock or reconnect and retry the entry.');
+      }
     });
+    retry.current = undefined;
     delivery.cue('save');
   };
   return (payload: LogInput) =>

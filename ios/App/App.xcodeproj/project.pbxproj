@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A99D00000000000000000302 /* ProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000301 /* ProtectedStore.swift */; };
+		A99D00000000000000000303 /* ProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000301 /* ProtectedStore.swift */; };
+		A99D00000000000000000305 /* ProtectedDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000304 /* ProtectedDraftTests.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -24,6 +27,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A99D00000000000000000301 /* ProtectedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedStore.swift; sourceTree = "<group>"; };
+		A99D00000000000000000304 /* ProtectedDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/ProtectedDraftTests.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -40,6 +45,7 @@
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		E05C00201BAD4081807A5B12 /* CompanionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceUITests/CompanionTests.swift; sourceTree = "<group>"; };
 		E05C00201BAD4081807A5B13 /* HerSpaceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HerSpaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A99D00000000000000000401 /* HerSpaceDeviceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HerSpaceDeviceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,6 +65,7 @@
 			children = (
 				504EC3061FED79650016851F /* App */,
 				E05C00201BAD4081807A5B12 /* CompanionTests.swift */,
+				A99D00000000000000000304 /* ProtectedDraftTests.swift */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -68,6 +75,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				E05C00201BAD4081807A5B13 /* HerSpaceUITests.xctest */,
+				A99D00000000000000000401 /* HerSpaceDeviceTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -77,6 +85,7 @@
 			children = (
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				A99D00000000000000000201 /* PrivacyGuard.swift */,
+				A99D00000000000000000301 /* ProtectedStore.swift */,
 				A99D00000000000000000101 /* HerSpaceDevice.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -127,6 +136,17 @@
 			productReference = E05C00201BAD4081807A5B13 /* HerSpaceUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A99D00000000000000000402 /* HerSpaceDeviceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A99D00000000000000000403;
+			buildPhases = (A99D00000000000000000404 /* Sources */);
+			buildRules = ();
+			dependencies = (A99D00000000000000000405);
+			name = HerSpaceDeviceTests;
+			productName = HerSpaceDeviceTests;
+			productReference = A99D00000000000000000401 /* HerSpaceDeviceTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -136,6 +156,7 @@
 				LastSwiftUpdateCheck = 0920;
 				LastUpgradeCheck = 0920;
 				TargetAttributes = {
+					A99D00000000000000000402 = { TestTargetID = 504EC3031FED79650016851F; };
 					E05C00201BAD4081807A5B14 = { TestTargetID = 504EC3031FED79650016851F; };
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
@@ -162,6 +183,7 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				E05C00201BAD4081807A5B14 /* HerSpaceUITests */,
+				A99D00000000000000000402 /* HerSpaceDeviceTests */,
 			);
 		};
 /* End PBXProject section */
@@ -205,6 +227,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				A99D00000000000000000202 /* PrivacyGuard.swift in Sources */,
+				A99D00000000000000000302 /* ProtectedStore.swift in Sources */,
 				A99D00000000000000000102 /* HerSpaceDevice.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
@@ -213,12 +236,24 @@
 		E05C00201BAD4081807A5B16 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (E05C00201BAD4081807A5B11 /* CompanionTests.swift in Sources */);
+			files = (
+				E05C00201BAD4081807A5B11 /* CompanionTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A99D00000000000000000404 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A99D00000000000000000303 /* ProtectedStore.swift in Sources */,
+				A99D00000000000000000305 /* ProtectedDraftTests.swift in Sources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		A99D00000000000000000405 = {isa = PBXTargetDependency; target = 504EC3031FED79650016851F /* App */; };
 		E05C00201BAD4081807A5B17 = {isa = PBXTargetDependency; target = 504EC3031FED79650016851F /* App */; };
 /* End PBXTargetDependency section */
 
@@ -417,6 +452,34 @@
 			};
 			name = Release;
 		};
+		A99D00000000000000000406 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.herspace.app.devicetests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Debug;
+		};
+		A99D00000000000000000407 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.herspace.app.devicetests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -441,6 +504,12 @@
 		E05C00201BAD4081807A5B15 = {
 			isa = XCConfigurationList;
 			buildConfigurations = (E05C00201BAD4081807A5B18 /* Debug */, E05C00201BAD4081807A5B19 /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A99D00000000000000000403 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A99D00000000000000000406 /* Debug */, A99D00000000000000000407 /* Release */);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};

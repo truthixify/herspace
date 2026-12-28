@@ -23,6 +23,12 @@ const address = z.string().refine((v) => {
 const fingerprint = z.string().regex(/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/);
 const settings = z.object({
   HERSPACE_ACCESS_ORIGIN: origin,
+  HERSPACE_OFFLINE_MINUTES: z
+    .string()
+    .regex(/^[1-9]\d{0,2}$/)
+    .transform(Number)
+    .pipe(z.int().max(720))
+    .optional(),
   HERSPACE_ACCESS_DB_PATH: z.string().min(1),
   HERSPACE_ACCESS_SECRET: z
     .string()

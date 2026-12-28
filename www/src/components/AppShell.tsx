@@ -136,6 +136,15 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [selectedDay, selectDay] = useState<string>();
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
+  useEffect(() => {
+    if (!draft || phone.installed) return;
+    const protect = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, [draft]);
   const remote = useRemoteUpdates(refresh, !!active);
   const [browserSettings, browserOpen] = useState(false);
   const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn, remote.enabled);

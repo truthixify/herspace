@@ -6,12 +6,12 @@ import {
 import { DeclinedAnswers, declinedFields } from './DeclinedAnswers';
 import { processing } from '../logReceipt';
 import { localTime } from '../../../src/domain/dates';
-import { useLog } from '../native/drafts';
+import { useLog, type EntryData } from '../native/drafts';
 import { phone } from '../native/runtime';
 import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Check } from 'lucide-react';
-import { errorMessage, type State, type Safety } from '../api';
+import { errorMessage, type Safety } from '../api';
 import { Sheet } from './Sheet';
 
 const moods = ['Calm', 'Happy', 'Sensitive', 'Anxious', 'Low', 'Exhausted'];
@@ -53,7 +53,7 @@ export function PainScale({
 }
 
 interface Props {
-  data: State;
+  data: EntryData;
   close: () => void;
   refresh: () => Promise<void>;
   warn: (safety: Safety) => void;

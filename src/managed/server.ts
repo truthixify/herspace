@@ -201,17 +201,30 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
       if (req.method === 'GET' && path === '/api/session' && !url.search) {
         const access = canSignIn(c, client);
         const device = await sessions.session(req, res, client);
-        if (device)
+        if (device) {
+          const minutes = client === 'web' ? undefined : c.HERSPACE_OFFLINE_MINUTES;
+          const verified = Date.now();
+          const offline = minutes
+            ? {
+                checkedAt: new Date(verified).toISOString(),
+                until: new Date(
+                  Math.min(Date.parse(device.expiresAt), verified + minutes * 60000),
+                ).toISOString(),
+                minutes,
+              }
+            : undefined;
           return sendJson(
             res,
             managedSession.parse({
               surface: 'managed',
               synthetic: false,
               ...device,
+              ...(offline ? { offline } : {}),
               capabilities: { verify: access, devices: true, personal: true, setup: true },
               next: 'open',
             }),
           );
+        }
         const enrollment = ledger.availability();
         const reconnect = !!c.routes && access;
         const enroll = !!(reconnect && enrollment?.open && enrollment.places > 0);

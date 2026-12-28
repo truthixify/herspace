@@ -113,6 +113,12 @@ The web client receives a Secure, HttpOnly, SameSite=Strict host cookie. The ins
 
 Run `node --import tsx --test test/device-browser.mjs` for the isolated HTTPS tests of the device sheet, verification return and hidden-page access. These use a temporary browser profile, local identity responses and disposable accounts. An independent live test with actual WorkOS sessions and installed devices is still required.
 
+### Offline entry permission
+
+Leave `HERSPACE_OFFLINE_MINUTES` unset to require a connection for new native entries. An operator may set an approved duration of 1 to 720 whole minutes. Only an authenticated installed session receives `offline` from `GET /api/session`. Its `checkedAt` and `until` are UTC timestamps. The end is the earlier of session expiry and the authorized number of `minutes` from verification. A disconnected device learns of a change when it verifies the session again.
+
+Deploy the personal service before the client. Captured `POST /api/logs` responses include the persisted `origin`, `timeZone` and nullable `episodeId` for both the first commit and an idempotent replay. A client with an older response keeps the entry pending until the service can confirm these fields. Review [device storage and recovery](mobile.md#app-lock-and-private-entries) before enabling offline access.
+
 ## Personal entry
 
 The personal clients require `surface: "managed"` and `synthetic: false` from `GET /api/session`. Signed-out capabilities distinguish device verification, enrollment and reconnection. An open offer with budget and capacity is necessary for new reservations. The client displays the actual free service term and availability before accepting its revision. Closed enrollment still permits a configured reconnect. A failed or interrupted request can be retried with the original verification operation until it expires. After expiry, sign in again with the same account.

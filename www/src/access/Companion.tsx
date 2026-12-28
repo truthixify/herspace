@@ -219,7 +219,16 @@ function Private({
           </Drafts.Provider>
         ) : (
           <Frame>
-            <FirstUse capabilities={device.capabilities} done={ready} signOut={signOut} />
+            <FirstUse
+              capabilities={device.capabilities}
+              done={(configured) => {
+                if (!phone.installed) return ready(configured);
+                prepared.current = undefined;
+                ready(undefined);
+                void load();
+              }}
+              signOut={signOut}
+            />
           </Frame>
         )
       ) : (
@@ -250,13 +259,14 @@ function Private({
   );
 }
 
-export default function Companion() {
+export default function Companion({ verified }: { verified?: OwnerSession } = {}) {
+  const initiallyPaired = useRef(!!verified);
   const [receipt, setReceipt] = useState<ReceiptLink>();
   const [session, update] = useState<Session>();
   const [screen, go] = useState<Route>('welcome');
   const [failure, report] = useState('');
   const [notice, say] = useState('');
-  const [device, enter] = useState<Connected>();
+  const [device, enter] = useState<Connected | undefined>(verified);
   const [access, setAccess] = useState<PublicAccess>();
   const [recovering, protect] = useState(false);
   const [unconfigured, setUnconfigured] = useState(false);
@@ -351,7 +361,7 @@ export default function Companion() {
   useEffect(() => {
     document.title = 'HerSpace · Welcome';
     revealPhone();
-    void refresh();
+    if (!initiallyPaired.current) void refresh();
   }, [refresh]);
   useEffect(() => {
     if (!device) {

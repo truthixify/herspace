@@ -8,7 +8,13 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { harness, secret } from './identity-harness.mjs';
 
-export async function browserService(t, service, standalone = false, isolatedAudio = false) {
+export async function browserService(
+  t,
+  service,
+  standalone = false,
+  isolatedAudio = false,
+  phoneOrigin,
+) {
   service ??= await harness(t);
   const { server, config, root } = service;
   const host = new URL(config.HERSPACE_ACCESS_ORIGIN).hostname;
@@ -77,11 +83,17 @@ export async function browserService(t, service, standalone = false, isolatedAud
         '<!doctype html><a href="' + cancel + '">Cancel</a><a href="' + target + '">Approve</a>',
       );
     }
-    if (url.pathname.startsWith('/api/')) calls.push(url.pathname);
+    if (url.pathname.startsWith('/api/')) {
+      calls.push(url.pathname);
+      if (phoneOrigin === 'ios') req.headers.origin = 'capacitor://localhost';
+      if (phoneOrigin === 'android') req.headers.origin = 'https://localhost';
+    }
+    const upstream = server.address();
+    if (!upstream) return res.writeHead(503).end();
     const proxy = request(
       {
         hostname: '127.0.0.1',
-        port: server.address().port,
+        port: upstream.port,
         path: req.url,
         method: req.method,
         headers: { ...req.headers, 'x-forwarded-proto': 'https' },

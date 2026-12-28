@@ -1,58 +1,6 @@
 import Capacitor
-import CryptoKit
 import LocalAuthentication
 import UIKit
-
-struct DraftFile {
-    private let secret = ProtectedSession(account: "draft-key")
-    private let binding = Data("xyz.herspace.app.drafts.v1".utf8)
-
-    private func location() throws -> URL {
-        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var folder = root.appendingPathComponent("Private", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
-        var flags = URLResourceValues()
-        flags.isExcludedFromBackup = true
-        try folder.setResourceValues(flags)
-        return folder.appendingPathComponent("drafts")
-    }
-
-    private func key(create: Bool) throws -> SymmetricKey {
-        if let text = try secret.read() {
-            guard let bytes = Data(base64Encoded: text), bytes.count == 32 else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            return SymmetricKey(data: bytes)
-        }
-        guard create else { throw CocoaError(.fileReadNoPermission) }
-        let key = SymmetricKey(size: .bits256)
-        try secret.write(key.withUnsafeBytes { Data($0).base64EncodedString() })
-        return key
-    }
-
-    func read() throws -> String? {
-        let file = try location()
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: file))
-        let data = try AES.GCM.open(box, using: key(create: false), authenticating: binding)
-        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
-        return text
-    }
-
-    func write(_ text: String?) throws {
-        let file = try location()
-        guard let text else {
-            if FileManager.default.fileExists(atPath: file.path) {
-                try FileManager.default.removeItem(at: file)
-            }
-            try secret.write(nil)
-            return
-        }
-        let box = try AES.GCM.seal(Data(text.utf8), using: key(create: true), authenticating: binding)
-        guard let bytes = box.combined else { throw CocoaError(.fileWriteUnknown) }
-        try bytes.write(to: file, options: [.atomic, .completeFileProtection])
-    }
-}
 
 final class PrivacyGuard {
     private let setting = "phoneLockSeconds"
@@ -63,6 +11,7 @@ final class PrivacyGuard {
     private var active = true
     private var generation = 0
     private var locked: Bool
+    private var verified = false
     private(set) var checkSession = false
     var readable: Bool { active && !locked }
     var onChange: (() -> Void)?
@@ -75,6 +24,7 @@ final class PrivacyGuard {
     func cover(_ window: UIWindow?) {
         active = false
         if challenge == nil {
+            verified = false
             backgroundAt = .now
             checkSession = true
         }
@@ -96,6 +46,7 @@ final class PrivacyGuard {
     }
 
     func suspend() {
+        verified = false
         if backgroundAt == nil { backgroundAt = .now }
         checkSession = true
         challenge?.invalidate()
@@ -122,7 +73,12 @@ final class PrivacyGuard {
     func state() -> JSObject {
         let auth = LAContext()
         let biometrics = auth.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return ["available": auth.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil),
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let elapsed = Double(mach_continuous_time()) * Double(timebase.numer) / Double(timebase.denom) / 1_000_000
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return ["elapsedMs": Int(elapsed), "verified": verified && readable,
+                "build": build ?? "", "available": auth.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil),
                 "biometric": biometrics, "delay": delay, "locked": locked,
                 "active": active, "generation": generation, "checkSession": checkSession]
     }
@@ -143,6 +99,7 @@ final class PrivacyGuard {
                 guard success, self.backgroundAt == nil else { return call.reject("Verification cancelled.") }
                 if let update { UserDefaults.standard.set(update, forKey: self.setting) }
                 self.locked = false
+                self.verified = true
                 self.generation += 1
                 call.resolve(self.state())
                 self.onChange?()
