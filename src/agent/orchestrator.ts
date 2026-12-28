@@ -418,7 +418,11 @@ export async function companionTurn(
     confirmChoice();
     saveAssistance(services.db, profile.id, id, response.assistance, response.proof);
     if (reference) saveEvidence(services.db, profile.id, id, reference.evidence);
-    if (context.remindersEnabled && painLevel >= 6)
+    if (
+      context.remindersEnabled &&
+      painLevel >= 6 &&
+      Date.parse(turn.created_at) + 7200000 > now.getTime()
+    )
       schedulePainCheck(store, profile.id, id, turn.created_at);
     enqueueMemory(
       { ...services, now, profile },

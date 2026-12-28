@@ -71,7 +71,7 @@ ios-simulator: mobile-sync
 ios-simulator ios-simulator-development ios-simulator-test:
 	xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator \
 		-configuration $(if $(filter ios-simulator,$@),Release,Debug) NODE_BINARY="$(shell command -v node)" -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
-		-derivedDataPath "$(IOS_DERIVED_DATA)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO \
+		-derivedDataPath "$(IOS_DERIVED_DATA)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO $(IOS_TEST_SELECTION) \
 		$(if $(filter ios-simulator-test,$@),test,build)
 
 sprite-check:

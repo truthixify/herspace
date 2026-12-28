@@ -59,6 +59,10 @@ After verification, migration and reminder reconciliation, entries sync in order
 
 Open the bell on a paired device. Choose **Allow phone reminders** to request OS notification permission. A notification contains only “HerSpace” and “You have a reminder.” [Local notifications](https://capacitorjs.com/docs/apis/local-notifications) cover the earliest 60 known upcoming items. Opening the app, a schedule change, a clock change or reconnecting replaces outdated requests. Select a different time zone explicitly when travelling. Android uses ordinary inexact scheduling so it can delay delivery. New events created while disconnected require the next connection. There is no remote push service.
 
+The phone checks the pending requests after changes. The bell shows the checked horizon, the first uncovered time when limited, and how many requests remain. The app refills slots on resume and at the next due time while active. Apple reports pending notification requests. Android’s plugin reports its stored requests. Neither confirms display. A partial readback offers **Check schedule again** and reports only observed registrations. Urgent guidance supersedes an earlier routine pain follow-up.
+
+For the installed iPhone capacity test, stop the development listener on port 8096 and set `IOS_SIMULATOR_ID` to a dedicated signed-out simulator. Run `node --import tsx --test test/schedule-installed.mjs`. The test starts a separate loopback service, seeds only its own temporary account, checks the earliest 60 registrations before and after eight cancellations and relaunch, then checks that opt-out clears pending requests.
+
 The bell also controls [haptics](https://capacitorjs.com/docs/apis/haptics). Taps are off by default and suppressed with reduced motion. Urgent guidance interrupts routine taps and pauses reminder scheduling. [Preferences](https://capacitorjs.com/docs/apis/preferences) stores the non-sensitive options. Sign-out clears the options and cancels outstanding notifications.
 
 ## Recording

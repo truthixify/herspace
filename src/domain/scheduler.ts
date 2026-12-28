@@ -180,8 +180,14 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
   for (const row of store.reminders.list({ profile_id: profile.id })) {
     if (row.status === 'scheduled' || row.status === 'snoozed') {
       const due_at = outsideQuiet(profile, row.due_at);
+      const routine = ['hydration', 'gentle_checkin', 'prenatal_vitamin'].includes(row.kind);
+      const crossesDay =
+        routine &&
+        localTime(new Date(row.due_at), profile.timezone).date !==
+          localTime(new Date(due_at), profile.timezone).date;
       const ineligible =
-        row.kind === 'period_upcoming'
+        crossesDay ||
+        (row.kind === 'period_upcoming'
           ? !items.has(row.id)
           : row.kind === 'appointment_prep'
             ? row.id.startsWith(profile.id + visitPrefix)
@@ -194,7 +200,7 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
               : !tracking.pregnancy?.milestone
             : row.kind === 'prenatal_vitamin'
               ? !tracking.prenatalEnabled
-              : false;
+              : false);
       if (ineligible) {
         items.delete(row.id);
         continue;

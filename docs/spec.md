@@ -372,6 +372,8 @@ The `receipt` returns `clientEventId`, `entryId`, `receivedAt`, `revision` and `
 
 Errors include a stable code, a plain-language explanation, retry guidance and an opaque reference. Use `401` for reauthentication, `403` for unavailable permissions, `404` for absent resources, `409` for conflicting input, `412` for stale revisions, `413` for size and `422` for invalid content. Retry a lost response, timeout, `429` or temporary service failure with the original key and bounded backoff. Surface stalled work and a manual retry. Never replace a safety warning with a transport error.
 
+**Device coverage.** Schedule items include an opaque `marker` for the occurrence revision and a `sourceRevision`. Replacing a due time or changing the source revision of a follow-up replaces the marker. A device can include `registered` with up to 60 unique markers from its pending-request readback in `POST /api/reminders/applied`. Only a granted channel may list registrations. The response then includes `coverage` with expected and registered counts, `coveredThrough`, `nextUncovered` and `renewAt`. Older clients reporting permission alone establish no registrations. A stale plan, an out-of-window marker or a duplicate requires a fresh read. The owner stores occurrence fingerprints and registration times in `schedule_occurrences` and `device_occurrences`. An ended occurrence ages out after seven days during schedule reconciliation. A full replacement removes absent requests even beyond the cancellation list. The device retries missing registrations on refresh. A snooze uses its original action time. An expired snooze does not create a new alert.
+
 ## 6. Website and companion
 
 ### 6.1 Public website

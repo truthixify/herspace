@@ -181,11 +181,14 @@ final class CompanionTests: XCTestCase {
         let allow = springboard.alerts.buttons["Allow"].firstMatch
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         let applied = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[1-9][0-9]* reminders scheduled on this phone.*'")).firstMatch
+        let horizon = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Schedule checked through' OR label CONTAINS 'still to schedule'")).firstMatch
         XCTAssertTrue(applied.waitForExistence(timeout: 6))
+        XCTAssertTrue(horizon.waitForExistence(timeout: 6))
         app.terminate()
         app.launch()
         tap("Phone reminders and haptics")
         XCTAssertTrue(applied.waitForExistence(timeout: 6))
+        XCTAssertTrue(horizon.waitForExistence(timeout: 6))
         tap("Turn off phone reminders")
         XCTAssertTrue(app.staticTexts["Phone reminders are off."].waitForExistence(timeout: 6))
         tap("Close")

@@ -1,3 +1,4 @@
+import { pendingReminders } from '../../../src/domain/reminder-plan';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, BellRing, Smartphone } from 'lucide-react';
 import { ApiFailure, useApi, type State } from '../api';
@@ -23,6 +24,8 @@ export function PhoneControls({
   const [message, say] = useState('');
   const [zone, updateZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const last = useRef('');
+  const [coverage, covered] = useState('');
+  const [incomplete, recheck] = useState(false);
   const revision = useRef(0);
   const plan = data.reminderSchedule;
   const sync = useCallback(
@@ -42,29 +45,60 @@ export function PhoneControls({
         if (!result || !phone.paired || ticket !== revision.current) return;
         const active = result.permission === 'granted';
         setEnabled(active);
-        say(
-          paused
-            ? 'Routine reminders are paused while urgent help is open.'
-            : !data.remindersEnabled
-              ? 'Your current tracking choices have no routine alerts.'
-              : active
-                ? result.count +
-                  ' reminders scheduled on this phone.' +
-                  (result.limited ? ' Open the app regularly to schedule the rest.' : '')
-                : wanted
-                  ? 'Notifications are unavailable. Check system settings. You can still see reminders in Today.'
-                  : 'Phone reminders are off.',
+        recheck(!result.confirmed);
+        const format = (instant: string) =>
+          new Date(instant).toLocaleString(undefined, {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+            timeZone: plan.timeZone,
+          });
+        covered(
+          active && result.confirmed && !paused && data.remindersEnabled
+            ? result.coverage.nextUncovered
+              ? 'The first uncovered reminder is at ' +
+                format(result.coverage.nextUncovered) +
+                ' in ' +
+                plan.timeZone +
+                '. ' +
+                (result.coverage.expected - result.count) +
+                ' still to schedule.'
+              : 'Schedule checked through ' +
+                format(result.coverage.coveredThrough) +
+                ' in ' +
+                plan.timeZone +
+                '.'
+            : '',
         );
-        const applied = result.revision + '|' + result.permission;
+        say(
+          !result.confirmed
+            ? 'Only ' +
+                result.count +
+                ' reminders could be verified. Check system settings and try again. Earlier alerts may still appear.'
+            : paused
+              ? 'Routine reminders are paused while urgent help is open.'
+              : !data.remindersEnabled
+                ? 'Your current tracking choices have no routine alerts.'
+                : active
+                  ? result.count +
+                    ' reminders scheduled on this phone.' +
+                    (result.limited ? ' Open the app regularly to schedule the rest.' : '')
+                  : wanted
+                    ? 'Notifications are unavailable. Check system settings. You can still see reminders in Today.'
+                    : 'Phone reminders are off.',
+        );
+        const applied = JSON.stringify([result.revision, result.permission, result.registered]);
         if (last.current !== applied) {
           await api('reminders/applied', {
             revision: result.revision,
             permission: result.permission,
+            registered: result.registered,
           });
           last.current = applied;
         }
       } catch (error) {
         if (ticket !== revision.current) return;
+        recheck(true);
+        covered('');
         if (error instanceof ApiFailure && error.status === 409) {
           void refresh();
           return;
@@ -110,6 +144,19 @@ export function PhoneControls({
       window.removeEventListener('herspace-zone', resume);
     };
   }, [sync, refresh]);
+  useEffect(() => {
+    if (!enabled || paused || !data.remindersEnabled) return;
+    const now = Date.now();
+    const next = pendingReminders(plan, now)[0]?.dueAt ?? plan.through;
+    const renew = () => {
+      if (document.hidden || !phone.paired) return;
+      void sync();
+      void refresh();
+    };
+    const delay = Math.min(12 * 3600000, Math.max(1000, Date.parse(next) - now + 10));
+    const timer = window.setTimeout(renew, delay);
+    return () => window.clearTimeout(timer);
+  }, [enabled, paused, data.remindersEnabled, plan, sync, refresh]);
   async function change(work: () => Promise<void>) {
     if (busy) return;
     wait(true);
@@ -142,6 +189,17 @@ export function PhoneControls({
             <p role="status" className="access-note">
               {message}
             </p>
+            {coverage && <small>{coverage}</small>}
+            {incomplete && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => change(() => sync())}
+              >
+                Check schedule again
+              </button>
+            )}
             <button
               className={enabled ? 'secondary' : 'primary'}
               disabled={busy || (paused && !enabled)}

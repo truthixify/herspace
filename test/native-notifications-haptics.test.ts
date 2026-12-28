@@ -249,3 +249,80 @@ it('holds an obsolete plan immediately while a tracking change is still in fligh
   await app.sync('scope', revised, true);
   expect(pending.size).toBe(0);
 });
+
+it('advances through all 85 occurrences in order, renews after process loss, and does not duplicate a fired ID', async () => {
+  const d = device();
+  const plan = snapshot(
+    1,
+    Array.from({ length: 85 }, (_, n) => ({
+      ...item('occurrence-' + n, n + 1),
+      marker: crypto.randomUUID(),
+    })),
+  );
+  const stamps = plan.items.map((i) => i.marker);
+  let client = d.app;
+  for (const elapsed of [0, 10, 25, 65, 85]) {
+    const result = await client.sync('owner', plan, true);
+    const expected = stamps.slice(elapsed, elapsed + 60);
+    expect(result?.registered).toEqual(expected);
+    expect(result?.coverage.registered).toBe(expected.length);
+    expect(result?.coverage.nextUncovered).toBe(plan.items[elapsed + 60]?.dueAt ?? null);
+    expect(result?.confirmed).toBe(true);
+    expect(d.delivered).toHaveLength(elapsed);
+    expect(new Set(d.delivered).size).toBe(elapsed);
+    const next = new Map([
+      [0, 10],
+      [10, 25],
+      [25, 65],
+      [65, 85],
+    ]).get(elapsed);
+    if (next) d.advance(next - elapsed);
+    client = d.restart();
+  }
+  expect(d.api.add.mock.calls.flatMap(([batch]) => batch.map((row) => row.extra.stamp))).toEqual(
+    stamps,
+  );
+});
+it('never reports unobserved requests as registered, repairs a partial add and refuses same-revision substitution', async () => {
+  const d = device();
+  const plan = snapshot(
+    1,
+    [1, 2, 3].map((n) => ({ ...item('id' + n, n), marker: crypto.randomUUID() })),
+  );
+  const store = d.api.add.getMockImplementation()!;
+  d.api.add.mockImplementationOnce(async (rows) => store(rows.slice(0, 1)));
+  const first = await d.app.sync('owner', plan, true);
+  expect(first).toMatchObject({
+    confirmed: false,
+    count: 1,
+    registered: [plan.items[0]!.marker],
+    coverage: { expected: 3, nextUncovered: plan.items[1]!.dueAt },
+  });
+  expect((await d.app.sync('owner', plan, true))?.confirmed).toBe(true);
+  expect(d.api.add.mock.calls.at(-1)?.[0]).toHaveLength(2);
+  await expect(d.app.sync('owner', snapshot(1, [item('replace')]), true)).rejects.toThrow(
+    'same schedule revision',
+  );
+  expect(d.pending.size).toBe(3);
+});
+it('replaces the full plan when more than 256 cancellations separate two snapshots', async () => {
+  const d = device();
+  const plan = snapshot(
+    4,
+    Array.from({ length: 350 }, (_, n) => ({
+      ...item('many' + n, n + 1),
+      marker: crypto.randomUUID(),
+    })),
+  );
+  await d.app.sync('owner', plan, true);
+  const prior = [...d.pending.keys()];
+  const next = snapshot(
+    10,
+    [item('new', 12, 10)],
+    'UTC',
+    plan.items.slice(-256).map((i) => i.id),
+  );
+  await d.restart().sync('owner', next, true);
+  expect(d.pending.size).toBe(1);
+  expect(d.api.remove).toHaveBeenCalledWith(prior);
+});

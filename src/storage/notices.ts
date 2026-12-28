@@ -44,6 +44,9 @@ export function requireReading(
 ) {
   if (safety.level !== 'urgent') return;
   suspendCare(db, profile, now);
+  db.prepare(
+    "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND kind='relief_checkin' AND status<>'acknowledged'",
+  ).run(profile);
   invalidatePatterns(db, profile);
   const previous = openNotice(db, profile);
   const action = strongerGuidance(previous?.action ?? 'general', safety.guidance ?? 'general');

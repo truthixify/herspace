@@ -1,3 +1,4 @@
+import { createOccurrences } from './occurrences.js';
 import { createPatternChoices } from './patterns.js';
 import { createTimers } from './care.js';
 import { createNotices } from './notices.js';
@@ -339,6 +340,7 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
       CREATE TRIGGER retire_reply AFTER UPDATE OF reply_text ON conversations WHEN OLD.reply_text<>NEW.reply_text
         BEGIN UPDATE turn_reviews SET stage='retired',speech_digest=NULL,report_revision=NULL WHERE conversation_id=NEW.id AND profile_id=NEW.profile_id;END;
       `);
+      if (version < 26) createOccurrences(db);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

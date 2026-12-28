@@ -10,6 +10,9 @@ import { repositories, schemas } from '../src/storage/repositories.js';
 import { profile, now } from './fixtures.js';
 import { reconcilePlan } from '../src/domain/reminder-plan.js';
 import { lastSchedule, scheduleFor } from '../src/domain/schedule.js';
+import { schedulePainCheck } from '../src/domain/scheduler.js';
+import { log as initialLog } from './fixtures.js';
+import { localTime } from '../src/domain/dates.js';
 import { wallTime, outsideQuiet } from '../src/domain/wall-time.js';
 import { EventBus } from '../src/domain/events.js';
 
@@ -30,6 +33,8 @@ const snapshot = z.object({
       status: z.enum(['scheduled', 'snoozed']),
       dueAt: z.iso.datetime(),
       display: z.string(),
+      marker: z.uuid(),
+      sourceRevision: z.int().positive(),
     }),
   ),
   cancelledIds: z.array(z.string()),
@@ -342,4 +347,109 @@ it('resolves both daylight-saving transitions, including the second quiet-hour p
   expect(() => scheduleFor(store, owner, new Date(now), bus)).toThrow('fault');
   expect(events).toEqual([1, 2]);
   expect(lastSchedule(db, owner.id)).toEqual(fall);
+});
+
+it.each([
+  ['2026-03-08T06:41:17.000Z', '2026-03-08T08:41:17.000Z', '04:41', '2026-03-08T14:00:00.000Z'],
+  ['2026-11-01T04:41:17.000Z', '2026-11-01T06:41:17.000Z', '01:41', '2026-11-01T15:00:00.000Z'],
+] as const)(
+  'preserves elapsed time across the transition at %s while routines stay at ten',
+  (at, elapsed, display, wall) => {
+    const db = openDatabase(':memory:');
+    cleanup.push(() => db.close());
+    const store = repositories(db);
+    const zone = 'America/New_York';
+    const owner = store.profiles.create({
+      ...profile,
+      timezone: zone,
+      quiet_hours_start: '00:00',
+      quiet_hours_end: '00:00',
+      last_period_start: null,
+    });
+    const start = new Date(at);
+    const log = store.logs.create({
+      ...initialLog,
+      pain_level: 7,
+      created_at: at,
+      log_date: localTime(start, zone).date,
+    });
+    schedulePainCheck(store, owner.id, log.id, log.created_at);
+    const bus = new EventBus();
+    const snap = scheduleFor(store, owner, start, bus);
+    const pain = snap.items.find((i) => i.kind === 'relief_checkin')!;
+    expect(pain.dueAt).toBe(elapsed);
+    expect(localTime(new Date(pain.dueAt), zone).time).toBe(display);
+    expect(snap.items.find((i) => i.kind === 'hydration')?.dueAt).toBe(wall);
+    expect(Date.parse(snap.through) - start.getTime()).toBe(168 * 3600000);
+    const moved = scheduleFor(
+      store,
+      store.profiles.update(owner.id, { timezone: 'Asia/Kathmandu' }),
+      start,
+      bus,
+    );
+    expect(moved.items.find((i) => i.kind === 'relief_checkin')).toEqual(pain);
+    expect(
+      moved.items
+        .filter((i) => i.kind === 'hydration')
+        .every((i) => localTime(new Date(i.dueAt), 'Asia/Kathmandu').time === '10:00'),
+    ).toBe(true);
+  },
+);
+it('skips a repeating event moved to tomorrow and resolves a gap covering the entire active window', () => {
+  const db = openDatabase(':memory:');
+  cleanup.push(() => db.close());
+  const store = repositories(db);
+  const owner = store.profiles.create({
+    ...profile,
+    quiet_hours_start: '09:00',
+    quiet_hours_end: '08:00',
+  });
+  expect(
+    scheduleFor(store, owner, new Date(now), new EventBus()).items.filter(
+      (i) => i.kind === 'gentle_checkin' || i.kind === 'hydration',
+    ),
+  ).toEqual([]);
+  const zone = {
+    ...owner,
+    timezone: 'America/New_York',
+    quiet_hours_start: '03:00',
+    quiet_hours_end: '02:30',
+  };
+  expect(outsideQuiet(zone, '2026-03-08T06:59:00.000Z')).toBe('2026-03-09T06:30:00.000Z');
+});
+
+it('does not revive a follow-up superseded by urgent guidance after the user acknowledges it', async () => {
+  const { send, owner, plan, tick } = await setup();
+  await send('logs', { pain_level: 7 });
+  const pending = (await plan()).items.find((i) => i.kind === 'relief_checkin')!;
+  expect(pending).toBeDefined();
+  await send('logs', { symptoms: ['chest_pain'] });
+  const { safetyNotice } = z
+    .object({ safetyNotice: z.object({ id: z.uuid() }) })
+    .parse(await owner.request('state'));
+  expect((await plan()).cancelledIds).toContain(pending.id);
+  await owner.request('safety/read', { id: safetyNotice.id });
+  await tick();
+  expect((await plan()).items.find((i) => i.id === pending.id)).toBeUndefined();
+});
+it('expires a delivered morning routine at the evening boundary and rejects a late snooze', async () => {
+  const { app, owner, tick } = await setup();
+  await tick();
+  const row = (await data(owner)).reminders.find((i) => i.kind === 'hydration')!;
+  expect(row).toBeDefined();
+  app.advance(6 * 3600000);
+  expect((await data(owner)).reminders.map((r) => r.id)).not.toContain(row.id);
+  const id = randomUUID();
+  await owner.request(
+    'reminders/' + encodeURIComponent(row.id) + '/ack',
+    {
+      clientEventId: id,
+      occurredAt: app.clock().toISOString(),
+      timeZone: 'UTC',
+      snoozeMinutes: 15,
+    },
+    409,
+    'POST',
+    { 'idempotency-key': id },
+  );
 });

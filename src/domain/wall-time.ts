@@ -43,9 +43,13 @@ export function outsideQuiet(profile: Profile, instant: string) {
   if (!isQuiet(profile, time)) return instant;
   const end = profile.quiet_hours_end;
   const resolved = wallTime(time >= end ? addDays(date, 1) : date, end, profile.timezone);
-  if (resolved > instant) return resolved;
-  // A second pass through a repeated hour can put the first nominal wake time in the past.
-  let ms = Math.floor(Date.parse(instant) / minute) * minute + minute;
+  if (resolved > instant && !isQuiet(profile, localTime(new Date(resolved), profile.timezone).time))
+    return resolved;
+  // A repeated hour can put wake time in the past. A gap can swallow the entire active window.
+  let ms = Math.max(
+    Date.parse(resolved),
+    Math.floor(Date.parse(instant) / minute) * minute + minute,
+  );
   while (isQuiet(profile, localTime(new Date(ms), profile.timezone).time)) ms += minute;
   return new Date(ms).toISOString();
 }

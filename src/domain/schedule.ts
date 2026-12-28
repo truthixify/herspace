@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { reconcileOccurrences, registerPending } from '../storage/occurrences.js';
+import { visitPrefix, liveVisit } from '../storage/appointments.js';
+import { deviceCapacity, pendingReminders } from './reminder-plan.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { transaction } from '../storage/db.js';
@@ -13,6 +17,8 @@ const item = z.object({
   dueAt: z.iso.datetime(),
   status: z.enum(['scheduled', 'snoozed']),
   display: z.string(),
+  marker: z.uuid().optional(),
+  sourceRevision: z.int().positive().optional(),
 });
 const schema = z.object({
   revision: z.int().positive(),
@@ -54,6 +60,10 @@ export function scheduleFor(
     const items: FutureReminder[] = [];
     let changed =
       force || !previous || previous.revision !== current || previous.timeZone !== profile.timezone;
+    const source = db.prepare(
+      'SELECT revision FROM entry_sources WHERE profile_id=? AND source_id=? AND removed_at IS NULL',
+    );
+    const painPrefix = profile.id + ':relief_checkin:';
     for (const entry of candidates(now, store, profile, through)) {
       if (
         entry.due_at <= generatedAt ||
@@ -61,7 +71,18 @@ export function scheduleFor(
       )
         continue;
       const before = byId.get(entry.id);
-      const same = before && before.status === entry.status && before.dueAt === entry.due_at;
+      const sourceRevision =
+        entry.kind === 'relief_checkin'
+          ? Number(source.get(profile.id, entry.id.slice(painPrefix.length))?.revision ?? 1)
+          : entry.id.startsWith(profile.id + visitPrefix)
+            ? Number(liveVisit(db, profile.id, entry.id, entry.due_at)?.revision ?? 1)
+            : 1;
+      const same =
+        before?.marker &&
+        before.status === entry.status &&
+        before.dueAt === entry.due_at &&
+        before.kind === entry.kind &&
+        before.sourceRevision === sourceRevision;
       if (!same) changed = true;
       items.push({
         id: entry.id,
@@ -70,6 +91,8 @@ export function scheduleFor(
         dueAt: entry.due_at,
         display: 'You have a reminder.',
         revision: same ? before.revision : nextRevision,
+        marker: same ? before.marker! : randomUUID(),
+        sourceRevision,
       });
       byId.delete(entry.id);
     }
@@ -86,6 +109,7 @@ export function scheduleFor(
       cancelledIds: [...cancelled].slice(-256),
     };
     if (changed) {
+      reconcileOccurrences(db, profile.id, snapshot);
       db.prepare(
         'INSERT INTO schedule_versions VALUES(?,?) ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision',
       ).run(profile.id, revision);
@@ -112,18 +136,31 @@ export function recordDevicePlan(
   now: Date,
   revision: number,
   permission: 'granted' | 'denied' | 'unavailable',
+  registered?: string[],
 ) {
   return transaction(db, () => {
     const latest = lastSchedule(db, profileId);
     if (!latest || latest.revision !== revision) return false;
-    return (
+    const expected = new Set(
+      pendingReminders(latest, now.getTime())
+        .slice(0, deviceCapacity)
+        .map((i) => i.marker),
+    );
+    if (
+      registered &&
+      (new Set(registered).size !== registered.length ||
+        registered.some((m) => permission !== 'granted' || !expected.has(m)))
+    )
+      return false;
+    const accepted =
       db
         .prepare(
           `INSERT INTO device_schedules VALUES(?,?,?,?,?) ON CONFLICT(profile_id,device_id)
       DO UPDATE SET revision=excluded.revision,permission=excluded.permission,updated_at=excluded.updated_at
       WHERE device_schedules.permission!='revoked' AND device_schedules.revision<=excluded.revision`,
         )
-        .run(profileId, device, revision, permission, now.toISOString()).changes === 1
-    );
+        .run(profileId, device, revision, permission, now.toISOString()).changes === 1;
+    if (accepted) registerPending(db, profileId, device, now.toISOString(), registered ?? []);
+    return accepted;
   });
 }

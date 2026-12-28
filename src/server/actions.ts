@@ -1,3 +1,4 @@
+import { actionableUntil } from '../storage/occurrences.js';
 import { liveVisit, visitPrefix } from '../storage/appointments.js';
 import { outsideQuiet } from '../domain/wall-time.js';
 import { invalidatePatterns } from '../storage/patterns.js';
@@ -289,6 +290,9 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
     .strictObject({ snoozeMinutes: z.int().min(1).max(1440).optional() })
     .parse(body);
   const saved = store.reminders.get(id);
+  const requestedAt =
+    Date.parse(capture?.occurredAt ?? now.toISOString()) + (snoozeMinutes ?? 0) * 60000;
+  const intended = new Date(requestedAt).toISOString();
   const reminder =
     saved ?? candidates(now, store, profile, horizon(now)).find((entry) => entry.id === id);
   if (!reminder || reminder.profile_id !== profile.id)
@@ -300,14 +304,16 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
     capture,
     () => {
       if (
+        reminder.status === 'delivered' &&
+        now.getTime() >= actionableUntil(scope.db, profile.id, reminder.id, reminder.due_at)
+      )
+        throw new HTTPError(409, 'That reminder has expired. Refresh your schedule.');
+      if (snoozeMinutes && requestedAt <= now.getTime())
+        throw new HTTPError(409, 'That snooze time has passed. Choose a new time.');
+      if (
         snoozeMinutes &&
         id.startsWith(profile.id + visitPrefix) &&
-        !liveVisit(
-          scope.db,
-          profile.id,
-          id,
-          outsideQuiet(profile, new Date(now.getTime() + snoozeMinutes * 60000).toISOString()),
-        )
+        !liveVisit(scope.db, profile.id, id, outsideQuiet(profile, intended))
       )
         throw new HTTPError(409, 'Choose a reminder before the visit or dismiss it.');
       if (!saved) store.reminders.create(reminder);
@@ -320,7 +326,7 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
           snoozeMinutes
             ? {
                 status: 'snoozed',
-                due_at: new Date(now.getTime() + snoozeMinutes * 60000).toISOString(),
+                due_at: intended,
                 delivered_at: null,
               }
             : { status: 'acknowledged' },

@@ -7,6 +7,8 @@ export type FutureReminder = {
   dueAt: string;
   status: 'scheduled' | 'snoozed';
   display: string;
+  marker?: string;
+  sourceRevision?: number;
 };
 export interface ReminderSchedule {
   revision: number;
@@ -43,4 +45,26 @@ export function reconcilePlan(
     items: schedule.items.map(({ id, revision }) => ({ id, revision })),
   };
   return { cancelIds: [...cancelIds], add, next };
+}
+
+export const deviceCapacity = 60;
+export function pendingReminders(plan: ReminderSchedule, now: number) {
+  const cancelled = new Set(plan.cancelledIds);
+  return plan.items
+    .filter((i) => Date.parse(i.dueAt) > now && i.dueAt <= plan.through && !cancelled.has(i.id))
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id));
+}
+
+export function coverageFor(plan: ReminderSchedule, now: number, registered: readonly string[]) {
+  const future = pendingReminders(plan, now);
+  const seen = new Set(registered);
+  const next = future.find((i) => !i.marker || !seen.has(i.marker));
+  const registeredCount = future.filter((i) => i.marker && seen.has(i.marker)).length;
+  return {
+    expected: future.length,
+    registered: registeredCount,
+    coveredThrough: next ? new Date(Date.parse(next.dueAt) - 1).toISOString() : plan.through,
+    nextUncovered: next?.dueAt ?? null,
+    renewAt: future[0]?.dueAt ?? plan.through,
+  };
 }

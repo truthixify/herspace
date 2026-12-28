@@ -1,4 +1,9 @@
-import type { ReminderSchedule } from '../../../src/domain/reminder-plan.js';
+import {
+  coverageFor,
+  deviceCapacity,
+  pendingReminders,
+  type ReminderSchedule,
+} from '../../../src/domain/reminder-plan.js';
 
 type Permission = 'granted' | 'denied' | 'unavailable';
 type Cue = 'save' | 'start' | 'stop' | 'breath' | 'urgent';
@@ -17,7 +22,7 @@ export interface DeliveryBridge {
   add: (items: OSRequest[]) => Promise<void>;
   pulse: (cue: Cue) => Promise<void>;
 }
-export type Report = { revision: number; permission: Permission };
+export type Report = { revision: number; permission: Permission; registered: string[] };
 
 // Android accepts signed 32-bit IDs. Resolve a collision within this installation deterministically.
 function numberFor(text: string) {
@@ -28,10 +33,8 @@ function numberFor(text: string) {
 
 export function requests(owner: string, plan: ReminderSchedule, now: number) {
   const ids = new Set<number>();
-  const future = plan.items
-    .filter((i) => Date.parse(i.dueAt) > now && !plan.cancelledIds.includes(i.id))
-    .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id));
-  const items = future.slice(0, 60).map((item) => {
+  const future = pendingReminders(plan, now);
+  const items = future.slice(0, deviceCapacity).map((item) => {
     let id = numberFor(owner + '|' + item.id);
     while (ids.has(id)) id = (id % 0x7fffffff) + 1;
     ids.add(id);
@@ -41,7 +44,9 @@ export function requests(owner: string, plan: ReminderSchedule, now: number) {
       body: 'You have a reminder.',
       schedule: { at: new Date(item.dueAt), allowWhileIdle: true },
       extra: {
-        stamp: numberFor([owner, item.id, item.revision, item.dueAt].join('|')).toString(36),
+        stamp:
+          item.marker ??
+          numberFor([owner, item.id, item.revision, item.dueAt].join('|')).toString(36),
       },
     };
   });
@@ -50,7 +55,7 @@ export function requests(owner: string, plan: ReminderSchedule, now: number) {
 
 export class Delivery {
   private work: Promise<void> = Promise.resolve();
-  private current?: { owner: string; revision: number };
+  private current?: { owner: string; revision: number; signature: string };
   private generation = 0;
   private warned = false;
   private held?: { owner: string; revision: number };
@@ -113,7 +118,16 @@ export class Delivery {
       if (this.current?.owner === owner && this.current.revision > plan.revision) return;
       if (this.held?.owner === owner && this.held.revision >= plan.revision && !ask) return;
       this.held = undefined;
-      this.current = { owner, revision: plan.revision };
+      const signature = JSON.stringify([plan.timeZone, plan.items, plan.cancelledIds]);
+      if (
+        this.current?.owner === owner &&
+        this.current.revision === plan.revision &&
+        this.current.signature !== signature
+      )
+        throw new Error(
+          'The same schedule revision contains different requests. Refresh the schedule.',
+        );
+      this.current = { owner, revision: plan.revision, signature };
       const permission = enabled ? await api.access(ask) : ('unavailable' as const);
       const before = await api.pending();
       if (generation !== this.generation) return;
@@ -131,8 +145,35 @@ export class Delivery {
       if (permission !== 'granted' || this.warned || quiet) await api.clearDelivered();
       if (generation !== this.generation) return;
       if (this.held) return;
-      if (add.length && !this.warned) await api.add(add);
-      return { revision: plan.revision, permission, count: items.length, limited };
+      const eligible = add.filter((item) => item.schedule.at.getTime() > this.clock());
+      if (eligible.length && !this.warned) await api.add(eligible);
+      const after = await api.pending();
+      if (generation !== this.generation || this.held) return;
+      if (this.warned && items.length) {
+        if (after.length) await api.remove(after.map((item) => item.id));
+        await api.clearDelivered();
+        return;
+      }
+      const found = new Map(after.map((i) => [i.id, i.stamp]));
+      const checked = this.clock();
+      const valid = items.filter(
+        (i) => i.schedule.at.getTime() > checked && found.get(i.id) === i.extra.stamp,
+      );
+      const registered = valid.map((i) => i.extra.stamp);
+      const expected =
+        permission === 'granted' && !this.warned && !quiet
+          ? requests(owner, plan, checked).items.length
+          : 0;
+      const confirmed = valid.length === expected && after.length === valid.length;
+      return {
+        revision: plan.revision,
+        permission,
+        count: valid.length,
+        limited,
+        confirmed,
+        registered,
+        coverage: coverageFor(plan, checked, registered),
+      };
     });
   }
 }

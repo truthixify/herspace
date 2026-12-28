@@ -1,3 +1,4 @@
+import { coverageFor, deviceCapacity } from '../domain/reminder-plan.js';
 import { patterns, decidePattern } from './patterns.js';
 import { openNotice, readNotice } from '../storage/notices.js';
 import { OwnerRights } from '../personal/rights.js';
@@ -506,16 +507,27 @@ export function createApp(options: Options) {
     }
     if (key === 'POST /api/reminders/applied') {
       if (!authority) throw new HTTPError(403, 'Pair this device before applying a schedule.');
-      const { revision, permission } = z
+      const report = z
         .strictObject({
           revision: z.int().positive(),
           permission: z.enum(['granted', 'denied', 'unavailable']),
+          registered: z.array(z.uuid()).max(deviceCapacity).optional(),
         })
-        .parse(await readJson());
-      schedule(id);
-      if (!recordDevicePlan(db, id, authority.device.id, clock(), revision, permission))
+        .safeParse(await readJson());
+      if (!report.success)
+        throw new HTTPError(422, 'Check the reminder count and device settings.');
+      const { revision, permission, registered } = report.data;
+      authority.check();
+      const at = clock();
+      const current = scheduleFor(store, store.profiles.get(id)!, at, events);
+      if (!recordDevicePlan(db, id, authority.device.id, at, revision, permission, registered))
         throw new HTTPError(409, 'Refresh the reminder schedule before applying it.');
-      return sendJson(res, { revision, permission, deviceDelivery: 'unknown' });
+      return sendJson(res, {
+        revision,
+        permission,
+        deviceDelivery: 'unknown',
+        ...(registered ? { coverage: coverageFor(current, at.getTime(), registered) } : {}),
+      });
     }
     if (key === 'GET /api/vault/brief-sources')
       return sendJson(res, briefSources(scope, searchParams));

@@ -1,3 +1,4 @@
+import { actionableUntil } from '../storage/occurrences.js';
 import { reviewOf } from '../storage/turns.js';
 import { assistanceFor } from '../storage/assistance.js';
 import { lookupEvidence } from '../storage/citations.js';
@@ -92,6 +93,7 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
       (r) =>
         !context.safetyNotice &&
         context.remindersEnabled &&
+        now.getTime() < actionableUntil(store.profiles.connection(), profile.id, r.id, r.due_at) &&
         (r.kind === 'appointment_prep'
           ? r.id.startsWith(profile.id + visitPrefix)
             ? !!liveVisit(store.profiles.connection(), profile.id, r.id, now.toISOString())

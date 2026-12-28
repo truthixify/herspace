@@ -33,14 +33,17 @@ export async function prepareWrites(owner: { scope: string; deviceId: string }, 
   const saved = queue.read().book;
   const urgent = state.safetyNotice;
   delivery.urgent(saved.alert || (!!urgent && urgent.id !== saved.read));
-  const applied = await delivery.sync(
-    owner.scope + '|' + owner.deviceId,
-    state.reminderSchedule,
-    await option('phoneReminders'),
-    false,
-    !state.remindersEnabled,
-  );
-  if (!applied || !phone.paired) throw new Error('Reopen your space to check your reminders.');
+  await delivery
+    .sync(
+      owner.scope + '|' + owner.deviceId,
+      state.reminderSchedule,
+      await option('phoneReminders').catch(() => false),
+      false,
+      !state.remindersEnabled,
+    )
+    .catch(() => undefined);
+  // An unavailable notification service cannot block urgent guidance or protected drafts.
+  if (!phone.paired) throw new Error('Reopen your space to check your reminders.');
   return queue;
 }
 
