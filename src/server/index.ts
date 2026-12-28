@@ -12,7 +12,7 @@ if (
 }
 const db = openDatabase(config.HERSPACE_DB_PATH);
 const app = createApp({ db, config });
-app.server.listen(config.PORT, '0.0.0.0', () => {
+app.server.listen(config.PORT, config.HERSPACE_BIND_HOST, () => {
   console.log(`HerSpace listening on port ${config.PORT} (${config.HERSPACE_CONNECTOR_MODE})`);
 });
 let closing = false;

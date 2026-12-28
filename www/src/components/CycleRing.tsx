@@ -53,11 +53,7 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
             ? 'Period expected today'
             : `Next period in ${cycle.daysUntilNextPeriod} ${cycle.daysUntilNextPeriod === 1 ? 'day' : 'days'}`;
   return (
-    <button
-      className={pregnancy ? 'cycle-ring prenatal' : 'cycle-ring'}
-      aria-label={`${cycle || pregnancy ? label : ''} ${caption}. ${hint}. View details`}
-      onClick={open}
-    >
+    <button className={pregnancy ? 'cycle-ring prenatal' : 'cycle-ring'} onClick={open}>
       <svg aria-hidden="true" viewBox="0 0 260 260" fill="none">
         <circle cx="130" cy="130" r="96" fill="var(--surface)" fillOpacity=".68" />
         <AnimatePresence initial={false}>
@@ -81,7 +77,7 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
                   y2={finish.y}
                   stroke="var(--ink-muted)"
                   strokeWidth={i % 7 ? 1 : 1.4}
-                  opacity=".65"
+                  opacity=".86"
                 />
               );
             })}
@@ -110,7 +106,7 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
                   strokeLinecap="round"
                   strokeWidth={i === active ? 13 : 10}
                   initial={false}
-                  animate={{ opacity: active === i ? 1 : pregnancy ? 0.4 + i * 0.1 : 0.64 }}
+                  animate={{ opacity: active === i ? 1 : pregnancy ? 0.76 + i * 0.06 : 0.89 }}
                   transition={fade}
                 />
               );
@@ -157,6 +153,7 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
           {(cycle || pregnancy) && <span className="ring-number">{label}</span>}
           <span className="ring-phase">{caption}</span>
           <span className="ring-hint">{hint}</span>
+          <span className="sr-only">View details</span>
         </motion.span>
       </AnimatePresence>
     </button>

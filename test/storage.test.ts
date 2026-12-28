@@ -21,17 +21,20 @@ describe('runtime settings', () => {
     const config = loadConfig({ BOX_ACCESS_TOKEN: 'synthetic' });
     expect(config).toMatchObject({
       PORT: 8080,
+      HERSPACE_BIND_HOST: '0.0.0.0',
       HERSPACE_GATEWAY_BASE_URL: 'http://sprite.internal/v1/gateway',
       HERSPACE_DB_PATH: './data/herspace.db',
       HERSPACE_CONNECTOR_MODE: 'preview',
       HERSPACE_PINECONE_INDEX: 'herspace-memory',
     });
+    expect(loadConfig({ HERSPACE_BIND_HOST: '127.0.0.1' }).HERSPACE_BIND_HOST).toBe('127.0.0.1');
     expect(config).not.toHaveProperty('BOX_ACCESS_TOKEN');
     expect(loadConfig({ HERSPACE_GATEWAY_BASE_URL: legacyGateway }).HERSPACE_GATEWAY_BASE_URL).toBe(
       legacyGateway,
     );
   });
   it.each([
+    { HERSPACE_BIND_HOST: 'example.org' },
     { PORT: '0' },
     { PORT: '65536' },
     { PORT: 'a' },

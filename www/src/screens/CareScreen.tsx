@@ -22,6 +22,7 @@ interface Props {
 export function CareScreen({ data, selected, refresh }: Props) {
   const [activity, setActivity] = useState(selected);
   const [ranked, setRanked] = useState(data.care);
+  const [ranking, setRanking] = useState(true);
   const { fade, reduced } = useCalmMotion();
   const mode = data.pregnancy
     ? 'Trimester ' + data.pregnancy.trimester
@@ -35,12 +36,16 @@ export function CareScreen({ data, selected, refresh }: Props) {
   const feedback = data.recentSessions.map((s) => s.id + ':' + s.completed_at).join(',');
   useEffect(() => {
     let active = true;
+    setRanking(true);
     api<{ activities: Activity[] }>('relief/catalog')
       .then((result) => {
         if (active) setRanked(result.activities);
       })
       .catch(() => {
         if (active) setRanked(data.care);
+      })
+      .finally(() => {
+        if (active) setRanking(false);
       });
     return () => {
       active = false;
@@ -73,7 +78,7 @@ export function CareScreen({ data, selected, refresh }: Props) {
       )}
       <section>
         <h2>Suggested for today</h2>
-        <div className="activities">
+        <div className="activities" aria-busy={ranking}>
           {activities.map((item, i) => {
             const Icon = icons[item.category];
             const active = data.recentSessions.some(

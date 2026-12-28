@@ -37,9 +37,9 @@ function offline({ text, context }: Prompt): Choice {
           : /listen|vent|lonely|sad/i.test(text)
             ? 'listen'
             : 'plan';
-  const focus = /record|lab|ferritin|blood test|thyroid|brief/i.test(text)
+  const focus = /record|lab|ferritin|blood test|thyroid|brief|next visit|appointment/i.test(text)
     ? 'records'
-    : /period|phase|cycle day|how far|due date|how many weeks|trimester/i.test(text)
+    : /period|phase|\bcycle\b|how far|due date|how many weeks|trimester/i.test(text)
       ? 'calendar'
       : /helped|last time|remember/i.test(text)
         ? 'history'
@@ -49,30 +49,37 @@ function offline({ text, context }: Prompt): Choice {
   return { opening: tone, focus, activityId: context.suggestions[0]?.id ?? null };
 }
 
-function compose(choice: Choice, { context, memories }: Prompt) {
+function compose(choice: Choice, { context, memories, text }: Prompt) {
   const { cycle, pregnancy, profile } = context;
   const activity = context.care.find((a) => a.id === choice.activityId) ?? context.suggestions[0];
   const suggestion = activity
-    ? `Would you like to try “${activity.title}” for ${activity.durationMinutes} ${activity.durationMinutes === 1 ? 'minute' : 'minutes'}?`
+    ? activity.id === 'heat-wrap'
+      ? `Would you like to try a warm wrap for ${activity.durationMinutes} minutes?`
+      : `Would you like to try ${activity.title.toLowerCase()}?`
     : '';
   const calendar = pregnancy
     ? `You’re at week ${pregnancy.gestationalWeeks}, day ${pregnancy.remainderDays}, with an estimated due date of ${pregnancy.estimatedDueDate}. ${pregnancy.milestone.comfort}`
     : profile.mode === 'cycle' && cycle
-      ? `You’re on day ${cycle.cycleDay}. ${cycle.daysOverdue ? cycle.guidance : 'Your next period is estimated for ' + cycle.nextPeriodDate + '.'}`
+      ? `You’re on day ${cycle.cycleDay} of an estimated ${cycle.cycleLength}-day cycle. ${cycle.daysOverdue ? cycle.guidance : 'Your next period is estimated for ' + cycle.nextPeriodDate + '.'}`
       : 'Let’s add your dates in Vault so I can work that out.';
   const previous = memories.find((m) => m.kind === 'relief_outcome' && m.score > 0);
   const session = context.recentSessions.find((s) => s.id === previous?.id && s.helped === 1);
   const familiar = session && context.care.find((a) => a.id === session.activity_id);
   const history =
     familiar && session.pain_before !== null && session.pain_after !== null
-      ? `After “${familiar.title}”, you recorded a change from ${session.pain_before} to ${session.pain_after} out of 10.`
+      ? `Your pain score went from ${session.pain_before} to ${session.pain_after} out of 10 after ${familiar.title.toLowerCase()}.`
       : '';
   const lab = context.records
     .flatMap((r) => r.biomarkers_json)
     .find((b) => b.flag === 'low' || b.flag === 'high');
-  const records = lab
-    ? `Your report marked ${lab.name.toLowerCase()} as ${lab.flag}. We can add a question about it to your visit brief.`
-    : 'You can review your records and prepare a visit brief in Vault.';
+  const records =
+    pregnancy && /next visit|appointment/i.test(text)
+      ? 'One question you could bring to your visit is “' +
+        pregnancy.milestone.question +
+        '” You can prepare a visit brief in Vault.'
+      : lab
+        ? `Your report marked ${lab.name.toLowerCase()} as ${lab.flag}. We can add a question about it to your visit brief.`
+        : 'You can review your records and prepare a visit brief in Vault.';
   const body =
     choice.focus === 'calendar'
       ? calendar
@@ -84,7 +91,10 @@ function compose(choice: Choice, { context, memories }: Prompt) {
   return {
     text: [opening[choice.opening], body].filter(Boolean).join(' '),
     activities:
-      choice.focus === 'listen' || !activity
+      choice.focus === 'listen' ||
+      choice.focus === 'calendar' ||
+      choice.focus === 'records' ||
+      !activity
         ? []
         : [...new Set([activity, ...context.suggestions])].slice(0, 2),
   };

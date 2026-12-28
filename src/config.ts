@@ -9,6 +9,7 @@ const connection = z
   .optional();
 
 const settings = z.object({
+  HERSPACE_BIND_HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   HERSPACE_DB_PATH: z.string().trim().min(1).default('./data/herspace.db'),
   HERSPACE_GATEWAY_BASE_URL: z.enum([spriteGateway, legacyGateway]).default(spriteGateway),

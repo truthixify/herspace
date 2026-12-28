@@ -1,45 +1,94 @@
 # HerSpace
 
-HerSpace is a personal cycle, pregnancy and everyday care companion designed for one private Fly.io Sprite per person. Its local Node.js service stores the user's history in SQLite. The [specification](docs/spec.md) describes the full design.
+HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. Ask what helped the last time you had cramps, try a timed activity, and record how you feel afterward. When a visit is coming up, turn your recent history and lab reports into a one-page brief for your clinician.
 
-## Development
+**Local preview** runs with fictional profiles and simulated connectors. Live providers, private access, and deployment require separate configuration. Use sample information only in the preview.
 
-Use Node.js 24 or later, npm and Make. Run `make setup` to install locked dependencies, `make dev` to start the local preview service, and `make ci` for formatting checks, strict type checking, tests and the production build. Run a single suite with `make test TEST=test/storage.test.ts`.
+| Today                                                                       | Voice and memory                                                                              | Pregnancy                                                                          | Box records                                                                              |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| ![Amara’s day-two cycle ring, check-in and reminder](docs/images/today.png) | ![A sample voice conversation with a dated memory and two activities](docs/images/friend.png) | ![Nadia’s week 18 pregnancy ring and prenatal reminder](docs/images/pregnancy.png) | ![A fictional blood panel with extracted values and report flags](docs/images/vault.png) |
 
-Open [the local phone app](http://127.0.0.1:5173) after starting development. The production build serves the same React app directly from Node. [Newsreader](https://fontsource.org/fonts/newsreader) and [Inter](https://fontsource.org/fonts/inter) are bundled locally with their licenses, so viewing the app requires no third-party font requests.
+## Try it locally
 
-The store opens `./data/herspace.db` by default. On a Sprite, set `HERSPACE_DB_PATH=/data/herspace.db`. Keep the database private and outside the web root. Preview mode is the default. Live configuration accepts connector identifiers and a model name. Keep provider credentials out of the service environment and disk.
+Use Node.js 24 or later, npm, and Make.
 
-HerSpace supports tracking and preparing questions for a clinician. It does not diagnose or prescribe medication.
+```sh
+make setup && make dev
+```
 
-## Understanding estimates
+Open the local URL printed by Vite. It starts at [127.0.0.1:5173](http://127.0.0.1:5173) and picks the next available port if needed. The development launcher runs Vite and the Node API on loopback. It passes an allowlist of settings to its child processes and selects preview connectors. The default database is `./data/herspace.db`. Restarting the service preserves your entries.
 
-The cycle calendar uses the intervals between the most recent six period starts. Its fertile window is an estimate from five days before estimated ovulation through the following day. Dates can shift, especially with irregular cycles. Do not use calendar estimates as contraception. See [Johns Hopkins Medicine on the fertile window](https://www.hopkinsmedicine.org/health/wellness-and-prevention/calculating-your-monthly-fertility-window).
+- **Today** opens on Amara’s second cycle day in a fresh preview. Choose **Quick check-in** to record symptoms or tap the ring to log a period. The bell opts into generic browser reminders while the app is open.
+- **Friend** accepts a typed message or a recording. Try “What helped my cramps last time?” or **Try sample voice**. Preview speech uses a sample transcript and a silent WAV. Live speech requires Deepgram, microphone permission, and HTTPS or localhost.
+- **Care** ranks activities using your phase or trimester, symptoms, and previous feedback. Start a timer, return to it from Care, then enter your pain score and whether it helped.
+- **Vault** lets you switch modes, set a due date or last period, count movements, open extracted report text, and generate a visit brief. Choose Nadia from the profile menu for a week 18 pregnancy example. Desktop also has profile shortcuts and **Simulate Check-In**.
 
-A supplied due date takes priority over the estimate from the first day of the last period. Weekly comparisons are approximate illustrations. See the [NHS due date guide](https://www.nhs.uk/pregnancy/finding-out/due-date-calculator/) and [Cleveland Clinic’s fetal development overview](https://my.clevelandclinic.org/health/articles/7247-fetal-development-stages-of-growth).
+![Desktop phone companion in the evening theme beside the profile and reminder controls](docs/images/desktop.png)
 
-The activity catalog draws on NHS guidance for [period discomfort](https://www.nhs.uk/symptoms/period-pain/), [movement](https://www.nhs.uk/pregnancy/keeping-well/exercise/), [back discomfort](https://www.nhs.uk/pregnancy/common-symptoms/back-pain/) and [nausea in pregnancy](https://www.nhs.uk/pregnancy/common-symptoms/vomiting-and-morning-sickness/). Individual circumstances vary. Follow your care team’s advice.
+## One person, one private Sprite
 
-Urgent messages replace routine suggestions. The rules use [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/). Automated text checks can miss symptoms. Do not wait for a reminder or app response before contacting emergency services or a maternity team.
+The intended deployment gives each person a dedicated, persistent Fly.io Sprite. One Node process serves the React app, HTTP API, and server-sent events. A SQLite database on the Sprite stores the profile, logs, conversations, records, and activity outcomes. A scheduler checks for upcoming periods, hydration, prenatal routines, and follow-ups after high pain scores. Quiet hours use the profile’s time zone.
 
-## Medical records
+Live mode sends selected data to external providers. [Sprites Connectors](https://docs.fly.io/flyctl/cmd/fly_sprites_connectors) hold provider credentials outside the Sprite. HerSpace calls the gateway with non-secret connection IDs. Review each provider’s permissions and data handling before using personal information.
 
-In Vault, sync records and saved briefs from Box. Open a record to read the extracted text. The API returns this text on demand for the current profile through `GET /api/vault/records?id=<record-id>`. Paired PDF and Markdown visit briefs appear as one document and stay out of lab indexing.
+| Provider         | Data and purpose                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Box              | Medical documents in `/HerSpace/Records/` and paired PDF and Markdown briefs in `/HerSpace/VisitBriefs/`                        |
+| Deepgram         | Recorded messages under 10 MiB for transcription and reply text for speech                                                      |
+| Pinecone         | Profile-scoped memory of symptoms, activity outcomes, conversation summaries, and record highlights                             |
+| Language model   | The message, relevant history, and allowed activities for a structured response choice. HerSpace assembles the wording locally. |
+| WorkOS, optional | Owner session validation and audit events without clinical text                                                                 |
 
-Searchable PDFs and UTF-8 text or Markdown notes are parsed locally. Image-only PDFs need a text layer. Flags use a printed label or the report’s own reference range. Unmarked values remain informational. [MedlinePlus explains why reference ranges vary](https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/).
+**Inspect Sprite** reports runtime identity, SQLite size and row counts, the environment variable name check, and the latest 40 redacted connector traces. The check cannot certify disk contents, past environments, or credentials under unexpected names. **Verify Box Delete Protection** targets the fixed non-file ID `0`. A simulated 403 stays labeled `preview_mock`. Only a live connector response can verify a live refusal.
 
-The Box adapter limits downloads to 64 MiB and uploads to 50 MiB including multipart headers. It generates a one-page PDF and a Markdown copy in `HerSpace/VisitBriefs`. The deletion check addresses only a fixed non-file sentinel. Preview operations use synthetic responses and cannot verify a live gateway policy. See [Fly’s connector catalog](https://fly.io/sprites/ecosystem/) and [Box multipart uploads](https://developer.box.com/guides/uploads/direct/file).
+![Inspect Sprite with the runtime identity collapsed and the simulated Box refusal labeled](docs/images/inspect.png)
 
-## Voice and memory
+## Health and record limits
 
-Live audio clips must be smaller than 10 MiB. In local preview, the service uses a sample transcript and silent WAV response. It does not transcribe your microphone. The text companion works offline.
+HerSpace supports tracking, everyday comfort, and visit preparation. It does not diagnose conditions or prescribe medication. Automated checks can miss warning signs. **Do not wait for an app response before seeking urgent help.** Urgent reports replace routine suggestions with guidance to contact emergency services or the maternity team. Today and Care pause routine suggestions after an urgent report. Acknowledging the banner in that browser tab leaves the message in Friend. See [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/).
 
-For live memory, provision a Pinecone document index named `herspace-memory` with integrated embeddings on the string field `text`. See [document upsert](https://docs.pinecone.io/reference/api/2026-10/data-plane/upsert_documents) and [semantic search](https://docs.pinecone.io/reference/api/2026-10/data-plane/search_documents). For a compatible standard vector index, set `HERSPACE_PINECONE_INDEX_KIND=vectors`. The adapter uses [Pinecone inference](https://docs.pinecone.io/reference/api/2025-10/inference/generate-embeddings) through the same gateway.
+- Cycle estimates use the intervals between up to six recent period starts. Dates can shift. Do not rely on this calendar for contraception. See [Johns Hopkins Medicine on the fertile window](https://www.hopkinsmedicine.org/health/wellness-and-prevention/calculating-your-monthly-fertility-window).
+- A supplied due date takes priority over an estimate from the last period. Weekly size comparisons are illustrations. See the [NHS due date guide](https://www.nhs.uk/pregnancy/finding-out/due-date-calculator/) and [Cleveland Clinic’s development overview](https://my.clevelandclinic.org/health/articles/7247-fetal-development-stages-of-growth).
+- Follow your own care team’s advice. Activity references include NHS guidance on [period discomfort](https://www.nhs.uk/symptoms/period-pain/), [movement](https://www.nhs.uk/pregnancy/keeping-well/exercise/), [back discomfort](https://www.nhs.uk/pregnancy/common-symptoms/back-pain/), and [nausea](https://www.nhs.uk/pregnancy/common-symptoms/vomiting-and-morning-sickness/).
+- Searchable PDFs and UTF-8 Markdown or text files are parsed locally. Image-only PDFs need a text layer. Flags use printed labels or the report’s own ranges. Verify values against the original with a clinician. [MedlinePlus explains why reference ranges vary](https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/).
+- The Box adapter allows up to 50 MiB including multipart headers for uploads and 64 MiB for downloads. Paired visit briefs appear once and stay out of lab indexing. Preview file storage is in memory. Extracted records and generated brief text persist in SQLite. Download the PDF when you generate it. See [Fly’s connector catalog](https://fly.io/sprites/ecosystem/) and [Box multipart uploads](https://developer.box.com/guides/uploads/direct/file).
 
-## API and access
+## Verification
 
-Run `make build && npm start` to serve the production build on `0.0.0.0:8080`. The [API contract](docs/spec.md#5-http-api-contract) covers JSON, file and audio uploads, and event streaming. The preview launcher passes only non-secret settings to the service. The environment audit checks variable names and never returns values. It cannot certify filesystem contents or prior history.
+| Command                                          | Checks                                                                                                                                                                                                                 |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make ci`                                        | Prettier, strict server and client type checks, offline Vitest suites, and the production build                                                                                                                        |
+| `make test TEST=test/server-api.test.ts`         | One focused integration suite                                                                                                                                                                                          |
+| `node scripts/check-browser.mjs`                 | After a build, use installed Google Chrome for both themes at 375×812 and 1440×900, synthetic microphone input, timers, urgent responses, reminders, PDFs, keyboard navigation, accessibility scans, and layout checks |
+| `node scripts/check-browser.mjs --update-images` | Repeat the browser checks and refresh the documentation captures from isolated preview databases                                                                                                                       |
 
-Preview loads synthetic Amara and Nadia profiles. Set `HERSPACE_DEMO_MODE=false` for an empty personal profile. Live operation defaults to the personal profile. Keep a private service behind access controls and dedicate separate storage and provider accounts to any shared demo. Users of the same demo persona share its records. Never enter real health information into a public demo.
+The browser checks use Playwright Core and axe-core. Automated checks cover common accessibility issues. Manual assistive technology testing remains important. [Newsreader](https://fontsource.org/fonts/newsreader) and [Inter](https://fontsource.org/fonts/inter) are bundled locally with their licenses.
 
-Optional WorkOS audit logs use a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID` and `HERSPACE_WORKOS_ORG_ID`. To enable owner-only API access, also set `HERSPACE_WORKOS_CLIENT_ID` and `HERSPACE_WORKOS_USER_ID`. A trusted AuthKit front end must supply the signed access token in the Secure, HttpOnly, same-site `__Host-herspace_session` cookie. HerSpace checks the [WorkOS session signature, issuer and claims](https://workos.com/docs/reference/authkit/session-tokens/access-token) and emits [audit events](https://workos.com/docs/reference/audit-logs/event/create) without clinical text. Health checks stay public.
+## Private deployment on Fly.io
+
+Start with a private Sprite, Node.js 24+, a writable durable data directory, and an isolated provider account or namespace per person. Set the main service’s URL authentication to private and restrict access to the intended owner. [Fly’s service guide](https://docs.fly.io/sprites/concepts/services) covers registration and URL access. The app has no built-in sign-in page. Demo personas share data with anyone who can reach that demo. Keep all demo databases and provider connections separate from personal ones.
+
+Run `make setup && make ci` in the project directory. Configure these settings in the service environment before registration. Provider credentials belong in the organization’s connector configuration.
+
+| Setting                                                                                                  | Value                                                                                           |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `HERSPACE_CONNECTOR_MODE`, `HERSPACE_DEMO_MODE`                                                          | `live` and `false`                                                                              |
+| `HERSPACE_DB_PATH`                                                                                       | `/data/herspace.db`                                                                             |
+| `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` | Connection IDs granted to this Sprite                                                           |
+| `HERSPACE_LLM_PROVIDER`, `HERSPACE_LLM_MODEL`                                                            | `openrouter`, `openai`, `anthropic`, or `google-gemini`, and a model supported by that provider |
+| `HERSPACE_PINECONE_INDEX`, `HERSPACE_PINECONE_INDEX_KIND`                                                | Defaults to `herspace-memory` and `documents` with integrated embeddings on the `text` field    |
+| `HERSPACE_GATEWAY_BASE_URL`                                                                              | Defaults to `http://sprite.internal/v1/gateway` for Sprites 2                                   |
+
+For Pinecone, see [document upsert](https://docs.pinecone.io/reference/api/2026-10/data-plane/upsert_documents) and [semantic search](https://docs.pinecone.io/reference/api/2026-10/data-plane/search_documents). With a compatible vector index, set the kind to `vectors` to use [Pinecone inference](https://docs.pinecone.io/reference/api/2025-10/inference/generate-embeddings) through the gateway.
+
+Optional WorkOS audits require a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID`, and `HERSPACE_WORKOS_ORG_ID`. For owner-only API access, add `HERSPACE_WORKOS_CLIENT_ID` and `HERSPACE_WORKOS_USER_ID`. A trusted AuthKit front end supplies a signed access token in the Secure, HttpOnly, same-site `__Host-herspace_session` cookie. HerSpace checks the [session signature, issuer, and claims](https://workos.com/docs/reference/authkit/session-tokens/access-token) and sends [audit events](https://workos.com/docs/reference/audit-logs/event/create). The health endpoint bypasses the app session check.
+
+Register the built app from the project directory inside the Sprite.
+
+```sh
+sprite-env service register http --port 8080 --protocol http -- npm start
+```
+
+The production process listens on `0.0.0.0:8080` by default. Check `GET /api/health` and inspect the live service. The current `make sprite-check` target reads health only using `HERSPACE_SPRITE_URL`. Verify storage across sleep and wake, scheduled check-ins, actual gateway policies, and provider round trips separately before relying on live behavior. The in-process scheduler runs while the service is awake.
+
+See the [implementation specification and API contract](docs/spec.md#5-http-api-contract) for request bodies, return fields, and safety rules.

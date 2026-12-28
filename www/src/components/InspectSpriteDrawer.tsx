@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Database, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { api, errorMessage, type Inspection } from '../api';
 import { Sheet } from './Sheet';
@@ -44,7 +44,18 @@ function TraceTable({ traces }: { traces: Trace[] }) {
                   <strong>
                     {providers[trace.provider]} · {trace.method}
                   </strong>
-                  <span>{trace.gateway_path}</span>
+                  <span>
+                    {trace.gateway_path.split('/').map((part, index) => (
+                      <Fragment key={index}>
+                        {index > 0 && (
+                          <>
+                            /<wbr />
+                          </>
+                        )}
+                        {part}
+                      </Fragment>
+                    ))}
+                  </span>
                 </td>
                 <td>
                   {trace.status_code || '—'}

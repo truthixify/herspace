@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useId, useRef, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useCalmMotion } from '../motion';
@@ -18,7 +18,7 @@ export function Sheet({
   const side = technical && window.matchMedia('(min-width:600px)').matches;
   const ref = useRef<HTMLDialogElement>(null);
   const { reduced, spring } = useCalmMotion();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current!;
     node.showModal();
     return () => node.close();

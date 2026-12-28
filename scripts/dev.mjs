@@ -9,7 +9,7 @@ const service = spawn(
   process.execPath,
   [resolve('node_modules/tsx/dist/cli.mjs'), 'watch', 'src/server/index.ts'],
   {
-    env: { ...env, HERSPACE_CONNECTOR_MODE: 'preview' },
+    env: { ...env, HERSPACE_CONNECTOR_MODE: 'preview', HERSPACE_BIND_HOST: '127.0.0.1' },
     stdio: 'inherit',
   },
 );

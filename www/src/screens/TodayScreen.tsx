@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
   Check,
@@ -19,12 +19,13 @@ import { Sprig } from '../components/Botanical';
 
 interface Props {
   data: State;
+  alert?: ReactNode;
   refresh: () => Promise<void>;
   talk: () => void;
   care: (activity?: Activity) => void;
   vault: () => void;
 }
-export function TodayScreen({ data, refresh, talk, care, vault }: Props) {
+export function TodayScreen({ data, refresh, talk, care, vault, alert }: Props) {
   const [dialog, setDialog] = useState<'check' | 'dates'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -74,9 +75,11 @@ export function TodayScreen({ data, refresh, talk, care, vault }: Props) {
           {greeting}, <em>{profile.display_name}.</em>
         </h1>
       </div>
-      <div className="ring-stage">
-        <CycleRing data={data} open={() => setDialog('dates')} />
-      </div>
+      {alert ?? (
+        <div className="ring-stage">
+          <CycleRing data={data} open={() => setDialog('dates')} />
+        </div>
+      )}
       <div className="action-pair">
         <button type="button" className="primary" onClick={() => setDialog('check')}>
           <Plus size={19} />
@@ -87,53 +90,54 @@ export function TodayScreen({ data, refresh, talk, care, vault }: Props) {
           Talk to HerSpace
         </button>
       </div>
-      {reminder ? (
-        <article className="nudge" aria-label="Current reminder">
-          <ReminderIcon size={23} className="nudge-symbol" />
-          <div>
-            <h2>{reminder.title}</h2>
-            <p>{reminder.message}</p>
-          </div>
-          <div className="nudge-controls">
-            <button
-              type="button"
-              title="Snooze for 30 minutes"
-              aria-label="Snooze for 30 minutes"
-              className="icon-btn"
-              disabled={busy}
-              onClick={() =>
-                submit('reminders/' + encodeURIComponent(reminder.id) + '/ack', {
-                  snoozeMinutes: 30,
-                })
-              }
-            >
-              <Clock3 size={18} />
-            </button>
-            <button
-              type="button"
-              title="Mark as done"
-              aria-label="Mark as done"
-              className="icon-btn"
-              disabled={busy}
-              onClick={() => submit('reminders/' + encodeURIComponent(reminder.id) + '/ack', {})}
-            >
-              <Check size={19} />
-            </button>
-          </div>
-        </article>
-      ) : (
-        <button className="nudge text-left" onClick={() => setDialog('dates')}>
-          <CalendarDays className="nudge-symbol" size={23} />
-          <span>
-            {pregnancy?.milestone.comfort ??
-              cycle?.guidance ??
-              'Add your period dates to see your cycle.'}
-          </span>
-          <ChevronRight size={18} />
-        </button>
-      )}
+      {!alert &&
+        (reminder ? (
+          <article className="nudge" aria-label="Current reminder">
+            <ReminderIcon size={23} className="nudge-symbol" />
+            <div>
+              <h2>{reminder.title}</h2>
+              <p>{reminder.message}</p>
+            </div>
+            <div className="nudge-controls">
+              <button
+                type="button"
+                title="Snooze for 30 minutes"
+                aria-label="Snooze for 30 minutes"
+                className="icon-btn"
+                disabled={busy}
+                onClick={() =>
+                  submit('reminders/' + encodeURIComponent(reminder.id) + '/ack', {
+                    snoozeMinutes: 30,
+                  })
+                }
+              >
+                <Clock3 size={18} />
+              </button>
+              <button
+                type="button"
+                title="Mark as done"
+                aria-label="Mark as done"
+                className="icon-btn"
+                disabled={busy}
+                onClick={() => submit('reminders/' + encodeURIComponent(reminder.id) + '/ack', {})}
+              >
+                <Check size={19} />
+              </button>
+            </div>
+          </article>
+        ) : (
+          <button className="nudge text-left" onClick={() => setDialog('dates')}>
+            <CalendarDays className="nudge-symbol" size={23} />
+            <span>
+              {pregnancy?.milestone.comfort ??
+                cycle?.guidance ??
+                'Add your period dates to see your cycle.'}
+            </span>
+            <ChevronRight size={18} />
+          </button>
+        ))}
       {!dialog && error && <p role="alert">{error}</p>}
-      {activity && (
+      {!alert && activity && (
         <section className="today-care">
           <div className="section-head">
             <h2>Care for today</h2>

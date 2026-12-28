@@ -200,6 +200,9 @@
   .technical .section-head {
     padding-block: 10px;
   }
+  .trace-scroll th:last-child {
+    width: 38%;
+  }
   .trace-scroll table {
     font-size: 12px;
   }

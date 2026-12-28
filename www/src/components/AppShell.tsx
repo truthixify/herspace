@@ -24,6 +24,7 @@ import { TodayScreen } from '../screens/TodayScreen';
 import { FriendScreen } from '../screens/FriendScreen';
 import { CareScreen } from '../screens/CareScreen';
 import { VaultScreen } from '../screens/VaultScreen';
+import { Urgent } from './Urgent';
 import { InspectSpriteDrawer } from './InspectSpriteDrawer';
 import { Garden, Mark, Blossom, Sprig } from './Botanical';
 
@@ -60,7 +61,26 @@ export function AppShell() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  const feed = useRealtimeEvents(data?.profile.id, refresh);
+  const [readAlerts, setReadAlerts] = useState(
+    () => new Set((sessionStorage.getItem('herspace-read') ?? '').split(' ').filter(Boolean)),
+  );
+  const report = data?.conversations.findLast((turn) => turn.safety_level === 'urgent');
+  const active = report && !readAlerts.has(report.id) ? report : undefined;
+  const feed = useRealtimeEvents(data?.profile.id, refresh, !!active);
+  const acknowledge = () => {
+    if (!active) return;
+    const next = [...readAlerts, active.id].slice(-24);
+    sessionStorage.setItem('herspace-read', next.join(' '));
+    setReadAlerts(new Set(next));
+  };
+  const alert = active && (
+    <div className="priority-care">
+      <Urgent message={active.reply_text} />
+      <button className="secondary" onClick={acknowledge}>
+        I’ve read this alert
+      </button>
+    </div>
+  );
   const [simulating, setSimulating] = useState(false);
   async function simulate() {
     setSimulating(true);
@@ -85,7 +105,7 @@ export function AppShell() {
   useEffect(() => {
     document.title = 'HerSpace · ' + tab;
     content.current?.scrollTo({ top: 0 });
-  }, [tab, data?.profile.id]);
+  }, [tab, data?.profile.id, active?.id]);
   const navigate = (next: Tab, selected?: Activity) => {
     setActivity(selected);
     setTab(next);
@@ -173,15 +193,29 @@ export function AppShell() {
                   <TodayScreen
                     data={data}
                     refresh={refresh}
+                    alert={alert}
                     talk={() => navigate('Friend')}
                     care={care}
                     vault={() => navigate('Vault')}
                   />
                 )}
                 {tab === 'Friend' && (
-                  <FriendScreen key={data.profile.id} data={data} refresh={refresh} care={care} />
+                  <FriendScreen
+                    key={data.profile.id}
+                    data={data}
+                    refresh={refresh}
+                    care={care}
+                    activeAlert={active?.id}
+                    acknowledge={acknowledge}
+                  />
                 )}
-                {tab === 'Care' && (
+                {tab === 'Care' && alert && (
+                  <div className="screen">
+                    <h1>Care</h1>
+                    {alert}
+                  </div>
+                )}
+                {tab === 'Care' && !active && (
                   <CareScreen
                     key={data.profile.id}
                     data={data}
@@ -294,7 +328,9 @@ export function AppShell() {
             )}
             <section className="rail-section">
               <h3 className="eyebrow">Today’s reminders</h3>
-              {data.reminders.length ? (
+              {active ? (
+                <p className="muted">Routine reminders are paused while an urgent alert is open.</p>
+              ) : data.reminders.length ? (
                 data.reminders.slice(0, 3).map((r) => (
                   <p key={r.id} className="rail-nudge">
                     <CircleDot size={15} />
@@ -307,7 +343,7 @@ export function AppShell() {
               {data.demo && (
                 <button
                   className="text-btn simulate"
-                  disabled={!feed.connected || simulating}
+                  disabled={!!active || !feed.connected || simulating}
                   onClick={simulate}
                 >
                   <BellRing size={16} />

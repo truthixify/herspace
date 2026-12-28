@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import type { CareEvent, Reminder } from '../api';
 import { TIMING } from '../motion';
 
@@ -13,7 +13,16 @@ function enabled(profileId: string) {
   );
 }
 
-export function useRealtimeEvents(profileId: string | undefined, refresh: () => Promise<void>) {
+export function useRealtimeEvents(
+  profileId: string | undefined,
+  refresh: () => Promise<void>,
+  pauseReminders: boolean,
+) {
+  const paused = useRef(pauseReminders);
+  useEffect(() => {
+    paused.current = pauseReminders;
+    if (pauseReminders) setReminder(undefined);
+  }, [pauseReminders]);
   const [reminder, setReminder] = useState<Reminder>();
   const [connected, setConnected] = useState(false);
   const [notifications, setNotifications] = useState(false);
@@ -47,7 +56,7 @@ export function useRealtimeEvents(profileId: string | undefined, refresh: () => 
       const receive = (event: MessageEvent<string>) => {
         const data: CareEvent = JSON.parse(event.data);
         if (stopped || data.profileId !== profileId) return;
-        if (data.type === 'reminder_due') {
+        if (data.type === 'reminder_due' && !paused.current) {
           setReminder(data.reminder);
           if (document.hidden && enabled(data.profileId)) {
             try {

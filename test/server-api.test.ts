@@ -156,6 +156,21 @@ describe('HTTP service', () => {
     expect((await state()).conversations.map((c) => c.input_mode)).toEqual(['text', 'voice']);
   });
 
+  it('answers cycle length and visit prompts using the selected profile', async () => {
+    const calendar = turn.parse(await request('companion/chat', { text: 'How long is my cycle?' }));
+    expect(calendar.replyText).toMatch(/day 2.*28-day cycle/);
+    expect(calendar.suggestedActivities).toHaveLength(0);
+    await persona('nadia');
+    const dashboard = z
+      .object({ pregnancy: z.object({ milestone: z.object({ question: z.string() }) }) })
+      .parse(await request('state'));
+    const visit = turn.parse(
+      await request('companion/chat', { text: 'What can I ask at my next visit?' }),
+    );
+    expect(visit.replyText).toContain(dashboard.pregnancy.milestone.question);
+    expect(visit.suggestedActivities).toHaveLength(0);
+  });
+
   it('switches isolated personas, suppresses unsafe actions and escalates immediately even without a model', async () => {
     const amara = await state();
     const nadia = await persona('nadia');

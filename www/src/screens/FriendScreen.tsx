@@ -22,6 +22,8 @@ import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
+  activeAlert?: string;
+  acknowledge: () => void;
   data: State;
   refresh: () => Promise<void>;
   care: (activity: Activity) => void;
@@ -45,7 +47,7 @@ function Sources({
   const date = memory?.recordedDate ?? session?.completed_at;
   if (!memories.length && !records.length) return null;
   return (
-    <div className="sources" aria-label="Sources">
+    <div className="sources" role="group" aria-label="Sources">
       {memories.length > 0 && (
         <span>
           <BookOpen size={13} />
@@ -62,7 +64,7 @@ function Sources({
   );
 }
 
-export function FriendScreen({ data, refresh, care }: Props) {
+export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: Props) {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ message: string; previous?: string }>();
@@ -203,7 +205,7 @@ export function FriendScreen({ data, refresh, care }: Props) {
         {data.conversations.map((c) => {
           const turn = latest?.id === c.id ? latest : undefined;
           const urgent = c.safety_level === 'urgent';
-          const showCare = !urgent && last?.safety_level !== 'urgent';
+          const showCare = !urgent && !activeAlert && last?.safety_level !== 'urgent';
           return (
             <article key={c.id} className="turn">
               <div className="my-message">
@@ -216,7 +218,14 @@ export function FriendScreen({ data, refresh, care }: Props) {
                 <p>{c.transcript}</p>
               </div>
               {urgent ? (
-                <Urgent message={c.reply_text} />
+                <>
+                  <Urgent message={c.reply_text} />
+                  {activeAlert === c.id && (
+                    <button className="secondary" onClick={acknowledge}>
+                      I’ve read this alert
+                    </button>
+                  )}
+                </>
               ) : (
                 <div className="reply">
                   <p>{c.reply_text}</p>

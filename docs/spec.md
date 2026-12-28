@@ -276,7 +276,7 @@ Deterministic pre- and post-check running on every user message, voice transcrip
 
 ## 5. HTTP API Contract
 
-All API routes live under `/api/*` on the Sprite service (`0.0.0.0:8080`):
+All API routes live under `/api/*`. The Sprite service defaults to `0.0.0.0:8080`. The development launcher sets `HERSPACE_BIND_HOST=127.0.0.1` to keep the unauthenticated preview on the local computer.
 
 | Method & Path                       | Purpose                                                                                                                                                                                                                                                                        |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

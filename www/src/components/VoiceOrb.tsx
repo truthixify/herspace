@@ -30,12 +30,16 @@ export function VoiceOrb({ analyser, speaking }: { analyser?: AnalyserNode; spea
           className="voice-wave"
           initial={false}
           animate={reduced ? { scale: 1 } : { scale: [0.96, 1.045, 0.96] }}
-          transition={{
-            duration: analyser ? 2 : 4.8,
-            ease: GENTLE_EASE,
-            delay: index * 0.17,
-            repeat: Infinity,
-          }}
+          transition={
+            reduced
+              ? { duration: 0 }
+              : {
+                  duration: analyser ? 2 : 4.8,
+                  ease: GENTLE_EASE,
+                  delay: index * 0.17,
+                  repeat: Infinity,
+                }
+          }
         />
       ))}
       <span ref={bars} className="signal">

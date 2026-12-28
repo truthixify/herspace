@@ -732,7 +732,7 @@ input[type='range'] {
     position: absolute;
     width: 90px;
     height: 105px;
-    right: 11px;
+    right: 18px;
     bottom: 34px;
     transform: rotate(15deg);
     color: var(--accent-sage);
@@ -859,4 +859,10 @@ input[type='range'] {
 }
 .simulate {
   margin: 6px 0 -10px;
+}
+
+.priority-care {
+  margin: 20px 0;
+  display: grid;
+  gap: 14px;
 }
