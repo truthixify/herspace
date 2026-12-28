@@ -1,4 +1,4 @@
-.PHONY: owner-image-check owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
+.PHONY: ios-simulator-entry-test owner-image-check owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
 
 setup:
 	npm ci
@@ -67,12 +67,13 @@ android-development: mobile-sync-development
 
 IOS_DERIVED_DATA ?= $(CURDIR)/ios/DerivedData
 ios-simulator-development ios-simulator-test: mobile-sync-development
-ios-simulator: mobile-sync
-ios-simulator ios-simulator-development ios-simulator-test:
+ios-simulator ios-simulator-entry-test: mobile-sync
+ios-simulator-entry-test: IOS_TEST_SELECTION=-only-testing:HerSpaceUITests/PersonalEntryTests
+ios-simulator ios-simulator-entry-test ios-simulator-development ios-simulator-test:
 	xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator \
-		-configuration $(if $(filter ios-simulator,$@),Release,Debug) NODE_BINARY="$(shell command -v node)" -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
+		-configuration $(if $(filter ios-simulator ios-simulator-entry-test,$@),Release,Debug) NODE_BINARY="$(shell command -v node)" -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
 		-derivedDataPath "$(IOS_DERIVED_DATA)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO $(IOS_TEST_SELECTION) \
-		$(if $(filter ios-simulator-test,$@),test,build)
+		$(if $(filter ios-simulator-test ios-simulator-entry-test,$@),test,build)
 
 sprite-check:
 	curl --fail --silent --show-error "$${HERSPACE_SPRITE_URL:?Set HERSPACE_SPRITE_URL}/api/health"

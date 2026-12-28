@@ -71,6 +71,7 @@ test('web, iOS and Android use independent returns with client proof and no prof
       client,
       client === 'ios' ? 'reconnect' : 'start',
     );
+    assert.equal(params.get('organization_id'), config.WORKOS_ORG_ID);
     assert.equal((await callback('code=a&code=b')).status, 400);
     assert.equal((await callback('code=a', '__Host-herspace_auth=' + secret())).status, 403);
     const response = await callback();
@@ -244,4 +245,21 @@ test('public liveness cannot enumerate private assignments, sessions or configur
   assert.deepEqual(result.body, { ok: true, mode: 'live' });
   assert.equal(result.headers['cache-control'], 'no-store');
   assert.equal(result.headers['set-cookie'], undefined);
+});
+
+test('a single-member deployment checks its restriction on exchange and on every session confirmation', async (t) => {
+  const { config } = isolated(t);
+  config.HERSPACE_RESTRICTED_MEMBER = 'user_only';
+  const { provider, fields } = issuer(config);
+  const url = new URL(provider.authorize({ state: secret(), verifier: secret(), enroll: true }));
+  assert.equal(url.searchParams.get('screen_hint'), 'sign-in');
+  assert.equal(url.searchParams.get('organization_id'), config.WORKOS_ORG_ID);
+  assert.equal(url.href.includes(config.HERSPACE_RESTRICTED_MEMBER), false);
+  const exchange = () => provider.exchange(secret(), secret(), Date.now() - 1000);
+  await assert.rejects(exchange);
+  assert.equal(await provider.active({ user: fields.user, session: fields.session }), false);
+  fields.user = config.HERSPACE_RESTRICTED_MEMBER;
+  const accepted = await exchange();
+  assert.equal(accepted.user, fields.user);
+  assert.equal(await provider.active(accepted), true);
 });

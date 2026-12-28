@@ -19,7 +19,7 @@ import { IdentityForm } from './Identity';
 import { proofFor } from './verification';
 import { Mark, Garden, Sprig, Blossom } from '../components/Botanical';
 import { AppShell } from '../components/AppShell';
-import { HelpButton } from '../components/Sheet';
+import { HelpButton, Sheet } from '../components/Sheet';
 import { useTheme } from '../hooks/useTheme';
 import { readSetting, saveSetting } from '../storage';
 import { GuidedSample } from './GuidedSample';
@@ -260,9 +260,11 @@ export default function Companion() {
   const [access, setAccess] = useState<PublicAccess>();
   const [recovering, protect] = useState(false);
   const [unconfigured, setUnconfigured] = useState(false);
+  const [explain, showExplanation] = useState(false);
+  const [lastChecked, checkedAt] = useState('');
   const request = useRef(0);
   const ended = useRef(false);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (availability = false) => {
     const id = ++request.current;
     report('');
     setAccess(undefined);
@@ -286,6 +288,13 @@ export default function Companion() {
           : await api<Session>('session', undefined, 'GET', {}, AbortSignal.timeout(12000));
       if (id !== request.current) return;
       const checked = __HERSPACE_DEV__ ? undefined : confirmSession(raw);
+      checkedAt(
+        availability && checked && !checked.authenticated && !checked.capabilities.enroll
+          ? 'Checked at ' +
+              new Date().toLocaleTimeString() +
+              '. New accounts are still unavailable.'
+          : '',
+      );
       const session = checked ?? raw;
       if (__HERSPACE_DEV__ && session.surface === 'managed' && !session.synthetic)
         throw new Error('Use the personal app for this account.');
@@ -402,7 +411,7 @@ export default function Companion() {
           <h1>Can’t reach HerSpace</h1>
           {(!phone.installed || !phone.paired) && <HelpButton label />}
           <p role="alert">{failure}</p>
-          <button className="primary" onClick={refresh}>
+          <button className="primary" onClick={() => void refresh()}>
             Try again
           </button>
         </>
@@ -411,8 +420,12 @@ export default function Companion() {
           <AccountEntry
             access={access}
             recovering={recovering}
-            message={notice}
-            retry={home}
+            message={lastChecked || notice}
+            retry={() => {
+              say('');
+              go('welcome');
+              void refresh(true);
+            }}
             enter={(next, recover) => {
               go(recover ? 'reconnect' : 'start');
               enter(next);
@@ -430,17 +443,53 @@ export default function Companion() {
           <h1>
             Welcome to <i>HerSpace.</i>
           </h1>
-          <p>Personal enrollment is closed for this build. You can still open urgent help here.</p>
-          <button className="secondary" onClick={refresh}>
-            Check availability
-          </button>
+          {unconfigured ? (
+            <>
+              <p>This version of HerSpace can’t sign you in. You can still get urgent help.</p>
+              <button type="button" className="secondary" onClick={() => showExplanation(true)}>
+                Why can’t I sign in?
+              </button>
+              {explain && (
+                <Sheet title="Sign-in unavailable" onClose={() => showExplanation(false)}>
+                  <div className="form-stack">
+                    <p>
+                      {!phone.origin
+                        ? 'This copy of HerSpace has no sign-in service connected.'
+                        : 'This copy of HerSpace can’t return to the app after sign-in.'}
+                    </p>
+                    <p>
+                      You’ll need an updated version to create or reconnect your account. Changing
+                      your password or network won’t fix this.
+                    </p>
+                    <p>HerSpace hasn’t checked your account or sent any entries.</p>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => showExplanation(false)}
+                    >
+                      Got it
+                    </button>
+                  </div>
+                </Sheet>
+              )}
+            </>
+          ) : (
+            <>
+              <p>
+                Personal enrollment is closed for this build. You can still open urgent help here.
+              </p>
+              <button className="secondary" onClick={() => void refresh(true)}>
+                Check availability
+              </button>
+            </>
+          )}
           {!phone.atDefault && (
             <button
               className="secondary"
               onClick={() =>
                 void phone
                   .returnToDefault()
-                  .then(refresh)
+                  .then(() => refresh())
                   .catch((e) => report(errorMessage(e)))
               }
             >

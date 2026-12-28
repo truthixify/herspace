@@ -48,6 +48,10 @@ const settings = z.object({
     .regex(/^[\w.-]{1,128}$/)
     .optional(),
   WORKOS_CLIENT_ID: z.string().regex(/^client_[A-Za-z0-9]+$/),
+  HERSPACE_RESTRICTED_MEMBER: z
+    .string()
+    .regex(/^user_[A-Za-z0-9]+$/)
+    .optional(),
   WORKOS_ORG_ID: z.string().regex(/^org_[A-Za-z0-9]+$/),
   WORKOS_ISSUER: address,
   WORKOS_API_KEY: z.string().regex(/^sk_[A-Za-z0-9_-]+$/),

@@ -154,6 +154,12 @@ test('interrupted, invalid and closed entry preserve help and do not read any ow
   await privacy();
   await help();
   await auditScreen(page, 'light', 'capacity reached');
+  await button('Check availability').click();
+  await page
+    .getByRole('status')
+    .filter({ hasText: /Checked at .+New accounts are still unavailable/ })
+    .waitFor();
+  assert.equal(await button('Start privately').count(), 0);
   s.config.offer.HERSPACE_PILOT_CAPACITY = 1;
   await button('Check availability').click();
   await verify(true);

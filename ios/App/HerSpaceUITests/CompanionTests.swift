@@ -288,3 +288,31 @@ final class CompanionTests: XCTestCase {
     }
 }
 #endif
+
+#if targetEnvironment(simulator) && !DEBUG
+final class PersonalEntryTests: XCTestCase {
+    func testUnconfiguredInstallExplainsSignInAndKeepsHelpAvailable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let reason = app.buttons["Why can’t I sign in?"].firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Check availability"].exists)
+        XCTAssertFalse(app.buttons["Start privately"].exists)
+        XCTAssertFalse(app.buttons["Quick check-in"].exists)
+        XCTAssertFalse(app.buttons["Explore a sample"].exists)
+        reason.tap()
+        let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'no sign-in service connected'")).firstMatch
+        XCTAssertTrue(explanation.waitForExistence(timeout: 4))
+        app.buttons["Got it"].firstMatch.tap()
+        XCTAssertTrue(explanation.waitForNonExistence(timeout: 4))
+        let help = app.buttons["Get urgent help"].firstMatch
+        XCTAssertTrue(help.waitForExistence(timeout: 4))
+        help.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(reason.waitForExistence(timeout: 4))
+    }
+}
+#endif

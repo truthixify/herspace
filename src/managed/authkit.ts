@@ -40,16 +40,16 @@ export function hostedIdentity(c: Settings, workos: Methods): HostedIdentity {
   const redirectUri = c.HERSPACE_ACCESS_ORIGIN + '/api/identity/callback';
   return {
     authorize({ state, verifier, enroll }) {
-      // AuthKit is the connection selector. The selected organization must also match at exchange and renewal.
       return workos.getAuthorizationUrl({
         provider: 'authkit',
+        organizationId: organization,
         state,
         clientId,
         redirectUri,
         maxAge: 0,
         codeChallenge: challenge(verifier),
         codeChallengeMethod: 'S256',
-        screenHint: enroll ? 'sign-up' : 'sign-in',
+        screenHint: enroll && !c.HERSPACE_RESTRICTED_MEMBER ? 'sign-up' : 'sign-in',
       });
     },
     async exchange(code, codeVerifier, issued) {
@@ -63,6 +63,8 @@ export function hostedIdentity(c: Settings, workos: Methods): HostedIdentity {
         claims.act ||
         claims.impersonator ||
         claims.sub !== result.user.id ||
+        (c.HERSPACE_RESTRICTED_MEMBER !== undefined &&
+          claims.sub !== c.HERSPACE_RESTRICTED_MEMBER) ||
         claims.client_id !== clientId ||
         claims.iss !== c.WORKOS_ISSUER ||
         claims.org_id !== organization ||
@@ -83,6 +85,7 @@ export function hostedIdentity(c: Settings, workos: Methods): HostedIdentity {
       });
     },
     async active({ user, session }) {
+      if (c.HERSPACE_RESTRICTED_MEMBER && c.HERSPACE_RESTRICTED_MEMBER !== user) return false;
       const all = await (await workos.listSessions(user)).autoPagination();
       return all.some(
         (s) =>
