@@ -1,3 +1,5 @@
+import { ExportLedger, operation } from './exports.js';
+import { RemovalLedger, type Cleanup } from './removals.js';
 import { mkdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join, resolve } from 'node:path';
@@ -58,6 +60,7 @@ interface Options {
   sampleOnly?: boolean;
   webRoot?: string;
   identity?: IdentityService;
+  cleanup?: Cleanup;
   environments?: Environments;
   scheduler?: (req: IncomingMessage) => Promise<string | null>;
 }
@@ -81,14 +84,46 @@ export function createLocalAccess(options: Options) {
   } = options;
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const registry = new AccessRegistry(join(directory, 'access.db'), clock);
-  const environments =
-    options.environments ?? new LocalEnvironments(join(directory, 'spaces'), clock);
+  const exports = new ExportLedger(registry);
+  const cleanup: Cleanup = (request) =>
+    options.cleanup
+      ? options.cleanup(request)
+      : environments.cleanup
+        ? environments.cleanup(request)
+        : Promise.resolve('blocked');
+  const removals = new RemovalLedger(registry, cleanup);
+  const environments: Environments =
+    options.environments ?? new LocalEnvironments(join(directory, 'spaces'), clock, removals);
+  const erasing = new Map<string, Promise<void>>();
+  function erase(environment: string, id: string) {
+    const previous = erasing.get(environment);
+    if (previous) return previous;
+    const task = Promise.resolve()
+      .then(async () => {
+        try {
+          if (!environments.eraseActive) throw new Error('Storage recovery unavailable.');
+          await environments.eraseActive(environment);
+          removals.active(environment, id, true);
+        } catch {
+          removals.active(environment, id, false);
+        }
+      })
+      .finally(() => erasing.delete(environment));
+    erasing.set(environment, task);
+    return task;
+  }
+  const recovered = Promise.all(
+    removals.closed().map(({ environment, id }) => erase(environment, id)),
+  );
   const provisioning = new Provisioning(environments, (environment, status) =>
     registry.transition(environment, status),
   );
   const identity = options.identity ?? new FictionalIdentity(clock);
   const samples = new SampleSessions(clock);
-  const prune = setInterval(() => samples.prune(), 60000);
+  const prune = setInterval(() => {
+    samples.prune();
+    exports.expire();
+  }, 60000);
   prune.unref();
 
   async function verified(req: IncomingMessage, consume = false) {
@@ -124,6 +159,7 @@ export function createLocalAccess(options: Options) {
   }
   async function route(req: IncomingMessage, res: ServerResponse) {
     setResponsePolicy(res);
+    await recovered;
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
     const key = req.method + ' ' + path;
@@ -224,6 +260,43 @@ export function createLocalAccess(options: Options) {
       return sendJson(res, registry.deliver(res, grant));
     }
 
+    const receiptPath = path.match(/^\/api\/removals\/([a-f0-9-]+)(\/retry)?$/);
+    if (receiptPath && (receiptPath[2] ? req.method === 'POST' : req.method === 'GET')) {
+      const id = receiptPath[1]!;
+      const retry = !!receiptPath[2];
+      if (retry) z.strictObject({ confirm: z.literal(true) }).parse(await jsonBody(req));
+      const subject = await verified(req, true);
+      const entry = registry.lookup(subject);
+      if (!entry || (active && active.environment !== entry.environment)) throw requireIdentity();
+      const receipt = removals.status(entry.environment, id);
+      if (!retry) return sendJson(res, receipt);
+      if (receipt.active === 'blocked' && removals.closed().some((r) => r.id === id))
+        await erase(entry.environment, id);
+      return sendJson(res, await removals.deliver(entry.environment, id, true));
+    }
+    if (key === 'POST /api/account/closure') {
+      const { operationId, cleanup: allow } = z
+        .strictObject({
+          operationId: operation,
+          confirm: z.literal(true),
+          cleanup: z.boolean().default(false),
+        })
+        .parse(await jsonBody(req));
+      if (req.headers['idempotency-key'] !== operationId)
+        throw new HTTPError(422, 'Keep the same operation ID to check closure.');
+      const entry = registry.lookup(await verified(req, true));
+      if (!entry || (active && active.environment !== entry.environment)) throw requireIdentity();
+      const { environment } = entry;
+      const previous = removals.prior(environment, 'closure', operationId, allow);
+      if (previous) return sendJson(res, previous);
+      if (!active || req.headers['x-herspace-scope'] !== environment) throw requireIdentity();
+      grantFor(req, active).check();
+      const ids = environments.shared?.(environment) ?? [];
+      const id = removals.closure(environment, operationId, allow, ids);
+      registry.clearCookie(res);
+      await erase(environment, id);
+      return sendJson(res, await removals.deliver(environment, id));
+    }
     if (!active) throw requireIdentity();
     const device = active;
     if (
@@ -233,6 +306,47 @@ export function createLocalAccess(options: Options) {
       throw new HTTPError(409, 'Your active space changed. Reopen the app.');
     registry.touch(device);
     const authority = grantFor(req, device);
+    if (key === 'POST /api/exports') {
+      const body = await jsonBody(req);
+      await authority.reverify();
+      if (!environments.exportFile) throw new HTTPError(503, 'Export is unavailable.');
+      const key = req.headers['idempotency-key'];
+      return sendJson(
+        res,
+        exports.start(authority, body, typeof key === 'string' ? key : undefined),
+      );
+    }
+    const download = path.match(/^\/api\/exports\/([a-f0-9-]+)(\/download)?$/);
+    if (download && req.method === 'GET') {
+      if (!download[2]) return sendJson(res, exports.status(authority, download[1]!));
+      if (
+        req.headers['x-herspace-request'] !== '1' ||
+        req.headers['x-herspace-scope'] !== device.environment
+      )
+        throw new HTTPError(403, 'Download from this paired device.');
+      if (!environments.exportFile) throw new HTTPError(503, 'Export is unavailable.');
+      return exports.download(authority, download[1]!, res, (format) =>
+        environments.exportFile!(device.environment, format),
+      );
+    }
+    if (key === 'POST /api/removals') {
+      const { operationId } = z
+        .strictObject({
+          operationId: operation,
+          confirm: z.literal(true),
+          destination: z.literal('memory'),
+        })
+        .parse(await jsonBody(req));
+      if (req.headers['idempotency-key'] !== operationId)
+        throw new HTTPError(422, 'Retry with the same cleanup ID.');
+      await authority.reverify();
+      const previous = removals.prior(device.environment, 'memory', operationId, true);
+      if (previous) return sendJson(res, previous);
+      if (!environments.removeDerivatives)
+        throw new HTTPError(503, 'Removal status is unavailable.');
+      const id = environments.removeDerivatives(device.environment, operationId);
+      return sendJson(res, await removals.deliver(device.environment, id));
+    }
     if (key === 'GET /api/devices') return sendJson(res, { devices: registry.list(device) });
     if (key === 'POST /api/session/logout') {
       registry.revoke(device.environment, device.id);
@@ -260,6 +374,9 @@ export function createLocalAccess(options: Options) {
     const stopped = server.listening
       ? new Promise<void>((done) => server.close(() => done()))
       : Promise.resolve();
+    await recovered;
+    await Promise.all(erasing.values());
+    await removals.drain();
     await environments.close();
     await stopped;
     samples.close();

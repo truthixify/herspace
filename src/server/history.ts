@@ -1,3 +1,4 @@
+import { sharedSources, type RemovalLedger } from '../access/removals.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { localTime } from '../domain/dates.js';
@@ -209,7 +210,8 @@ const care = schemas.relief_sessions
   .extend({ notes })
   .partial()
   .strict();
-function refreshLastPeriod({ store, profile, now }: Scope, original: string) {
+type RemovalScope = Pick<Scope, 'store' | 'profile' | 'now' | 'db'>;
+function refreshLastPeriod({ store, profile, now }: RemovalScope, original: string) {
   const latest = store.periods.list({ profile_id: profile.id }).map((p) => p.start_date);
   if (profile.last_period_start && profile.last_period_start !== original)
     latest.push(profile.last_period_start);
@@ -218,7 +220,7 @@ function refreshLastPeriod({ store, profile, now }: Scope, original: string) {
     updated_at: now.toISOString(),
   });
 }
-function removeSafetyNote(scope: Scope, id: string) {
+function removeSafetyNote(scope: RemovalScope, id: string) {
   const note = findSource(scope.db, scope.profile.id, 'checkin-' + id);
   if (!note) return;
   retireRevision(scope.db, note, scope.now, null);
@@ -277,7 +279,7 @@ function reassess(scope: Scope, source: Source, entry: DailyLog) {
   }
   return safety;
 }
-function remove(scope: Scope, source: Source) {
+export function removeSource(scope: RemovalScope, source: Source) {
   const { store, profile, db, now } = scope;
   const id = source.source_id;
   switch (source.kind) {
@@ -323,6 +325,7 @@ export async function changeHistory(
   body: unknown,
   expected: string | undefined,
   deleting = false,
+  rights?: { ledger: RemovalLedger; environment: string },
 ) {
   const { store, db, profile, now, events } = scope;
   const changed = transaction(db, () => {
@@ -334,9 +337,26 @@ export async function changeHistory(
     if (!existing || existing.profile_id !== profile.id)
       throw new HTTPError(404, 'Entry unavailable.');
     if (deleting) {
-      z.strictObject({ confirm: z.literal(true) }).parse(body);
-      const cleanup = remove(scope, source);
-      return { item: null, safety: null, cleanup, index: false };
+      const confirm = z
+        .strictObject({ confirm: z.literal(true), cleanup: z.boolean().default(false) })
+        .parse(body);
+      const shared = sharedSources(db).includes(id);
+      const boxIds: string[] = [];
+      if ('box_file_id' in existing) {
+        if (!existing.box_file_id.startsWith('local-')) boxIds.push(existing.box_file_id);
+        const extra = db
+          .prepare('SELECT markdown_id FROM brief_files WHERE profile_id=? AND source_id=?')
+          .get(profile.id, id);
+        if (extra?.markdown_id) boxIds.push(String(extra.markdown_id));
+      }
+      const cleanup = removeSource(scope, source);
+      const receipt = rights?.ledger.entry(rights.environment, {
+        source: id,
+        shared,
+        boxIds,
+        cleanup: confirm.cleanup,
+      });
+      return { item: null, safety: null, cleanup, index: false, receipt };
     }
     const data = z.record(z.string(), z.unknown()).parse(body);
     if (Object.keys(data).length === 0) throw new HTTPError(422, 'Choose something to correct.');
@@ -404,12 +424,18 @@ export async function changeHistory(
   if (changed.safety?.level === 'urgent')
     events.emit({ type: 'safety_alert', profileId: profile.id, safety: changed.safety });
   events.emit({ type: 'history_changed', profileId: profile.id });
+  let removal;
+  if (rights && changed.receipt) {
+    rights.ledger.active(rights.environment, changed.receipt, true);
+    removal = await rights.ledger.deliver(rights.environment, changed.receipt);
+  }
   const memoryStatus = changed.index ? await processMemory(scope, id) : 'off';
   return {
     item: changed.item,
     safety: changed.safety,
     removed: changed.item === null,
     cleanup: changed.cleanup,
+    removal,
     memoryStatus,
   };
 }

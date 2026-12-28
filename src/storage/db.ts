@@ -145,12 +145,12 @@ export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   try {
     db.exec(
-      'PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;',
+      'PRAGMA busy_timeout = 5000; PRAGMA secure_delete=ON; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;',
     );
     registerLocalDate(db);
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version > 7)
+      if (typeof version !== 'number' || version > 8)
         throw new Error('Unsupported database schema version');
       if (version === 0) db.exec(initialSchema);
       if (version < 2) db.exec(consentSchema);
@@ -173,7 +173,23 @@ export function openDatabase(path: string): DatabaseSync {
         PRIMARY KEY(profile_id,device_id)
       ) STRICT;
       `);
-      db.exec('PRAGMA user_version = 7');
+      if (version < 8)
+        db.exec(`
+      CREATE TABLE brief_sources (
+        profile_id TEXT NOT NULL,brief_id TEXT NOT NULL,source_id TEXT NOT NULL,
+        PRIMARY KEY(profile_id,brief_id,source_id),
+        FOREIGN KEY(profile_id,brief_id) REFERENCES brief_files(profile_id,source_id) ON DELETE CASCADE
+      ) STRICT;
+      CREATE TRIGGER track_brief_sources AFTER INSERT ON brief_files BEGIN
+        INSERT OR IGNORE INTO brief_sources SELECT NEW.profile_id,NEW.source_id,s.source_id FROM entry_sources s
+          WHERE s.profile_id=NEW.profile_id AND s.source_id!=NEW.source_id AND s.source_id NOT LIKE 'checkin-%' AND NOT EXISTS(
+            SELECT 1 FROM medical_records WHERE id=s.source_id AND record_kind='visit_brief');
+      END;
+      INSERT INTO brief_sources SELECT b.profile_id,b.source_id,s.source_id FROM brief_files b JOIN entry_sources s
+        ON b.profile_id=s.profile_id WHERE b.source_id!=s.source_id AND s.source_id NOT LIKE 'checkin-%' AND NOT EXISTS(
+          SELECT 1 FROM medical_records WHERE id=s.source_id AND record_kind='visit_brief');
+      `);
+      db.exec('PRAGMA user_version = 8');
     });
     return db;
   } catch (error) {

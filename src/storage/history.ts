@@ -158,6 +158,15 @@ export function retireRevision(
       "UPDATE write_receipts SET removed=1,fingerprint='' WHERE profile_id=? AND source_id=?",
     ).run(owner, id);
     db.prepare('DELETE FROM provider_jobs WHERE profile_id=? AND source_id=?').run(owner, id);
+    db.prepare(
+      `UPDATE brief_files SET pdf=NULL,outdated=1 WHERE profile_id=? AND source_id IN
+      (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,
+    ).run(owner, owner, id);
+    db.prepare(
+      `UPDATE medical_records SET extracted_text='A source was removed. Prepare a new brief.' WHERE profile_id=? AND id IN
+      (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,
+    ).run(owner, owner, id);
+    db.prepare('DELETE FROM brief_sources WHERE profile_id=? AND source_id=?').run(owner, id);
     db.prepare('UPDATE brief_files SET outdated=1 WHERE profile_id=? AND source_id!=?').run(
       owner,
       id,

@@ -59,7 +59,9 @@ function source(scope: JobContext, job: Job): Memory | null {
     return null;
   const row = db
     .prepare(
-      'SELECT * FROM entry_sources WHERE profile_id=? AND source_id=? AND revision=? AND removed_at IS NULL',
+      `SELECT s.* FROM entry_sources s JOIN provider_jobs j USING(profile_id,source_id,revision)
+       WHERE s.profile_id=? AND s.source_id=? AND s.revision=? AND s.removed_at IS NULL
+       AND j.destination='memory' AND j.status='sending'`,
     )
     .get(profile.id, job.source_id, job.revision);
   if (!row) return null;

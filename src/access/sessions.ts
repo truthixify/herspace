@@ -58,6 +58,8 @@ export interface ProviderTerms {
   version: number;
 }
 export interface PersonalGate {
+  active?: () => boolean;
+  withdrawn?: (purpose: string, id: number, at: string) => void;
   synthetic?: boolean;
   providers?: Partial<Record<'box' | 'llm' | 'pinecone' | 'deepgram' | 'workos', ProviderTerms>>;
   environment: string;
@@ -75,6 +77,7 @@ export class AccessRegistry {
     this.db = new DatabaseSync(path);
     this.db.exec(`
       PRAGMA busy_timeout=5000;
+      PRAGMA secure_delete=ON;
       PRAGMA foreign_keys=ON;
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS bindings (
@@ -249,7 +252,7 @@ export class AccessRegistry {
       if (!set.size && this.streams.get(d.id) === set) this.streams.delete(d.id);
     });
   }
-  private disconnect(id: string) {
+  disconnect(id: string) {
     for (const stream of this.streams.get(id) ?? []) stream.end();
     this.streams.delete(id);
   }

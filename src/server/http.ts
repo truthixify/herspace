@@ -58,6 +58,7 @@ export function sendError(response: ServerResponse, error: unknown) {
     403: 'forbidden',
     404: 'not_found',
     409: 'conflict',
+    410: 'expired',
     412: 'stale_revision',
     413: 'file_too_large',
     415: 'unsupported_format',

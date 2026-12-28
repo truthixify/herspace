@@ -51,6 +51,8 @@ HerSpace supports tracking, everyday comfort, and visit preparation. It does not
 
 The [history and report API](docs/spec.md#52-account-history-and-data-controls) supports dated corrections, removal and review of extracted values. A personal brief includes only reviewed results. Preview it locally before confirming a Box copy. Corrections mark older briefs out of date. Removing a report in HerSpace leaves the original under your control in Box and prevents it returning on sync.
 
+The [export and removal API](docs/access.md#export-and-removal) lets a paired owner download a one-time JSON or text copy, remove memory copies separately, or close the account. Keep the receipt ID to check remaining work after sign-out. The local rehearsal uses fictional providers and cannot verify external erasure or backup expiry.
+
 A check-in, movement, period, care action or reminder response carries a stable [event ID and capture time](docs/spec.md#53-repeat-safe-writes-and-schedule-reconciliation). Retrying the same request after a lost response recovers its original receipt. Local saves survive a failed optional memory transfer.
 
 A web check-in remains in memory when you close the sheet. Resume and retry it before reloading or leaving. Only an alert marker and an opaque acknowledgement ID are kept in tab storage when available. A failed voice request cannot assess the recording. See [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/).

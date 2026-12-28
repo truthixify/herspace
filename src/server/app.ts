@@ -190,6 +190,9 @@ export function createApp(options: Options) {
         body,
         req.headers['if-match'],
         req.method === 'DELETE',
+        gate && options.removalLedger
+          ? { environment: gate.environment, ledger: options.removalLedger }
+          : undefined,
       );
       return sendJson(res, { ...result, state: state(store.profiles.get(id)!, now) });
     }
@@ -416,10 +419,16 @@ export function createApp(options: Options) {
       }
     }
   }
+  const outstanding = new Set<Promise<void>>();
+  function track(work: Promise<void>) {
+    outstanding.add(work);
+    return work.finally(() => outstanding.delete(work));
+  }
   const handle = (req: IncomingMessage, res: ServerResponse) =>
-    consent.run(() => route(req, res)).catch((error) => sendError(res, error));
+    track(consent.run(() => route(req, res)).catch((error) => sendError(res, error)));
   const server = createServer(handle);
   const timer = setInterval(() => {
+    if (gate?.active && !gate.active()) return;
     const profiles = demo ? (['amara', 'nadia'] as const) : (['owner'] as const);
     for (const id of profiles) {
       tick(id);
@@ -431,9 +440,11 @@ export function createApp(options: Options) {
           )
           .get(id)
       ) {
-        void consent
-          .run(async () => drainMemory(await runtime.forProfile(id)))
-          .catch(() => consent.report('pinecone', false));
+        void track(
+          consent
+            .run(async () => drainMemory(await runtime.forProfile(id)))
+            .catch(() => consent.report('pinecone', false)),
+        );
       }
     }
   }, 60000);
@@ -441,10 +452,11 @@ export function createApp(options: Options) {
   async function close() {
     clearInterval(timer);
     for (const response of streams) response.end();
+    await Promise.allSettled(outstanding);
     if (server.listening)
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
   }
-  return { server, close, events, handle };
+  return { server, close, events, handle, removeMemory: runtime.removeMemory };
 }

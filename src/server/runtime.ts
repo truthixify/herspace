@@ -16,6 +16,7 @@ import { repositories } from '../storage/repositories.js';
 import { syncRecords } from '../vault/records.js';
 
 export interface Options {
+  removalLedger?: import('../access/removals.js').RemovalLedger;
   db: DatabaseSync;
   gate?: PersonalGate;
   config: Config;
@@ -85,5 +86,13 @@ export function createRuntime({ db, config, fetchImpl, gate, clock = () => new D
       throw error;
     }
   }
-  return { ...services, demo, forProfile, clock };
+  const removeMemory = (environment: string, ids: string[]) => {
+    if (!gate || gate.environment !== environment) throw new Error('Check the owner binding.');
+    return memory.removeAuthorizedSources(
+      new SpritesConnectorClient(config, db, fetchImpl),
+      environment,
+      ids,
+    );
+  };
+  return { ...services, demo, forProfile, clock, removeMemory };
 }

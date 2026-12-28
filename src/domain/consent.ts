@@ -182,6 +182,7 @@ export class ConsentLedger {
       : 0;
   }
   grant(purpose: Purpose): number {
+    if (this.gate?.active && !this.gate.active()) return 0;
     const current = this.current(purpose);
     const snapshot = this.operations.getStore();
     if (snapshot && snapshot.get(purpose) !== current) return 0;
@@ -276,17 +277,13 @@ export class ConsentLedger {
         return;
       const record = (target: Purpose, allow: boolean) => {
         const policy = this.disclosure(target);
-        this.db
+        const at = this.clock().toISOString();
+        const write = this.db
           .prepare(
             "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at) VALUES('owner',?,?,?,?,?)",
           )
-          .run(
-            target,
-            policy.version,
-            Number(allow),
-            policy.destination,
-            this.clock().toISOString(),
-          );
+          .run(target, policy.version, Number(allow), policy.destination, at);
+        if (!allow) this.gate?.withdrawn?.(target, Number(write.lastInsertRowid), at);
       };
       if (granted && purpose === 'box' && this.gate?.providers?.box?.account) {
         this.db
@@ -317,7 +314,9 @@ export class ConsentLedger {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO memory_sources SELECT 'owner',?,?,?,? FROM entry_sources
-       WHERE source_id=? AND profile_id='owner' AND revision=? AND removed_at IS NULL`,
+       WHERE source_id=? AND profile_id='owner' AND revision=? AND removed_at IS NULL
+       AND NOT EXISTS(SELECT 1 FROM provider_jobs j WHERE j.source_id=entry_sources.source_id
+         AND j.profile_id=entry_sources.profile_id AND j.revision=entry_sources.revision AND j.status='cancelled')`,
       )
       .run(
         source,

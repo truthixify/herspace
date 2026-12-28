@@ -151,6 +151,75 @@ export class PineconeMemoryClient {
       Number(memory.metadata.revision ?? 1),
     );
   }
+  async removeAuthorizedSources(
+    gateway: SpritesConnectorClient,
+    environment: string,
+    ids: string[],
+  ) {
+    if (
+      this.ownerNamespace !== environment ||
+      gateway.config !== this.gateway.config ||
+      !ids.length
+    )
+      throw new Error('Check the cleanup binding.');
+    const namespace = namespaceFor(environment);
+    const entries = this.local.get(namespace);
+    const headers = {
+      'X-Pinecone-Api-Version': this.useVectors ? '2025-10' : '2026-10',
+      'Content-Type': 'application/json',
+    };
+    const prefix =
+      this.prefix + (this.useVectors ? '/vectors' : '/namespaces/' + namespace + '/documents');
+    for (let start = 0; start < ids.length; start += 50) {
+      const batch = ids.slice(start, start + 50);
+      const response = requireSuccess(
+        'pinecone',
+        await gateway.request({
+          provider: 'pinecone',
+          method: 'POST',
+          path: prefix + '/delete',
+          headers,
+          body: JSON.stringify(this.useVectors ? { namespace, ids: batch } : { ids: batch }),
+          preview: () => {
+            for (const id of batch) entries?.delete(id);
+            return Response.json({});
+          },
+        }),
+      );
+      await response.body?.cancel();
+      const query = new URLSearchParams({ namespace });
+      for (const id of batch) query.append('ids', id);
+      const check = requireSuccess(
+        'pinecone',
+        await gateway.request({
+          provider: 'pinecone',
+          method: this.useVectors ? 'GET' : 'POST',
+          headers,
+          path: prefix + '/fetch' + (this.useVectors ? '?' + query : ''),
+          body: this.useVectors
+            ? undefined
+            : JSON.stringify({ ids: batch, include_fields: ['revision'] }),
+          preview: () => {
+            const remaining = Object.fromEntries(
+              batch.filter((id) => entries?.has(id)).map((id) => [id, {}]),
+            );
+            return Response.json({ namespace, documents: remaining, vectors: remaining });
+          },
+        }),
+      );
+      const result = z
+        .object({
+          namespace: z.literal(namespace).optional(),
+          documents: z.record(z.string(), z.unknown()).optional(),
+          vectors: z.record(z.string(), z.unknown()).optional(),
+        })
+        .parse(await check.json());
+      const remaining = this.useVectors ? result.vectors : result.documents;
+      if (!remaining || batch.some((id) => Object.hasOwn(remaining, id))) return 'blocked' as const;
+    }
+    return gateway.preview ? ('simulated-removed' as const) : ('verified-removed' as const);
+  }
+
   async hasRevision(profileId: string, id: string, revision: number) {
     this.gateway.consent?.require('memory');
     const namespace = namespaceFor(this.ownerNamespace ?? profileId);
