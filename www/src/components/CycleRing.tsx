@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Droplet, Sprout, Sun, Moon } from 'lucide-react';
+import { Droplet, Sprout, Sun, Moon, CalendarDays, Leaf } from 'lucide-react';
 import type { State } from '../api';
 import { useCalmMotion, TIMING, GENTLE_EASE } from '../motion';
 
@@ -32,7 +32,13 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
     ? ['var(--accent-sage)', 'var(--accent-sage)', 'var(--accent-sage)']
     : colors;
   const angle = ((Math.min(current, total) - 0.5) * 360) / total;
-  const Icon = pregnancy ? Sprout : icons[phase];
+  const Icon = pregnancy
+    ? Sprout
+    : cycle
+      ? icons[phase]
+      : data.trackingStatus === 'cycle'
+        ? CalendarDays
+        : Leaf;
   const label = pregnancy ? 'Week ' + current : 'Day ' + current;
   const caption = pregnancy
     ? `Day ${pregnancy.remainderDays} · Trimester ${pregnancy.trimester}`
@@ -66,63 +72,79 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
     <button className={pregnancy ? 'cycle-ring prenatal' : 'cycle-ring'} onClick={open}>
       <svg aria-hidden="true" viewBox="0 0 260 260" fill="none">
         <circle cx="130" cy="130" r="96" fill="var(--surface)" fillOpacity=".68" />
-        <AnimatePresence initial={false}>
-          <motion.g
-            key={total}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={fade}
-          >
-            {Array.from({ length: total }, (_, i) => {
-              const deg = ((i + 0.5) * 360) / total;
-              const start = point(deg, 121);
-              const finish = point(deg, i % 7 ? 125 : 129);
-              return (
-                <line
-                  key={i}
-                  x1={start.x}
-                  y1={start.y}
-                  x2={finish.x}
-                  y2={finish.y}
-                  stroke="var(--ink-muted)"
-                  strokeWidth={i % 7 ? 1 : 1.4}
-                  opacity=".86"
-                />
-              );
-            })}
-          </motion.g>
-        </AnimatePresence>
-        <AnimatePresence initial={false}>
-          <motion.g
-            key={pregnancy ? 'pregnancy' : 'cycle'}
-            initial={reduced ? false : { scale: 0.96, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 1.035, opacity: 0 }}
-            transition={spring}
-          >
-            {bounds.slice(1).map((limit, i) => {
-              const span = limit - bounds[i]!;
-              if (span <= 0) return null;
-              const gap = Math.min(4.8, (span * 120) / total);
-              const a = point((bounds[i]! * 360) / total + gap, 107);
-              const b = point((limit * 360) / total - gap, 107);
-              const d = `M ${a.x} ${a.y} A 107 107 0 ${(span * 360) / total - gap * 2 > 180 ? 1 : 0} 1 ${b.x} ${b.y}`;
-              return (
-                <motion.path
-                  key={i}
-                  d={d}
-                  stroke={cycle || pregnancy ? palette[i] : 'var(--border-strong)'}
-                  strokeLinecap="round"
-                  strokeWidth={i === active ? 13 : 10}
-                  initial={false}
-                  animate={{ opacity: active === i ? 1 : pregnancy ? 0.76 + i * 0.06 : 0.89 }}
-                  transition={fade}
-                />
-              );
-            })}
-          </motion.g>
-        </AnimatePresence>
+        {!cycle && !pregnancy ? (
+          <g stroke="var(--outline)">
+            <circle cx="130" cy="130" r="107" strokeWidth="2.5" />
+            <circle
+              cx="130"
+              cy="130"
+              r="119"
+              strokeDasharray="1 9"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          </g>
+        ) : (
+          <>
+            <AnimatePresence initial={false}>
+              <motion.g
+                key={total}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={fade}
+              >
+                {Array.from({ length: total }, (_, i) => {
+                  const deg = ((i + 0.5) * 360) / total;
+                  const start = point(deg, 121);
+                  const finish = point(deg, i % 7 ? 125 : 129);
+                  return (
+                    <line
+                      key={i}
+                      x1={start.x}
+                      y1={start.y}
+                      x2={finish.x}
+                      y2={finish.y}
+                      stroke="var(--ink-muted)"
+                      strokeWidth={i % 7 ? 1 : 1.4}
+                      opacity=".86"
+                    />
+                  );
+                })}
+              </motion.g>
+            </AnimatePresence>
+            <AnimatePresence initial={false}>
+              <motion.g
+                key={pregnancy ? 'pregnancy' : 'cycle'}
+                initial={reduced ? false : { scale: 0.96, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 1.035, opacity: 0 }}
+                transition={spring}
+              >
+                {bounds.slice(1).map((limit, i) => {
+                  const span = limit - bounds[i]!;
+                  if (span <= 0) return null;
+                  const gap = Math.min(4.8, (span * 120) / total);
+                  const a = point((bounds[i]! * 360) / total + gap, 107);
+                  const b = point((limit * 360) / total - gap, 107);
+                  const d = `M ${a.x} ${a.y} A 107 107 0 ${(span * 360) / total - gap * 2 > 180 ? 1 : 0} 1 ${b.x} ${b.y}`;
+                  return (
+                    <motion.path
+                      key={i}
+                      d={d}
+                      stroke={palette[i]}
+                      strokeLinecap="round"
+                      strokeWidth={i === active ? 13 : 10}
+                      initial={false}
+                      animate={{ opacity: active === i ? 1 : pregnancy ? 0.76 + i * 0.06 : 0.89 }}
+                      transition={fade}
+                    />
+                  );
+                })}
+              </motion.g>
+            </AnimatePresence>
+          </>
+        )}
         {(cycle || pregnancy) && (
           <motion.g
             className="ring-marker"
@@ -157,8 +179,10 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
         >
           <Icon
             size={23}
-            color={palette[active]}
-            fill={phase === 'menstrual' && !pregnancy ? 'var(--accent-primary-soft)' : 'none'}
+            color={cycle || pregnancy ? palette[active] : 'var(--accent-sage)'}
+            fill={
+              cycle && phase === 'menstrual' && !pregnancy ? 'var(--accent-primary-soft)' : 'none'
+            }
           />
           {(cycle || pregnancy) && <span className="ring-number">{label}</span>}
           <span className="ring-phase">{caption}</span>

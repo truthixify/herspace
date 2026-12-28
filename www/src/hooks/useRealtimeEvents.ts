@@ -1,6 +1,6 @@
 import { readSetting } from '../storage';
 import { useEffect, useState, useRef } from 'react';
-import type { CareEvent, Reminder } from '../api';
+import { useApi, type CareEvent, type Reminder } from '../api';
 import { TIMING } from '../motion';
 
 function notificationKey(profileId: string) {
@@ -19,6 +19,8 @@ export function useRealtimeEvents(
   refresh: () => Promise<void>,
   pauseReminders: boolean,
 ) {
+  const api = useApi();
+  const preference = api.owner?.deviceId ?? profileId;
   const paused = useRef(pauseReminders);
   useEffect(() => {
     paused.current = pauseReminders;
@@ -29,37 +31,35 @@ export function useRealtimeEvents(
   const [notifications, setNotifications] = useState(false);
   const [message, setMessage] = useState('');
   useEffect(() => {
-    if (!profileId) return;
-    setNotifications(enabled(profileId));
+    if (!profileId || !preference) return;
+    setNotifications(enabled(preference));
     setReminder(undefined);
     setMessage('');
-    let source: EventSource;
+    let disconnect: () => void;
     let retry: number | undefined;
     let delay = 1000;
     let stopped = false;
     let reconnecting = false;
     function connect() {
-      source = new EventSource('/api/events?schedule=1');
-      source.onopen = () => {
+      const opened = () => {
         if (stopped) return;
         setConnected(true);
         delay = 1000;
         if (reconnecting) void refresh();
       };
-      source.onerror = () => {
-        source.close();
+      const interrupted = () => {
+        disconnect();
         if (stopped) return;
         setConnected(false);
         reconnecting = true;
         retry = window.setTimeout(connect, delay);
         delay = Math.min(30000, delay * 2);
       };
-      const receive = (event: MessageEvent<string>) => {
-        const data: CareEvent = JSON.parse(event.data);
+      const receive = (data: CareEvent) => {
         if (stopped || data.profileId !== profileId) return;
         if (data.type === 'reminder_due' && !paused.current) {
           setReminder(data.reminder);
-          if (document.hidden && enabled(data.profileId)) {
+          if (document.hidden && enabled(preference!)) {
             try {
               new Notification('HerSpace', {
                 body: 'You have a reminder.',
@@ -86,7 +86,47 @@ export function useRealtimeEvents(
         'brief_ready',
         'vault_synced',
       ];
-      for (const name of events) source.addEventListener(name, receive);
+      if (api.owner) {
+        const controller = new AbortController();
+        disconnect = () => controller.abort();
+        async function listen() {
+          const response = await api.raw(
+            'events?schedule=1',
+            undefined,
+            'GET',
+            {},
+            controller.signal,
+          );
+          if (
+            !response.body ||
+            !response.headers.get('content-type')?.startsWith('text/event-stream')
+          )
+            throw new Error('Reconnecting…');
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          opened();
+          let tail = '';
+          while (!stopped) {
+            const { value, done } = await reader.read();
+            if (done) return;
+            const parts = (tail + value).split('\n\n');
+            tail = parts.pop()!;
+            for (const frame of parts) {
+              const raw = frame.split('\n').find((line) => line.startsWith('data: '));
+              if (raw) receive(JSON.parse(raw.slice(6)));
+            }
+          }
+        }
+        void listen().then(interrupted, interrupted);
+      } else {
+        const source = new EventSource('/api/events?schedule=1');
+        disconnect = () => source.close();
+        source.onopen = opened;
+        source.onerror = interrupted;
+        for (const name of events)
+          source.addEventListener(name, (event: MessageEvent<string>) =>
+            receive(JSON.parse(event.data)),
+          );
+      }
     }
     connect();
     const resume = () => {
@@ -96,13 +136,13 @@ export function useRealtimeEvents(
     window.addEventListener('online', resume);
     return () => {
       stopped = true;
-      source.close();
+      disconnect();
       clearTimeout(retry);
       setConnected(false);
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('online', resume);
     };
-  }, [profileId, refresh]);
+  }, [api, profileId, preference, refresh]);
 
   useEffect(() => {
     if (!reminder && !message) return;
@@ -114,13 +154,13 @@ export function useRealtimeEvents(
   }, [reminder, message]);
 
   async function toggleNotifications() {
-    if (!profileId) return;
+    if (!preference) return;
     try {
       const next =
         !notifications &&
         'Notification' in window &&
         (await Notification.requestPermission()) === 'granted';
-      localStorage.setItem(notificationKey(profileId), next ? 'on' : 'off');
+      localStorage.setItem(notificationKey(preference), next ? 'on' : 'off');
       setNotifications(next);
       setMessage(
         next

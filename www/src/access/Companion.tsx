@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, Moon, Sun } from 'lucide-react';
-import { api, errorMessage } from '../api';
-import { Mark, Garden } from '../components/Botanical';
+import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from 'react';
+import { ArrowRight, Moon, Sun, LockKeyhole, Flower2 } from 'lucide-react';
+import { api, clientFor, Requests, errorMessage, type State, type PairedDevice } from '../api';
+import { FirstUse } from './FirstUse';
+import { IdentityForm } from './Identity';
+import { Mark, Garden, Sprig, Blossom } from '../components/Botanical';
 import { AppShell } from '../components/AppShell';
 import { HelpButton } from '../components/Sheet';
 import { useTheme } from '../hooks/useTheme';
@@ -9,53 +11,15 @@ import { readSetting, saveSetting } from '../storage';
 import { GuidedSample } from './GuidedSample';
 import './access.css';
 
-export type Session = {
+type Session = {
   surface: 'development' | 'managed' | 'sample';
   synthetic: boolean;
   sample?: boolean;
-  authenticated: boolean;
-  scope?: string;
-  deviceId?: string;
-};
-export default function Companion() {
+} & ({ authenticated: false } | ({ authenticated: true } & PairedDevice));
+type Route = 'start' | 'reconnect' | 'sample' | 'welcome';
+
+function Frame({ children }: { children: ReactNode }) {
   const { dark, setDark } = useTheme();
-  const [session, update] = useState<Session>();
-  const [sample, explore] = useState(false);
-  const [failure, report] = useState('');
-  async function refresh() {
-    report('');
-    try {
-      const session = await api<Session>('session');
-      update(session);
-      explore(
-        !!session.sample ||
-          (session.surface === 'development' && readSetting('herspace-example', true) === 'open'),
-      );
-    } catch (error) {
-      report(errorMessage(error));
-    }
-  }
-  useEffect(() => {
-    document.title = 'HerSpace · Welcome';
-    void refresh();
-  }, []);
-  const development = session?.surface === 'development';
-  if (development && sample) return <AppShell />;
-  function choose() {
-    if (development) saveSetting('herspace-example', 'open', true);
-    explore(true);
-  }
-  async function logout() {
-    try {
-      await api('session/logout', {}, 'POST', {
-        'X-HerSpace-Request': '1',
-        'X-HerSpace-Scope': session?.scope ?? '',
-      });
-      await refresh();
-    } catch (error) {
-      report(errorMessage(error));
-    }
-  }
   return (
     <div className="access-wrap">
       <Garden />
@@ -76,56 +40,299 @@ export default function Companion() {
             </button>
           </div>
         </header>
-        <main className="access-content">
-          {failure && (
-            <div className="error-note" role="alert">
-              {failure}
-              <button className="text-btn" onClick={refresh}>
-                Try again
-              </button>
-            </div>
-          )}
-          {session ? (
-            session.authenticated ? (
-              <>
-                <h1>Paired device</h1>
-                <p>Sign out of this paired test account before trying an isolated sample.</p>
-                <button className="secondary" onClick={logout}>
-                  Sign out
-                </button>
-              </>
-            ) : sample ? (
-              <GuidedSample
-                resume={!!session.sample}
-                onExit={() => {
-                  explore(false);
-                  void refresh();
-                }}
-              />
-            ) : (
-              <>
-                <span className="eyebrow">Local preview</span>
-                <h1>
-                  Make a little space <i>for yourself.</i>
-                </h1>
-                <p>
-                  {development
-                    ? 'Meet Amara and Nadia in an editable example. Entries can persist on this computer. Use fictional information only.'
-                    : 'Explore a prepared example with fictional records. Your actions won’t carry over to a personal account.'}
-                </p>
-                <button className="primary" onClick={choose}>
-                  Explore a sample <ArrowRight size={18} />
-                </button>
-                <a href="/privacy" className="text-btn">
-                  How privacy works
-                </a>
-              </>
-            )
-          ) : (
-            !failure && <p role="status">Checking this device…</p>
-          )}
-        </main>
+        <main className="access-content">{children}</main>
       </div>
     </div>
+  );
+}
+
+function Private({
+  device,
+  recover,
+  leave,
+}: {
+  device: PairedDevice;
+  recover: boolean;
+  leave: (notice: string) => void;
+}) {
+  const [first, ready] = useState<State>();
+  const [error, report] = useState('');
+  const [expires, expireAt] = useState(device.expiresAt);
+  const ending = useRef(false);
+  const clear = useCallback(
+    (notice: string) => {
+      saveSetting('herspace-notice-' + device.deviceId, null, true);
+      saveSetting('herspace-reminders-' + device.deviceId, null);
+      leave(notice);
+    },
+    [device.deviceId, leave],
+  );
+  const client = useMemo(() => {
+    const next = clientFor(device, () => {
+      if (ending.current) return;
+      next.close();
+      clear('This device is no longer connected. Verify again to return to your space.');
+    });
+    return next;
+  }, [device, clear]);
+  const load = useCallback(async () => {
+    report('');
+    try {
+      const state = await client<State>('state');
+      if (state.demo || state.profile.id !== 'owner')
+        throw new Error('The private destination could not be confirmed.');
+      ready(state);
+    } catch (e) {
+      report(errorMessage(e));
+    }
+  }, [client]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  useEffect(() => {
+    let active = true;
+    let timer: number;
+    function schedule() {
+      const remaining = Date.parse(expires) - Date.now();
+      if (remaining <= 0) {
+        if (!ending.current) {
+          client.close();
+          clear('This session expired. Verify again to continue.');
+        }
+        return;
+      }
+      timer = window.setTimeout(
+        async () => {
+          if (!active || ending.current) return;
+          try {
+            const renewed = await client<PairedDevice>('session/refresh', {});
+            if (!active) return;
+            expireAt(renewed.expiresAt);
+            if (renewed.expiresAt === expires)
+              timer = window.setTimeout(schedule, Math.max(0, Date.parse(expires) - Date.now()));
+          } catch {
+            if (active)
+              timer = window.setTimeout(
+                schedule,
+                Math.max(0, Math.min(60000, Date.parse(expires) - Date.now())),
+              );
+          }
+        },
+        Math.max(0, remaining - 300000),
+      );
+    }
+    schedule();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [client, clear, expires]);
+  async function signOut() {
+    ending.current = true;
+    try {
+      await client('session/logout', {});
+      client.close();
+      clear('Signed out on this device.');
+    } catch (e) {
+      ending.current = false;
+      if (e instanceof Error && 'status' in e && e.status === 401) {
+        client.close();
+        clear('Signed out on this device.');
+        return;
+      }
+      throw e;
+    }
+  }
+  return (
+    <Requests.Provider value={client}>
+      {first ? (
+        first.setup ? (
+          <AppShell initial={first} showDevices={recover} signOut={signOut} />
+        ) : (
+          <Frame>
+            <FirstUse done={ready} signOut={signOut} />
+          </Frame>
+        )
+      ) : (
+        <Frame>
+          {error ? (
+            <>
+              <h1>Can’t open your space</h1>
+              <p role="alert">{error}</p>
+              <button className="primary" onClick={load}>
+                Try again
+              </button>
+              <button
+                className="text-btn"
+                onClick={() => signOut().catch((e) => report(errorMessage(e)))}
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <p role="status">Opening your space…</p>
+          )}
+        </Frame>
+      )}
+    </Requests.Provider>
+  );
+}
+
+export default function Companion() {
+  const [session, update] = useState<Session>();
+  const [screen, go] = useState<Route>('welcome');
+  const [failure, report] = useState('');
+  const [notice, say] = useState('');
+  const [device, enter] = useState<PairedDevice>();
+  const request = useRef(0);
+  const ended = useRef(false);
+  const refresh = useCallback(async () => {
+    const id = ++request.current;
+    report('');
+    try {
+      const session = await api<Session>('session');
+      if (id !== request.current) return;
+      if (session.authenticated) {
+        if (ended.current) {
+          ended.current = false;
+          throw new Error(
+            'The account on this device changed. Continue only if you are using your own browser.',
+          );
+        }
+        if (!session.scope || !session.deviceId || !Number.isFinite(Date.parse(session.expiresAt)))
+          throw new Error('Please verify this device again.');
+        enter(session);
+        return;
+      }
+      ended.current = false;
+      update(session);
+      go(
+        session.sample ||
+          (session.surface === 'development' && readSetting('herspace-example', true) === 'open')
+          ? 'sample'
+          : 'welcome',
+      );
+    } catch (error) {
+      if (id === request.current) report(errorMessage(error));
+    }
+  }, []);
+  const leave = useCallback(
+    (notice: string) => {
+      ended.current = true;
+      enter(undefined);
+      say(notice);
+      go('welcome');
+      update(undefined);
+      void refresh();
+    },
+    [refresh],
+  );
+  useEffect(() => {
+    document.title = 'HerSpace · Welcome';
+    void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    if (!device) {
+      document.title = 'HerSpace · Welcome';
+      window.scrollTo(0, 0);
+    }
+  }, [screen, device]);
+  if (device) return <Private device={device} recover={screen === 'reconnect'} leave={leave} />;
+  const development = session?.surface === 'development';
+  const managed = session?.surface === 'managed' && session.synthetic;
+  if (development && screen === 'sample') return <AppShell />;
+  function choose() {
+    say('');
+    if (development) saveSetting('herspace-example', 'open', true);
+    go('sample');
+  }
+  const home = () => {
+    say('');
+    go('welcome');
+    void refresh();
+  };
+  return (
+    <Frame>
+      {failure ? (
+        <>
+          <h1>Can’t reach HerSpace</h1>
+          <p role="alert">{failure}</p>
+          <button className="primary" onClick={refresh}>
+            Try again
+          </button>
+        </>
+      ) : !session ? (
+        <p role="status">Checking this device…</p>
+      ) : screen === 'sample' ? (
+        <GuidedSample resume={!!session.sample} onExit={home} />
+      ) : screen === 'start' || screen === 'reconnect' ? (
+        <IdentityForm
+          reconnect={screen === 'reconnect'}
+          enter={enter}
+          back={home}
+          sample={choose}
+        />
+      ) : (
+        <>
+          {notice && (
+            <div role="status" className="access-note">
+              {notice}
+            </div>
+          )}
+          <div className="access-sprig">
+            <Blossom />
+            <Sprig />
+          </div>
+          <span className="eyebrow">Local preview · Fictional data</span>
+          <h1>
+            Make a little space <i>for yourself.</i>
+          </h1>
+          <p>
+            {development
+              ? 'Meet Amara and Nadia in an editable example. Entries can persist on this computer. Use fictional information only.'
+              : managed
+                ? 'Track how you feel today and find what helped last time. Each test account has its own history on this computer. Optional sharing starts off.'
+                : 'Explore prepared examples with fictional records. Nothing carries into an account.'}
+          </p>
+          <div className="access-actions">
+            {managed && (
+              <>
+                <button className="primary" onClick={() => go('start')}>
+                  <LockKeyhole size={18} />
+                  Start privately <ArrowRight size={17} />
+                </button>
+                <button className="secondary" onClick={() => go('reconnect')}>
+                  Reconnect my account
+                </button>
+              </>
+            )}
+            <button className={managed ? 'text-btn' : 'primary'} onClick={choose}>
+              <Flower2 size={17} />
+              Explore a sample
+            </button>
+          </div>
+          {managed && (
+            <div className="preview-policy">
+              <p>
+                Free while this local service runs. Only use fictional details. Test accounts can
+                persist after shutdown. Sign out or close yours in Account &amp; privacy.
+              </p>
+              <details>
+                <summary>Cost, availability and help</summary>
+                <p>
+                  Personal enrollment is closed. The planned pilot is operator-funded within
+                  capacity. Dates and support contacts must be published before enrollment. No
+                  billing starts here. For preview help, share only an error reference with the
+                  person who set this up.
+                </p>
+              </details>
+            </div>
+          )}
+          <a href="/privacy" className="text-btn">
+            How privacy works
+          </a>
+        </>
+      )}
+    </Frame>
   );
 }

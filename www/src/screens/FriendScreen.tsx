@@ -16,7 +16,7 @@ import {
 
 import { previewSilence } from '../../../src/domain/preview-audio';
 import {
-  api,
+  useApi,
   errorMessage,
   shortDate,
   type Activity,
@@ -76,6 +76,7 @@ function Sources({
 }
 
 export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Props) {
+  const api = useApi();
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ message: string; previous?: string }>();
@@ -86,7 +87,9 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   const thread = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const preview = data.mode === 'preview';
+  const preview = data.demo && data.mode === 'preview';
+  const voiceAvailable =
+    data.demo || data.consents.some((row) => row.purpose === 'voice' && row.enabled);
   const voiceEnabled = !!data.profile.voice_enabled;
   const sample = data.pregnancy
     ? 'My hips ache. What helped me last time?'
@@ -225,15 +228,17 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
       <div className="section-head friend-head">
         <h1>Friend</h1>
         {!empty && <VoiceOrb analyser={voice.analyser} speaking={speaking} />}
-        <button
-          className="icon-btn"
-          aria-label={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
-          title={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
-          onClick={toggleVoice}
-          disabled={busy || recording}
-        >
-          {voiceEnabled ? <Volume2 size={21} /> : <VolumeX size={21} />}
-        </button>
+        {voiceAvailable && (
+          <button
+            className="icon-btn"
+            aria-label={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
+            title={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
+            onClick={toggleVoice}
+            disabled={busy || recording}
+          >
+            {voiceEnabled ? <Volume2 size={21} /> : <VolumeX size={21} />}
+          </button>
+        )}
       </div>
       <div
         className="thread"
@@ -255,7 +260,11 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
                 </>
               )}
             </h2>
-            <p>Talk or type, at your own pace.</p>
+            <p>
+              {voiceAvailable
+                ? 'Talk or type, at your own pace.'
+                : 'Type at your own pace. Voice is off.'}
+            </p>
             <button
               className="prompt"
               disabled={busy || recording}
@@ -362,30 +371,32 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             <span>Sample transcript &amp; silent audio</span>
           </div>
         )}
-        <div className="voice-controls">
-          <button
-            type="button"
-            className="primary record"
-            {...(alert
-              ? { onClick: () => setError('Read the urgent guidance before recording.') }
-              : voice.controls)}
-            aria-pressed={recording}
-            disabled={busy}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            {recording ? <Square size={18} /> : <Mic size={20} />}
-            {listening
-              ? 'Stop & send'
-              : recording
-                ? 'Waiting for mic…'
-                : 'Hold to talk or tap to record'}
-          </button>
-          {recording && (
-            <button type="button" className="text-btn" onClick={voice.cancel}>
-              Cancel
+        {voiceAvailable && (
+          <div className="voice-controls">
+            <button
+              type="button"
+              className="primary record"
+              {...(alert
+                ? { onClick: () => setError('Read the urgent guidance before recording.') }
+                : voice.controls)}
+              aria-pressed={recording}
+              disabled={busy}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              {recording ? <Square size={18} /> : <Mic size={20} />}
+              {listening
+                ? 'Stop & send'
+                : recording
+                  ? 'Waiting for mic…'
+                  : 'Hold to talk or tap to record'}
             </button>
-          )}
-        </div>
+            {recording && (
+              <button type="button" className="text-btn" onClick={voice.cancel}>
+                Cancel
+              </button>
+            )}
+          </div>
+        )}
         <form onSubmit={submit} className="composer">
           <input
             aria-label="Your message"

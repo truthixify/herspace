@@ -228,6 +228,11 @@ export function createLocalAccess(options: Options) {
     }
     if (key === 'POST /api/account/start' || key === 'GET /api/account/status') {
       const subject = await verified(req);
+      if (active && registry.lookup(subject)?.environment !== active.environment)
+        throw new HTTPError(
+          409,
+          'A different account is already open in this browser. Sign out first.',
+        );
       if (req.method === 'POST') {
         const { reconnect } = z
           .strictObject({ reconnect: z.boolean().optional() })
@@ -299,6 +304,8 @@ export function createLocalAccess(options: Options) {
     }
     if (!active) throw requireIdentity();
     const device = active;
+    if (req.headers['x-herspace-device'] && req.headers['x-herspace-device'] !== device.id)
+      throw new HTTPError(401, 'This device session changed. Reopen the app.');
     if (
       (req.method !== 'GET' || req.headers['x-herspace-scope']) &&
       req.headers['x-herspace-scope'] !== device.environment

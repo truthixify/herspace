@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { ChevronRight, FileText, FolderLock, RefreshCw, Settings2, Upload } from 'lucide-react';
-import { api, errorMessage, shortDate, type State } from '../api';
+import { useApi, errorMessage, shortDate, type State } from '../api';
 import { ModeSettings, ProfileSettings } from '../components/ProfileSettings';
 import { Biomarkers, RecordViewer, type Brief, type VaultRecord } from '../components/RecordViewer';
 import '../styles/vault.css';
@@ -11,6 +11,7 @@ interface Props {
   choose: (id: string) => void;
 }
 export function VaultScreen({ data, refresh, choose }: Props) {
+  const api = useApi();
   const [preferences, setPreferences] = useState(false);
   const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
   const [result, setResult] = useState('');
@@ -19,6 +20,7 @@ export function VaultScreen({ data, refresh, choose }: Props) {
   const [brief, setBrief] = useState<Brief>();
   const picker = useRef<HTMLInputElement>(null);
   const preview = data.mode === 'preview';
+  const canSync = data.demo || data.consents.some((row) => row.purpose === 'box' && row.enabled);
   const files = data.records.filter((record) => record.record_kind !== 'visit_brief');
   const briefs = data.records.filter((record) => record.record_kind === 'visit_brief');
   async function process(action: NonNullable<typeof pending>, file?: File) {
@@ -113,7 +115,7 @@ export function VaultScreen({ data, refresh, choose }: Props) {
           <Settings2 size={21} />
         </button>
       </div>
-      <ModeSettings data={data} refresh={refresh} />
+      {data.demo && <ModeSettings data={data} refresh={refresh} />}
       <section className="vault-actions">
         <div className="section-head">
           <h2>
@@ -124,28 +126,32 @@ export function VaultScreen({ data, refresh, choose }: Props) {
         <p className="muted">
           {preview ? 'Local preview. Use sample files only.' : 'Your private records in Box.'}
         </p>
-        <div className="action-pair">
-          <button className="secondary" disabled={!!pending} onClick={() => process('sync')}>
-            <RefreshCw size={17} />
-            {pending === 'sync' ? 'Syncing…' : 'Sync from Box'}
-          </button>
-          <button
-            className="secondary"
-            disabled={!!pending}
-            onClick={() => picker.current?.click()}
-          >
-            <Upload size={17} />
-            {pending === 'upload' ? 'Uploading…' : 'Upload Lab PDF'}
-          </button>
-          <input
-            aria-label="Choose a lab report"
-            ref={picker}
-            type="file"
-            accept=".pdf,.md,.txt"
-            hidden
-            onChange={upload}
-          />
-        </div>
+        {canSync ? (
+          <div className="action-pair">
+            <button className="secondary" disabled={!!pending} onClick={() => process('sync')}>
+              <RefreshCw size={17} />
+              {pending === 'sync' ? 'Syncing…' : 'Sync from Box'}
+            </button>
+            <button
+              className="secondary"
+              disabled={!!pending}
+              onClick={() => picker.current?.click()}
+            >
+              <Upload size={17} />
+              {pending === 'upload' ? 'Uploading…' : 'Upload Lab PDF'}
+            </button>
+            <input
+              aria-label="Choose a lab report"
+              ref={picker}
+              type="file"
+              accept=".pdf,.md,.txt"
+              hidden
+              onChange={upload}
+            />
+          </div>
+        ) : (
+          <p>File sharing is off. You can still prepare a visit brief here.</p>
+        )}
         <button className="primary" disabled={!!pending} onClick={() => process('brief')}>
           <FileText size={18} />
           {pending === 'brief' ? 'Preparing your brief…' : 'Generate Next OB-GYN Visit Brief'}

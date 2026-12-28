@@ -1,8 +1,10 @@
+import { Account } from '../access/Account';
 import { Writes } from '../hooks/useWrite';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowUpRight,
+  CircleUserRound,
   Bell,
   BellRing,
   X,
@@ -18,7 +20,7 @@ import {
   SunMedium,
   Leaf,
 } from 'lucide-react';
-import { api, errorMessage, type State, type Tab, type Activity } from '../api';
+import { useApi, errorMessage, type State, type Tab, type Activity } from '../api';
 import { useRealtimeEvents } from '../hooks/useRealtimeEvents';
 import { useCalmMotion } from '../motion';
 import { TodayScreen } from '../screens/TodayScreen';
@@ -39,8 +41,15 @@ const personas = [
   { id: 'nadia', name: 'Nadia', detail: 'Pregnancy · Week 18', icon: Leaf },
 ];
 
-export function AppShell() {
-  const [data, setData] = useState<State>();
+interface Props {
+  initial?: State;
+  showDevices?: boolean;
+  signOut?: () => Promise<void>;
+}
+export function AppShell({ initial, showDevices = false, signOut }: Props) {
+  const api = useApi();
+  const [data, setData] = useState<State | undefined>(initial);
+  const [account, showAccount] = useState(showDevices);
   const outstanding = useMemo(
     () => new Map<string, import('../../../src/server/receipts').Capture>(),
     [data?.profile.id],
@@ -71,10 +80,10 @@ export function AppShell() {
     } catch (e) {
       if (ticket === sequence.current) setError(errorMessage(e));
     }
-  }, []);
+  }, [api]);
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!initial) void refresh();
+  }, [refresh, initial]);
   const { message: active, acknowledge, warn } = useSafetyNotice(data);
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
@@ -166,14 +175,25 @@ export function AppShell() {
               >
                 {dark ? <Sun size={20} /> : <Moon size={20} />}
               </button>
-              <button
-                className="icon-btn"
-                title="Inspect Sprite"
-                aria-label="Inspect Sprite"
-                onClick={inspect}
-              >
-                <ShieldCheck size={21} />
-              </button>
+              {api.owner ? (
+                <button
+                  aria-label="Account & privacy"
+                  title="Account & privacy"
+                  className="icon-btn"
+                  onClick={() => showAccount(true)}
+                >
+                  <CircleUserRound size={22} />
+                </button>
+              ) : (
+                <button
+                  className="icon-btn"
+                  title="Inspect Sprite"
+                  aria-label="Inspect Sprite"
+                  onClick={inspect}
+                >
+                  <ShieldCheck size={21} />
+                </button>
+              )}
             </div>
           </header>
           <Writes.Provider value={outstanding}>
@@ -194,6 +214,7 @@ export function AppShell() {
                   {tab === 'Today' && (
                     <TodayScreen
                       data={data}
+                      connected={feed.connected}
                       refresh={refresh}
                       alert={alert}
                       checkIn={() => setChecking(true)}
@@ -375,19 +396,38 @@ export function AppShell() {
                 </button>
               )}
             </section>
-            <button className="inspect-link" onClick={inspect}>
-              <ShieldCheck size={22} />
-              <span>
-                Inspect Sprite
-                <small>
-                  {data.mode === 'preview' ? 'Local Preview Connectors' : 'Live Fly Sprite'}
-                </small>
-              </span>
-              <ArrowUpRight size={18} />
-            </button>
+            {api.owner ? (
+              <button className="inspect-link" onClick={() => showAccount(true)}>
+                <CircleUserRound size={21} />
+                <span>
+                  Account &amp; privacy<small>Paired devices and support</small>
+                </span>
+                <ArrowUpRight size={18} />
+              </button>
+            ) : (
+              <button className="inspect-link" onClick={inspect}>
+                <ShieldCheck size={22} />
+                <span>
+                  Inspect Sprite
+                  <small>
+                    {data.mode === 'preview' ? 'Local Preview Connectors' : 'Live Fly Sprite'}
+                  </small>
+                </span>
+                <ArrowUpRight size={18} />
+              </button>
+            )}
           </aside>
         )}
       </div>
+      {data && account && signOut && (
+        <Account
+          data={data}
+          signOut={signOut}
+          draft={draft}
+          inspect={inspect}
+          close={() => showAccount(false)}
+        />
+      )}
       {inspecting && <InspectSpriteDrawer close={() => setInspecting(false)} />}
     </div>
   );

@@ -1,3 +1,4 @@
+import { timeLabel } from '../access/Account';
 import { useWrite } from '../hooks/useWrite';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -19,6 +20,7 @@ import { Sprig } from '../components/Botanical';
 
 interface Props {
   data: State;
+  connected: boolean;
   alert?: ReactNode;
   checkIn: () => void;
   draft: boolean;
@@ -27,7 +29,17 @@ interface Props {
   care: (activity?: Activity) => void;
   vault: () => void;
 }
-export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, draft }: Props) {
+export function TodayScreen({
+  data,
+  connected,
+  refresh,
+  talk,
+  care,
+  vault,
+  alert,
+  checkIn,
+  draft,
+}: Props) {
   const write = useWrite(data);
   const [dialog, setDialog] = useState<'dates'>();
   const [busy, setBusy] = useState(false);
@@ -75,7 +87,14 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, 
       <div className="welcome">
         <p className="eyebrow">{date}</p>
         <h1>
-          {greeting}, <em>{profile.display_name}.</em>
+          {greeting}
+          {profile.display_name === 'Friend' ? (
+            '.'
+          ) : (
+            <>
+              , <em>{profile.display_name}.</em>
+            </>
+          )}
         </h1>
       </div>
       {alert ?? (
@@ -96,6 +115,19 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, 
           Talk to HerSpace
         </button>
       </div>
+      {!data.demo && (
+        <div className="today-status" role="status">
+          {data.todayLog && (
+            <span>
+              <Check size={15} />
+              Check-in saved{data.todayLog.mood ? ' · ' + data.todayLog.mood : ''}
+            </span>
+          )}
+          <small>
+            {!connected ? 'Reconnecting · ' : ''}Last sync {timeLabel(data.syncedAt)}
+          </small>
+        </div>
+      )}
       {draft && <p role="status">Check-in unsaved. Resume before leaving this page.</p>}
       {!alert &&
         (reminder ? (
@@ -133,13 +165,18 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, 
             </div>
           </article>
         ) : (
-          <button className="nudge text-left" onClick={() => setDialog('dates')}>
+          <button
+            className="nudge text-left"
+            onClick={() => (data.trackingPrompt ? vault() : setDialog('dates'))}
+          >
             <CalendarDays className="nudge-symbol" size={23} />
             <span>
               {pregnancy?.milestone.comfort ??
                 data.trackingPrompt ??
                 cycle?.guidance ??
-                'Add your period dates to see your cycle.'}
+                (data.setup?.goal === 'wellbeing'
+                  ? 'Add dates if you’d like cycle estimates.'
+                  : 'Add dates to see cycle estimates.')}
             </span>
             <ChevronRight size={18} />
           </button>

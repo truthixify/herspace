@@ -1,3 +1,4 @@
+import { setUpProfile, setupFor } from './setup.js';
 import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
 import { history, changeHistory } from './history.js';
 import { startPregnancy, modifyPregnancy } from './pregnancies.js';
@@ -81,6 +82,7 @@ export function createApp(options: Options) {
       demo,
       consents: consent.list(),
       syncedAt: now.toISOString(),
+      setup: setupFor(db, profile.id),
     };
   }
 
@@ -222,6 +224,11 @@ export function createApp(options: Options) {
         return sendJson(res, { consents: consent.list() });
       case 'GET /api/state':
         return sendJson(res, state(profile, now));
+      case 'PUT /api/profile/setup': {
+        if (!authority) throw new HTTPError(403, 'Pair this device before setting up.');
+        const { value, receipt } = await write(setUpProfile);
+        return sendJson(res, { ...state(value, now), receipt });
+      }
       case 'PATCH /api/profile': {
         const body = await readJson();
         const updated = changeProfile({ ...scope, profile: store.profiles.get(id)! }, body);

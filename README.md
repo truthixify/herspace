@@ -16,11 +16,13 @@ Use Node.js 24 or later, npm, and Make.
 make setup && make dev
 ```
 
-Open the local URL printed by Vite. It starts at [127.0.0.1:5173](http://127.0.0.1:5173) and picks the next available port if needed. The development launcher runs Vite and the Node API on loopback. It passes an allowlist of settings to its child processes and selects preview connectors. The default database is `./data/herspace.db`. Restarting the service preserves your entries.
+Open the local URL printed by Vite. It starts at [127.0.0.1:5173](http://127.0.0.1:5173) and picks the next available port if needed. The development launcher runs Vite and the Node API on loopback. It passes an allowlist of settings to its child processes and selects preview connectors. The default managed preview keeps pairing metadata and separate test databases in `./data/herspace.db-access/`. The test identities are available to anyone using that local preview. Do not use personal information.
 
 Visit `/` for the interactive fictional phone, `/how-it-works` for the [data flow](docs/images/herspace-architecture.svg), `/privacy` for sharing choices and `/download` for availability. The website never fetches your dashboard. The local download page checks a release manifest and withholds unavailable builds. A browser shortcut opens `/app`.
 
-Choose **Open web app** and **Explore a sample** to enter the editable development example at `/app`.
+Select **Open web app** to visit `/app`. Choose **Start privately** for the local pairing rehearsal. Select a fictional identity and give the device a recognizable name. Skip optional preferences to record a first check-in with no dates or estimates. **Reconnect my account** uses the same test identity on a second browser. In **Account & privacy**, review paired devices and their last use, remove a device or sign out. Only entries synced with the service can follow you to another device.
+
+**Explore a sample** provides prepared interactions with Amara and Nadia. The sample can be reset or closed. It never accepts your own text, files or recordings. To run the separate editable developer example described below, use `HERSPACE_SURFACE=development make dev` and choose **Explore a sample**. Its database is `./data/herspace.db`.
 
 - **Today** opens on Amara’s second cycle day in a fresh preview. Choose **Quick check-in** to record symptoms or tap the ring to log a period. The bell opts into generic browser reminders while the app is open.
 - **Friend** accepts a typed message or a recording. Try “What helped my cramps last time?” or **Try sample voice**. Preview speech uses a sample transcript and a silent WAV. Live speech requires Deepgram, microphone permission, and HTTPS or localhost.
@@ -45,7 +47,7 @@ Live mode sends selected data to external providers. [Sprites Connectors](https:
 
 Paired accounts start with optional sharing off. Tracking, built-in replies and local visit briefs work without providers. The [sharing controls](docs/access.md#optional-sharing) separate Box storage, transcription and playback, pattern recall, model replies, use of reviewed results and activity auditing. The two editable development profiles use simulated grants for demonstrations.
 
-**Inspect Sprite** reports runtime identity, SQLite size and row counts, the environment variable name check, and the latest 40 redacted connector traces. The check cannot certify disk contents, past environments, or credentials under unexpected names. **Verify Box Delete Protection** targets the fixed non-file ID `0`. A simulated 403 stays labeled `preview_mock`. Only a live connector response can verify a live refusal.
+Open **Inspect Sprite** in the paired account’s advanced connection details or the developer toolbar. It reports runtime identity, SQLite size and row counts, the environment variable name check, and the latest 40 redacted connector traces. The check cannot certify disk contents, past environments, or credentials under unexpected names. In the developer example, **Verify Box Delete Protection** targets the fixed non-file ID `0`. A simulated 403 stays labeled `preview_mock`. Only a live connector response can verify a live refusal.
 
 ![Inspect Sprite with the runtime identity collapsed and the simulated Box refusal labeled](docs/images/inspect.png)
 
@@ -81,7 +83,7 @@ The browser checks use Playwright Core and axe-core. Automated checks cover comm
 
 ## Access and deployment boundaries
 
-Run `make test TEST=test/access.test.ts` to exercise the [local account and sample service](docs/access.md) with two fictional owners. The default developer companion still opens directly into editable fixtures. The access service uses a separate database and a fresh private destination per test owner. Keep local examples fictional.
+Run `make test TEST=test/access.test.ts` to exercise the [local account and sample service](docs/access.md) with two fictional owners. The default companion opens on the local account and sample choices. The access service uses a separate database and a fresh private destination per test owner. Keep local examples fictional.
 
 Start with a private Sprite, Node.js 24+, a writable durable data directory, and an isolated provider account or namespace per person. Set the main service’s URL authentication to private and restrict access to the intended owner. [Fly’s service guide](https://docs.fly.io/sprites/concepts/services) covers registration and URL access. The local process binds to loopback. It refuses live or personal startup without a separate service enforcing the verified owner and device. A deployment adapter and identity configuration must be reviewed and tested before registration. The protected service rejects seeded demo databases.
 

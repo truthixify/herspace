@@ -20,7 +20,7 @@ import { candidates, schedulePainCheck } from '../domain/scheduler.js';
 import { schemas, pain, type Store, type Profile } from '../storage/repositories.js';
 import { HTTPError } from './http.js';
 
-interface Scope {
+export interface Scope {
   consent: ConsentLedger;
   store: Store;
   db: DatabaseSync;

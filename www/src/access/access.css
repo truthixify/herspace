@@ -65,3 +65,130 @@
     padding-inline: 34px;
   }
 }
+.access-content:has(.access-sprig) {
+  gap: 15px;
+  padding-top: 8px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
+.access-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+.access-actions .primary {
+  gap: 12px;
+}
+.access-actions .primary,
+.access-actions .secondary {
+  min-height: 51px;
+}
+.access-sprig {
+  position: relative;
+  align-self: flex-start;
+  width: 103px;
+  height: 63px;
+  pointer-events: none;
+}
+.access-sprig svg {
+  position: absolute;
+  left: 29px;
+  width: 48px;
+  height: 85px;
+  bottom: -15px;
+  color: var(--accent-sage);
+  transform: rotate(74deg);
+}
+.access-sprig svg:first-child {
+  width: 51px;
+  height: 51px;
+  bottom: 0;
+  left: 0;
+  transform: rotate(-13deg);
+  color: var(--accent-primary);
+  z-index: 1;
+}
+.preview-policy {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.preview-policy summary,
+.account-panel summary {
+  color: var(--accent-sage);
+  font-weight: 560;
+}
+.preview-policy + .text-btn {
+  margin-top: -15px;
+}
+.access-error,
+.access-note {
+  padding: 13px;
+  border-radius: var(--radius-control);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.access-error {
+  background: var(--wash);
+}
+.access-error small,
+.paired-row small {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+}
+.access-content fieldset.form-stack {
+  gap: 13px;
+}
+.account-panel {
+  margin-top: 4px;
+}
+.account-panel section {
+  border-block: 1px solid var(--border);
+  padding: 10px 0;
+}
+.paired-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.paired-row svg {
+  color: var(--accent-sage);
+}
+.paired-row + .paired-row {
+  border-top: 1px solid var(--border);
+}
+.paired-row button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.account-panel summary {
+  padding: 14px 0;
+}
+.today-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 10px 0;
+  gap: 4px 13px;
+}
+.today-status span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-sage);
+  font-size: 13px;
+}
+@media (max-width: 359px) {
+  .access-content:has(.access-sprig) {
+    gap: 12px;
+  }
+  .access-content .access-sprig {
+    height: 53px;
+  }
+}

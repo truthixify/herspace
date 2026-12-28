@@ -52,7 +52,10 @@ export function checkRevision(revision: number, supplied: string | undefined) {
     );
 }
 
-function dates(input: { lmpDate: string | null; dueDate: string | null }, today: string) {
+export function pregnancyDates(
+  input: { lmpDate: string | null; dueDate: string | null },
+  today: string,
+) {
   if (
     (input.lmpDate && input.lmpDate > today) ||
     (input.dueDate && daysBetween(today, input.dueDate) > 280)
@@ -116,7 +119,7 @@ export function startPregnancy(context: Context, body: unknown, capture?: Captur
       const current = latestEpisode(db, profile.id);
       if (current && current.status !== 'ended')
         throw new HTTPError(409, 'You are already tracking a pregnancy.');
-      const values = dates(data, localTime(now, profile.timezone).date);
+      const values = pregnancyDates(data, localTime(now, profile.timezone).date);
       const updated = store.profiles.update(profile.id, {
         mode: 'pregnancy',
         ...values,
@@ -163,7 +166,7 @@ export function modifyPregnancy(
     switch (data.action) {
       case 'dates':
         if (ended) throw invalid();
-        saveChanges(context, current, dates(data, today));
+        saveChanges(context, current, pregnancyDates(data, today));
         break;
       case 'pause':
         if (!active) throw invalid();

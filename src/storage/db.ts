@@ -150,7 +150,7 @@ export function openDatabase(path: string): DatabaseSync {
     registerLocalDate(db);
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version > 8)
+      if (typeof version !== 'number' || version > 9)
         throw new Error('Unsupported database schema version');
       if (version === 0) db.exec(initialSchema);
       if (version < 2) db.exec(consentSchema);
@@ -189,7 +189,17 @@ export function openDatabase(path: string): DatabaseSync {
         ON b.profile_id=s.profile_id WHERE b.source_id!=s.source_id AND s.source_id NOT LIKE 'checkin-%' AND NOT EXISTS(
           SELECT 1 FROM medical_records WHERE id=s.source_id AND record_kind='visit_brief');
       `);
-      db.exec('PRAGMA user_version = 8');
+      if (version < 9)
+        db.exec(`
+          CREATE TABLE profile_setup (
+            profile_id TEXT PRIMARY KEY REFERENCES profile(id) ON DELETE CASCADE,
+            goal TEXT CHECK(goal IN ('cycle','pregnancy','wellbeing')), completed_at TEXT NOT NULL
+          ) STRICT;
+          INSERT INTO profile_setup SELECT id,NULL,updated_at FROM profile WHERE id='owner'
+            AND (updated_at<>created_at OR EXISTS(SELECT 1 FROM entry_sources WHERE profile_id='owner')
+              OR EXISTS(SELECT 1 FROM pregnancies WHERE profile_id='owner'));
+        `);
+      db.exec('PRAGMA user_version = 9');
     });
     return db;
   } catch (error) {

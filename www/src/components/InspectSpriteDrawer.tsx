@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Database, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { api, errorMessage, type Inspection } from '../api';
+import { useApi, errorMessage, type Inspection } from '../api';
 import { Sheet } from './Sheet';
 import '../styles/inspect.css';
 
@@ -79,6 +79,7 @@ function TraceTable({ traces }: { traces: Trace[] }) {
 }
 
 export function InspectSpriteDrawer({ close }: { close: () => void }) {
+  const api = useApi();
   const [data, setData] = useState<Inspection>();
   const [error, setError] = useState('');
   const [proof, setProof] = useState<Proof>();
@@ -97,7 +98,7 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
     } catch (e) {
       if (current === sequence.current) setError(errorMessage(e));
     }
-  }, []);
+  }, [api]);
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => {
@@ -225,30 +226,32 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
               <p>WorkOS optional · unconfigured</p>
             )}
           </div>
-          <section className="probe">
-            <button className="primary" disabled={testing} onClick={verify}>
-              <ShieldCheck size={18} />
-              {testing ? 'Checking gateway…' : 'Verify Box Delete Protection'}
-            </button>
-            <p>
-              {preview
-                ? 'Simulates a refusal. Live policy is unverified.'
-                : 'Tests DELETE against non-file ID 0 only.'}
-            </p>
-            {proof && (
-              <div className="proof" role="status">
-                <strong>Box DELETE → {proof.status}</strong>
-                <span>
-                  {preview && proof.blocked
-                    ? 'Simulated blocked_by_gateway'
-                    : proof.verified
-                      ? 'blocked_by_gateway'
-                      : 'Refusal unconfirmed'}
-                </span>
-              </div>
-            )}
-            {probeError && <p role="alert">{probeError}</p>}
-          </section>
+          {!api.owner && (
+            <section className="probe">
+              <button className="primary" disabled={testing} onClick={verify}>
+                <ShieldCheck size={18} />
+                {testing ? 'Checking gateway…' : 'Verify Box Delete Protection'}
+              </button>
+              <p>
+                {preview
+                  ? 'Simulates a refusal. Live policy is unverified.'
+                  : 'Tests DELETE against non-file ID 0 only.'}
+              </p>
+              {proof && (
+                <div className="proof" role="status">
+                  <strong>Box DELETE → {proof.status}</strong>
+                  <span>
+                    {preview && proof.blocked
+                      ? 'Simulated blocked_by_gateway'
+                      : proof.verified
+                        ? 'blocked_by_gateway'
+                        : 'Refusal unconfirmed'}
+                  </span>
+                </div>
+              )}
+              {probeError && <p role="alert">{probeError}</p>}
+            </section>
+          )}
           <section className="traces">
             <h3>
               Gateway trace <span>Last {data.connector_traces.length}</span>

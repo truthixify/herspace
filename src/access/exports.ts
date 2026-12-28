@@ -58,6 +58,7 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
       lab_results: 'individual report units',
     },
     sources: entries,
+    setup: rows('profile_setup'),
     pregnancies: rows('pregnancies'),
     periods: rows('cycle_periods'),
     check_ins: rows('daily_logs'),

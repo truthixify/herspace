@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { urgentHelp } from '../../../src/domain/safety-rules';
-import type { State, Safety } from '../api';
+import { useApi, type State, type Safety } from '../api';
 import { readSetting, saveSetting } from '../storage';
 
 type Notice = { local?: string; read?: string };
@@ -15,7 +15,8 @@ function restore(scope: string): Notice {
 }
 
 export function useSafetyNotice(data?: State) {
-  const scope = data?.profile.id;
+  const api = useApi();
+  const scope = data ? (api.owner?.deviceId ?? data.profile.id) : undefined;
   const [notices, setNotices] = useState<Record<string, Notice>>({});
   const notice = scope ? (notices[scope] ?? restore(scope)) : {};
   const report = data?.conversations.findLast((entry) => entry.safety_level === 'urgent');

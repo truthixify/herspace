@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
-import { api, errorMessage, shortDate, type State } from '../api';
+import { useApi, errorMessage, shortDate, type State } from '../api';
 import { Sheet } from './Sheet';
 
 export type VaultRecord = State['records'][number];
@@ -45,6 +45,7 @@ export function RecordViewer({
   preview: boolean;
   close: () => void;
 }) {
+  const api = useApi();
   const [text, setText] = useState(brief?.markdown);
   const [error, setError] = useState('');
   const isBrief = record.record_kind === 'visit_brief';
@@ -61,7 +62,7 @@ export function RecordViewer({
     return () => {
       active = false;
     };
-  }, [record.id, brief]);
+  }, [api, record.id, brief]);
   function download() {
     if (!brief) return;
     const bytes = Uint8Array.from(atob(brief.pdfBase64), (c) => c.charCodeAt(0));

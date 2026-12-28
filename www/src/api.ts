@@ -1,3 +1,6 @@
+import { createContext, useContext } from 'react';
+import type { ConsentLedger } from '../../src/domain/consent';
+import type { setupFor } from '../../src/server/setup';
 import type { ReminderSchedule } from '../../src/domain/reminder-plan';
 import type { dashboard } from '../../src/agent/context';
 import type { companionTurn } from '../../src/agent/orchestrator';
@@ -11,6 +14,9 @@ export type State = ReturnType<typeof dashboard> & {
   mode: 'preview' | 'live';
   demo: boolean;
   reminderSchedule: ReminderSchedule;
+  consents: ReturnType<ConsentLedger['list']>;
+  syncedAt: string;
+  setup: ReturnType<typeof setupFor>;
 };
 export type Turn = Awaited<ReturnType<typeof companionTurn>>;
 export type Inspection = ReturnType<typeof auditSpriteEnvironment> & {
@@ -28,34 +34,65 @@ export class ApiFailure extends Error {
     super(message);
   }
 }
-export async function api<T>(
-  url: string,
-  body?: object,
-  method = body ? 'POST' : 'GET',
-  headers: Record<string, string> = {},
-): Promise<T> {
-  const form = body instanceof FormData;
-  const res = await fetch('/api/' + url, {
-    method,
-    headers: { ...headers, ...(body && !form ? { 'Content-Type': 'application/json' } : {}) },
-    body: form ? body : body ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    const error: unknown = await res.json().catch(() => null);
-    throw new ApiFailure(
-      res.status,
-      error && typeof error === 'object' && 'error' in error && typeof error.error === 'string'
-        ? error.error
-        : 'Please try again.',
-      error &&
-        typeof error === 'object' &&
-        'reference' in error &&
-        typeof error.reference === 'string'
-        ? error.reference
-        : undefined,
-    );
+export type PairedDevice = { deviceId: string; scope: string; expiresAt: string };
+export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
+  const lifetime = new AbortController();
+  async function raw(
+    url: string,
+    body?: object,
+    method = body ? 'POST' : 'GET',
+    headers: Record<string, string> = {},
+    signal?: AbortSignal,
+  ) {
+    if (lifetime.signal.aborted) throw new ApiFailure(401, 'This device session ended.');
+    const form = body instanceof FormData;
+    const res = await fetch('/api/' + url, {
+      method,
+      cache: 'no-store',
+      signal: signal ?? lifetime.signal,
+      headers: {
+        ...headers,
+        'X-HerSpace-Request': '1',
+        ...(owner ? { 'X-HerSpace-Scope': owner.scope, 'X-HerSpace-Device': owner.deviceId } : {}),
+        ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: form ? body : body ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) {
+      const error: unknown = await res.json().catch(() => null);
+      if (
+        owner &&
+        res.status === 401 &&
+        !headers['X-HerSpace-Verification'] &&
+        !lifetime.signal.aborted
+      )
+        onLoss?.();
+      throw new ApiFailure(
+        res.status,
+        error && typeof error === 'object' && 'error' in error && typeof error.error === 'string'
+          ? error.error
+          : 'Please try again.',
+        error &&
+          typeof error === 'object' &&
+          'reference' in error &&
+          typeof error.reference === 'string'
+          ? error.reference
+          : undefined,
+      );
+    }
+    if (lifetime.signal.aborted) throw new ApiFailure(401, 'This device session ended.');
+    return res;
   }
-  return res.json();
+  async function json<T>(...args: Parameters<typeof raw>): Promise<T> {
+    const response = await raw(...args);
+    return response.json();
+  }
+  return Object.assign(json, { raw, owner, close: () => lifetime.abort() });
+}
+export const api = clientFor();
+export const Requests = createContext(api);
+export function useApi() {
+  return useContext(Requests);
 }
 export function errorMessage(error: unknown) {
   return error instanceof Error && !(error instanceof TypeError)

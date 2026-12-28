@@ -1,7 +1,7 @@
 import { useWrite } from '../hooks/useWrite';
 import { useState, type FormEvent } from 'react';
 import { PencilLine, Plus, Sprout } from 'lucide-react';
-import { api, shortDate, type State, type Profile, errorMessage } from '../api';
+import { useApi, shortDate, type State, type Profile, errorMessage } from '../api';
 import { Sheet } from './Sheet';
 import { Blossom, Sprig } from './Botanical';
 
@@ -11,6 +11,7 @@ interface Editor extends Props {
   pregnancyDates?: boolean;
 }
 export function ProfileSettings({ data, refresh, close, pregnancyDates = false }: Editor) {
+  const api = useApi();
   const { profile } = data;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -160,6 +161,7 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
 }
 
 export function ModeSettings({ data, refresh }: Props) {
+  const api = useApi();
   const write = useWrite(data);
   const { profile, pregnancy } = data;
   const [editing, setEditing] = useState(false);

@@ -1,10 +1,11 @@
 import { createContext, useContext } from 'react';
-import { api, ApiFailure, type State } from '../api';
+import { useApi, ApiFailure, type State } from '../api';
 import type { Capture } from '../../../src/server/receipts';
 
 export const Writes = createContext<Map<string, Capture> | null>(null);
 
 export function useWrite(data: State) {
+  const api = useApi();
   const outstanding = useContext(Writes);
   return async function write<T>(path: string, payload: object): Promise<T> {
     if (!outstanding) throw new Error('Reopen your space before saving.');

@@ -11,7 +11,7 @@ if (
 ) {
   throw new Error('Provider credentials detected. Use connector identifiers only.');
 }
-const localService = config.HERSPACE_SURFACE === 'managed' || config.HERSPACE_SURFACE === 'sample';
+const localService = (config.HERSPACE_SURFACE ?? 'managed') !== 'development';
 if (config.HERSPACE_CONNECTOR_MODE === 'live' || config.HERSPACE_SURFACE === 'personal')
   throw new Error('Personal startup requires an approved owner and device authorization adapter.');
 if (process.env.HERSPACE_BIND_HOST && config.HERSPACE_BIND_HOST !== '127.0.0.1')

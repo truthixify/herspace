@@ -1,0 +1,171 @@
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { useApi, ApiFailure, errorMessage, type State } from '../api';
+
+export function FirstUse({
+  done,
+  signOut,
+}: {
+  done: (next: State) => void;
+  signOut: () => Promise<void>;
+}) {
+  const api = useApi();
+  const [busy, start] = useState(false);
+  const [error, report] = useState('');
+  const [goal, choose] = useState('');
+  const [period, changePeriod] = useState('');
+  const [dateKind, setDateKind] = useState('dueDate');
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const zones = useMemo(
+    () => Array.from(new Set([zone, 'UTC', ...Intl.supportedValuesOf('timeZone')])),
+    [zone],
+  );
+  const last = useRef<{ body: string; clientEventId: string; occurredAt: string } | null>(null);
+  async function save(input: object) {
+    if (busy) return;
+    report('');
+    start(true);
+    const body = JSON.stringify(input);
+    const next =
+      last.current?.body === body
+        ? last.current
+        : { body, clientEventId: crypto.randomUUID(), occurredAt: new Date().toISOString() };
+    last.current = next;
+    try {
+      const { clientEventId, occurredAt } = next;
+      const state = await api<State>(
+        'profile/setup',
+        { ...input, clientEventId, occurredAt, origin: 'web' },
+        'PUT',
+        { 'Idempotency-Key': clientEventId },
+      );
+      done(state);
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 409) {
+        const state = await api<State>('state').catch(() => null);
+        if (state?.setup) return done(state);
+      }
+      report(errorMessage(error));
+    } finally {
+      start(false);
+    }
+  }
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const name = String(form.get('name') ?? '').trim();
+    const when = form.get('date');
+    void save({
+      timeZone: form.get('zone'),
+      goal: goal || null,
+      ...(name ? { displayName: name } : {}),
+      ...(goal === 'cycle' && period ? { period: { date: period, flow: form.get('flow') } } : {}),
+      ...(goal === 'pregnancy' && when ? { [dateKind]: when } : {}),
+    });
+  }
+  return (
+    <>
+      <span className="eyebrow">Paired · Local preview</span>
+      <h1>
+        What would you like to <i>track?</i>
+      </h1>
+      <p>
+        Skip these choices to check in right away. We’ll use this device’s time zone. Leave
+        uncertain dates blank.
+      </p>
+      <form className="form-stack" onSubmit={submit} autoComplete="off">
+        <fieldset className="form-stack" disabled={busy}>
+          <label>
+            Preferred name (optional)
+            <input name="name" maxLength={64} placeholder="A fictional name" />
+          </label>
+          <label>
+            Time zone
+            <select name="zone" defaultValue={zone}>
+              {zones.map((z) => (
+                <option key={z} value={z}>
+                  {z.replaceAll('_', ' ')}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Tracking goal (optional)
+            <select name="goal" value={goal} onChange={(e) => choose(e.target.value)}>
+              <option value="">Decide later</option>
+              <option value="wellbeing">Everyday wellbeing</option>
+              <option value="cycle">My cycle</option>
+              <option value="pregnancy">Pregnancy</option>
+            </select>
+          </label>
+          {goal === 'cycle' && (
+            <>
+              <label>
+                Last period start (optional)
+                <input
+                  type="date"
+                  name="period"
+                  value={period}
+                  onChange={(e) => changePeriod(e.target.value)}
+                />
+              </label>
+              {period && (
+                <label>
+                  Flow on that day
+                  <select name="flow" defaultValue="" required>
+                    <option value="">Select the reported flow</option>
+                    <option value="spotting">Spotting</option>
+                    <option value="light">Light</option>
+                    <option value="medium">Medium</option>
+                    <option value="heavy">Heavy</option>
+                  </select>
+                </label>
+              )}
+            </>
+          )}
+          {goal === 'pregnancy' && (
+            <>
+              <label>
+                Date to use
+                <select value={dateKind} onChange={(e) => setDateKind(e.target.value)}>
+                  <option value="dueDate">Estimated due date</option>
+                  <option value="lmpDate">First day of your last period</option>
+                </select>
+              </label>
+              <label>
+                {dateKind === 'dueDate' ? 'Due date' : 'Period start'} (optional)
+                <input key={dateKind} name="date" type="date" />
+              </label>
+              <small>Pregnancy reminders stay off until you choose them.</small>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="access-error">
+              {error}
+            </p>
+          )}
+          {busy && <p role="status">Saving your choices…</p>}
+          <button className="primary">
+            Continue to Today <ArrowRight size={16} />
+          </button>
+          <button className="secondary" type="button" onClick={() => save({ timeZone: zone })}>
+            Skip for now
+          </button>
+          <button
+            type="button"
+            className="text-btn"
+            onClick={async () => {
+              try {
+                await signOut();
+              } catch (e) {
+                report(errorMessage(e));
+              }
+            }}
+          >
+            Sign out
+          </button>
+        </fieldset>
+      </form>
+    </>
+  );
+}

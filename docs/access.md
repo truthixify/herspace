@@ -2,12 +2,12 @@
 
 The local adapter runs on loopback with fictional data. Anyone using that development machine can select either fictional identity. Real sign-in and Sprite provisioning require separately verified integrations.
 
-| Surface         | How to exercise it                                          | Isolation                                                                                                                                                         |
-| --------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development     | `make dev`                                                  | Editable Amara and Nadia fixtures for UI tests. Keep this service local.                                                                                          |
-| Managed fixture | `HERSPACE_SURFACE=managed make dev`                         | API rehearsal for two fictional owners. The access database and each health database live separately under the configured database path with an `-access` suffix. |
-| Sample only     | `HERSPACE_SURFACE=sample make dev`                          | Each visitor gets an in-memory sample, with no access to account or personal routes.                                                                              |
-| Personal        | Inject an owner and device gate into the dedicated service. | The standalone launcher refuses this mode. Deployment must supply verified routing, identity and scheduler authorization.                                         |
+| Surface         | How to exercise it                                          | Isolation                                                                                                                                                                           |
+| --------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Development     | `HERSPACE_SURFACE=development make dev`                     | Editable Amara and Nadia fixtures for UI tests. Keep this service local.                                                                                                            |
+| Managed fixture | `make dev`                                                  | Local pairing and app rehearsal for two fictional owners. The access database and each health database live separately under the configured database path with an `-access` suffix. |
+| Sample only     | `HERSPACE_SURFACE=sample make dev`                          | Each visitor gets an in-memory sample, with no access to account or personal routes.                                                                                                |
+| Personal        | Inject an owner and device gate into the dedicated service. | The standalone launcher refuses this mode. Deployment must supply verified routing, identity and scheduler authorization.                                                           |
 
 ## Sign-in and pairing
 
@@ -20,6 +20,14 @@ The local adapter runs on loopback with fictional data. Anyone using that develo
 5. `GET /api/devices` lists names and last use. `DELETE /api/devices/:id` requires new verification for the same owner. Removal closes streams and invalidates outstanding pairing codes. `POST /api/session/logout` revokes the current session.
 
 A provisioning adapter must reuse the assigned environment on every attempt. The local implementation checks SQLite integrity, schema, destination binding and profile isolation before serving an owner. It refuses missing or mismatched storage on return. A scheduler request requires independent service authorization. The fixed Box policy probe is unavailable on personal routes.
+
+## Opening the companion
+
+The default launch opens the public site. Follow **Open web app** to `/app` or open that route directly. The app waits for the session response before requesting an owner dashboard. A missing connection offers retry and urgent help. Pairing requires the same verification that reserved the environment. A new device checks its cookie by retrieving its session before the first-use form opens. There is no live enrollment or billing.
+
+Each paired request, including the streamed event connection, carries the expected scope and `X-HerSpace-Device` ID. An invalidated session clears the protected view at the next contact. The app tries to rotate a session five minutes before expiry. A disconnected device cannot rely on rotation. After seven days, verify again.
+
+Use `PUT /api/profile/setup` with the [capture envelope](spec.md#53-repeat-safe-writes-and-schedule-reconciliation) to finish first use. The selected `timeZone` applies to the profile. The optional fields are `displayName`, `goal` (cycle, wellbeing or pregnancy), a cycle `period` with `date` and reported `flow`, or pregnancy `dueDate` or `lmpDate`. Leaving dates blank produces no estimate. The database stores the profile, preferences, any initial record and replay receipt together. A second setup cannot overwrite an existing history. A returning device sees Today with the last successful sync.
 
 ## Samples
 

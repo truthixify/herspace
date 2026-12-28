@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronRight, CupSoda, Flame, Footprints, Moon, Timer, Wind } from 'lucide-react';
-import { api, type Activity, type State } from '../api';
+import { useApi, type Activity, type State } from '../api';
 import { ActivityTimer } from '../components/ActivityTimer';
 import { Sprig } from '../components/Botanical';
 import { STAGGER_STEP, useCalmMotion } from '../motion';
@@ -20,6 +20,7 @@ interface Props {
   refresh: () => Promise<void>;
 }
 export function CareScreen({ data, selected, refresh }: Props) {
+  const api = useApi();
   const [activity, setActivity] = useState(selected);
   const [ranked, setRanked] = useState(data.care);
   const [ranking, setRanking] = useState(true);
@@ -54,6 +55,7 @@ export function CareScreen({ data, selected, refresh }: Props) {
       active = false;
     };
   }, [
+    api,
     data.profile.mode,
     data.episode?.id,
     data.episode?.revision,
