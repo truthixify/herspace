@@ -272,3 +272,30 @@ describe('Box vault', () => {
     });
   });
 });
+
+it('keeps undated, ambiguous and non-fasting records literal, without guessing missing or negative lab results', async () => {
+  const data = await extractRecord(
+    'notes.txt',
+    Buffer.from(
+      'Birth date: 1990-01-01\nDate: 2026-02-30\nGlucose 93 mg/dL\nTSH -4 mIU/L\nFerritin missing ng/mL\nFerritin 1,200 ng/mL',
+    ),
+  );
+  expect(data.origin.reportedDate).toBeNull();
+  expect(data.biomarkers_json).toEqual([
+    { name: 'Glucose', value: 93, unit: 'mg/dL', flag: 'info' },
+  ]);
+  const mixed = await extractRecord(
+    'dates.md',
+    Buffer.from('Collected:2026-12-01\nReport date: 2026-12-02\n'),
+  );
+  expect(mixed.origin.reportedDate).toBeNull();
+  expect(
+    (await extractRecord('date.md', Buffer.from('Collected:2026-12-01'))).origin.reportedDate,
+  ).toBe('2026-12-01');
+  await expect(extractRecord('../source.md', Buffer.from('notes'))).rejects.toThrow(
+    'plain filename',
+  );
+  await expect(extractRecord('notes.md', Buffer.from('notes\u202e disguise'))).rejects.toThrow(
+    'readable text',
+  );
+});

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { BoxVaultClient } from '../connectors/box.js';
+import { FileLimitError, type BoxVaultClient } from '../connectors/box.js';
 import { stamp } from '../connectors/assignment.js';
 import { HTTPError } from '../server/http.js';
 import { transaction } from '../storage/db.js';
@@ -8,6 +8,8 @@ import { excludedBox, findSource, retireRevision } from '../storage/history.js';
 import type { MedicalRecord, Store } from '../storage/repositories.js';
 import type { BoxSpace, Location, VerifiedFile } from './box-space.js';
 import { extractRecord } from './pdf-extractor.js';
+import { checksum, preserve, type Extraction } from './original.js';
+import { documentType, downloadBytes, readableLimit, sectionBytes } from './documents.js';
 import { saveRecord } from './records.js';
 
 const changed = () =>
@@ -15,7 +17,6 @@ const changed = () =>
     409,
     'Box has a different file or version. Check the folder and select the current version.',
   );
-const maxDownload = 64 * 1024 * 1024;
 const selected = z.strictObject({ selection: z.string().regex(/^[\da-f]{64}$/) });
 const observed = z.object({
   source_id: z.string(),
@@ -80,6 +81,17 @@ function stale(
   return transaction(db, () => {
     space.check(where);
     const { account } = space.identity();
+    const fragments = db
+      .prepare(
+        "SELECT DISTINCT selection FROM box_sections WHERE profile_id='owner' AND revision=?",
+      )
+      .all(where.revision);
+    const current = new Set(files.map((f) => token(where, f)));
+    for (const row of fragments)
+      if (!current.has(String(row.selection)))
+        db.prepare("DELETE FROM box_sections WHERE profile_id='owner' AND selection=?").run(
+          String(row.selection),
+        );
     const old = z
       .array(observed)
       .parse(
@@ -107,7 +119,9 @@ function stale(
   });
 }
 const supports = (f: VerifiedFile) =>
-  /\.(pdf|md|txt)$/i.test(f.name) && f.size > 0 && f.size <= maxDownload;
+  !!documentType(f.name) &&
+  f.size > 0 &&
+  f.size <= (documentType(f.name) === 'application/pdf' ? downloadBytes : readableLimit);
 function token(where: Location, file: VerifiedFile) {
   return stamp(['box-import', where.revision, file]);
 }
@@ -179,9 +193,24 @@ export function saveBoxRecord(
   file: VerifiedFile,
   data: Awaited<ReturnType<typeof extractRecord>>,
   sha256: string,
+  bytes: Uint8Array,
   now: Date,
 ) {
   const db = store.records.connection();
+  const verifiedReplay = (record: MedicalRecord) => {
+    const previousSource = previous(store, file.owned_by.id, file.id);
+    if (
+      !previousSource ||
+      previousSource.sha256 !== sha256 ||
+      previousSource.source_id !== record.id
+    )
+      throw changed();
+    if (!storedOriginal(store, previousSource)) {
+      const recovered = preserve(store, record, data, bytes, sha256);
+      if (recovered !== previousSource.version) throw changed();
+    }
+    return { record, replayed: true };
+  };
   return transaction(db, () => {
     space.check(where);
     const { account, grant } = space.identity();
@@ -192,10 +221,7 @@ export function saveBoxRecord(
     )
       throw changed();
     const prior = existing(store, account, file);
-    if (prior) {
-      if (sourceInfo(store, prior)?.sha256 !== sha256) throw changed();
-      return { record: prior, replayed: true };
-    }
+    if (prior) return verifiedReplay(prior);
     const previousFile = previous(store, account, file.id);
     if (previousFile?.superseded_at && previousFile.file_version === file.file_version.id) {
       if (previousFile.sha256 !== sha256 || previousFile.folder_id !== where.records)
@@ -205,7 +231,7 @@ export function saveBoxRecord(
       ).run(previousFile.source_id, previousFile.version);
       const record = existing(store, account, file);
       if (!record) throw changed();
-      return { record, replayed: true };
+      return verifiedReplay(record);
     }
     if (
       (previousFile && !previousFile.superseded_at) ||
@@ -219,16 +245,7 @@ export function saveBoxRecord(
     const active = store.records.list({ profile_id: 'owner', box_file_id: file.id })[0];
     if (active?.record_kind === 'visit_brief') throw changed();
     const record = saveRecord(store, 'owner', file, data, now, true);
-    const version = z
-      .int()
-      .positive()
-      .parse(
-        db
-          .prepare(
-            "SELECT MAX(version) n FROM report_extractions WHERE profile_id='owner' AND source_id=?",
-          )
-          .get(record.id)?.n,
-      );
+    const version = preserve(store, record, data, bytes, sha256);
     db.prepare("INSERT INTO box_sources VALUES('owner',?,?,?,?,?,?,?,?,?,?,?,?,NULL)").run(
       record.id,
       version,
@@ -246,12 +263,22 @@ export function saveBoxRecord(
     return { record, replayed: false };
   });
 }
+function storedOriginal(store: Store, source: z.infer<typeof observed>) {
+  return !!store.records
+    .connection()
+    .prepare(
+      "SELECT 1 FROM report_documents WHERE profile_id='owner' AND source_id=? AND version=? AND sha256=? AND length(original)=?",
+    )
+    .get(source.source_id, source.version, source.sha256, source.bytes);
+}
+
 export async function importBox(
   store: Store,
   box: BoxVaultClient,
   input: unknown,
   now: Date,
   onChange: () => void,
+  check: () => void,
 ) {
   const { selection } = selected.parse(input);
   const space = box.space,
@@ -264,15 +291,150 @@ export async function importBox(
   const { account } = space.identity();
   await space.confirm('records', where, file);
   const record = existing(store, account, file);
-  if (record) return { record, replayed: true };
   const snapshot = previous(store, account, file.id);
-  const bytes = await box.downloadFile(file.id, file.file_version.id);
-  const checksum = verifyBytes(file, bytes);
-  space.check(where);
-  const extracted = await extractRecord(file.name, bytes);
+  check();
+  if (record && snapshot && storedOriginal(store, snapshot)) return { record, replayed: true };
+  const { bytes, digest } = await receiveVersion(store, box, space, where, file, check);
   await space.confirm('records', where, file);
+  check();
+  const extracted = await extractRecord(file.name, bytes);
+  check();
+  await space.confirm('records', where, file);
+  check();
   const current = previous(store, account, file.id);
   if (current?.version !== snapshot?.version && current?.file_version !== file.file_version.id)
     throw changed();
-  return saveBoxRecord(store, space, where, file, extracted, checksum, new Date());
+  return saveBoxRecord(store, space, where, file, extracted, digest, bytes, new Date());
+}
+
+const activeTransfers = new WeakSet<Store>();
+async function receiveVersion(
+  store: Store,
+  box: BoxVaultClient,
+  space: BoxSpace,
+  where: Location,
+  file: VerifiedFile,
+  check: () => void,
+) {
+  const db = store.records.connection();
+  const selection = token(where, file);
+  if (!supports(file)) throw new HTTPError(415, 'Choose a supported file up to 64 MiB.');
+  if (activeTransfers.has(store))
+    throw new HTTPError(429, 'Wait for the current file transfer to finish.');
+  activeTransfers.add(store);
+  try {
+    space.check(where);
+    db.prepare(
+      "DELETE FROM box_sections WHERE profile_id='owner' AND (expires<=? OR selection<>?)",
+    ).run(new Date().toISOString(), selection);
+    const chunks: Uint8Array[] = [];
+    let offset = 0;
+    while (offset < file.size) {
+      check();
+      space.check(where);
+      const cached = db
+        .prepare(
+          "SELECT content,sha256 FROM box_sections WHERE profile_id='owner' AND selection=? AND offset=?",
+        )
+        .get(selection, offset);
+      const length = Math.min(file.size - offset, sectionBytes);
+      if (
+        cached?.content instanceof Uint8Array &&
+        cached.content.byteLength === length &&
+        checksum(cached.content) === cached.sha256
+      ) {
+        chunks.push(cached.content);
+        offset += length;
+        continue;
+      }
+      let part: Buffer;
+      try {
+        part = await box.downloadFile(file.id, file.file_version.id, { offset, total: file.size });
+      } catch {
+        space.check(where);
+        throw new HTTPError(
+          502,
+          'The Box transfer stopped. Check the connection and retry this version to continue.',
+        );
+      }
+      check();
+      space.check(where);
+      if (excludedBox(db, 'owner', file.id)) throw changed();
+      if (offset + part.byteLength < file.size) {
+        db.prepare("INSERT OR REPLACE INTO box_sections VALUES('owner',?,?,?,?,?,?,?)").run(
+          where.revision,
+          file.id,
+          selection,
+          offset,
+          part,
+          checksum(part),
+          new Date(Date.now() + 3600000).toISOString(),
+        );
+      }
+      chunks.push(part);
+      offset += part.byteLength;
+    }
+    db.prepare("DELETE FROM box_sections WHERE profile_id='owner' AND selection=?").run(selection);
+    const bytes = Buffer.concat(chunks, offset);
+    return { bytes, digest: verifyBytes(file, bytes) };
+  } finally {
+    activeTransfers.delete(store);
+  }
+}
+
+export async function uploadVerified(
+  store: Store,
+  box: BoxVaultClient,
+  revision: string | undefined,
+  filename: string,
+  bytes: Uint8Array,
+  parsed: Extraction,
+  check: () => void,
+) {
+  const space = box.space,
+    where = space?.location();
+  if (!space || !where?.records || revision !== '"' + where.revision + '"')
+    throw new HTTPError(409, 'Check the current private Records folder and select the file again.');
+  const { files } = await space.list('records', where);
+  const duplicate = () =>
+    new HTTPError(
+      409,
+      'A different file already uses this name in Box. Check the original or rename this report.',
+    );
+  const same = files.filter(
+    (row) => row.name.normalize('NFC').toLowerCase() === filename.normalize('NFC').toLowerCase(),
+  );
+  let match = same[0];
+  if (same.length > 1 || (match && match.name !== filename)) throw duplicate();
+  check();
+  if (!match) {
+    const { destination } = await space.verify('records', where);
+    check();
+    try {
+      const reply = await box.uploadFile({
+        folderId: destination,
+        filename,
+        bytes,
+        contentType: parsed.origin.mime,
+      });
+      if (reply.type !== 'file' || reply.name !== filename) throw changed();
+      match = await space.inspect('records', where, reply.id);
+    } catch (error) {
+      if (error instanceof FileLimitError) throw error;
+      check();
+      space.check(where);
+      throw new HTTPError(
+        502,
+        'Box did not confirm this upload. Retry the same file to check for an existing copy.',
+      );
+    }
+  }
+  if (match.name !== filename || match.size !== bytes.length) throw duplicate();
+  await space.confirm('records', where, match);
+  check();
+  const verified = await receiveVersion(store, box, space, where, match, check);
+  if (verified.digest !== checksum(bytes)) throw duplicate();
+  await space.confirm('records', where, match);
+  check();
+  return saveBoxRecord(store, space, where, match, parsed, verified.digest, bytes, new Date());
 }

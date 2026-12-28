@@ -1,3 +1,4 @@
+import { documentInfo } from './original.js';
 import { sourceInfo } from './import.js';
 import { sampleRecordPdf } from './pdf.js';
 import { extractRecord } from './pdf-extractor.js';
@@ -87,6 +88,7 @@ export function recordView(store: Store, record: MedicalRecord) {
   const { id, profile_id, filename, record_kind, recorded_date, pinecone_synced } = record;
   const review = reviewFor(store, record);
   const boxSource = sourceInfo(store, record);
+  const original = review.sourceVersion ? documentInfo(store, record, review.sourceVersion) : null;
   const brief =
     record_kind === 'visit_brief'
       ? store.records
@@ -104,6 +106,9 @@ export function recordView(store: Store, record: MedicalRecord) {
     pinecone_synced,
     biomarkers_json: review.approved,
     boxSource,
+    original: original
+      ? { bytes: original.bytes, sha256: original.sha256, reportedDate: original.reportedDate }
+      : null,
     summary: boxSource?.superseded
       ? 'This Box source changed or is no longer available. Select the current version to review it.'
       : review.reviewStatus === 'pending'

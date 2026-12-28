@@ -36,6 +36,8 @@ const routes = new Set([
   'POST /api/companion/chat',
   'POST /api/companion/voice',
   'POST /api/vault/upload',
+  'POST /api/vault/local',
+  'GET /api/vault/original',
   'POST /api/vault/sync',
   'POST /api/vault/visit-brief',
   'POST /api/exports',
@@ -252,6 +254,7 @@ async function relay(
   signal: AbortSignal,
 ) {
   const stream = reply.ok && url.pathname === '/api/events';
+  const original = reply.ok && url.pathname === '/api/vault/original';
   const file = reply.ok && url.pathname.endsWith('/download');
   const type = reply.headers.get('content-type')?.split(';')[0];
   const disposition = reply.headers.get('content-disposition');
@@ -259,10 +262,13 @@ async function relay(
     !reply.body ||
     (stream
       ? type !== 'text/event-stream'
-      : file
-        ? !['application/json', 'text/plain'].includes(type ?? '') ||
-          !/^attachment; filename="herspace-history\.(?:txt|json)"$/.test(disposition ?? '')
-        : type !== 'application/json')
+      : original
+        ? type !== 'application/octet-stream' ||
+          !/^attachment; filename="herspace-report\.(?:pdf|txt|md)"$/.test(disposition ?? '')
+        : file
+          ? !['application/json', 'text/plain'].includes(type ?? '') ||
+            !/^attachment; filename="herspace-history\.(?:txt|json)"$/.test(disposition ?? '')
+          : type !== 'application/json')
   ) {
     await reply.body?.cancel().catch(() => undefined);
     throw unavailable();
@@ -271,10 +277,10 @@ async function relay(
   signal.throwIfAborted();
   const begin = () => {
     res.statusCode = reply.status;
-    res.setHeader('Content-Type', type + '; charset=utf-8');
+    res.setHeader('Content-Type', original ? 'application/octet-stream' : type + '; charset=utf-8');
     res.setHeader('Cache-Control', 'private, no-store, no-transform');
     res.setHeader('X-Accel-Buffering', 'no');
-    if (file && disposition) res.setHeader('Content-Disposition', disposition);
+    if ((original || file) && disposition) res.setHeader('Content-Disposition', disposition);
     const length = reply.headers.get('content-length');
     if (!stream && length && /^[0-9]{1,12}$/.test(length)) res.setHeader('Content-Length', length);
   };

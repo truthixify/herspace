@@ -1,12 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { BoxSpace } from '../vault/box-space.js';
+import { boxJson, BoxSpace } from '../vault/box-space.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
+import { uploadBytes, downloadBytes as maxDownload, sectionBytes } from '../vault/documents.js';
+import { GatewayError, requireSuccess, type SpritesConnectorClient } from './gateway.js';
 import { sampleRecordPdf } from '../vault/pdf.js';
 
-export const maxBoxUpload = 50 * 1024 * 1024;
-const maxDownload = 64 * 1024 * 1024;
+export const maxBoxUpload = uploadBytes;
 
 const item = z.object({
   id: z.string().regex(/^\d+$/),
@@ -142,36 +142,68 @@ export class BoxVaultClient {
       (row) => row.type === 'file' && /\.(pdf|md|txt)$/i.test(row.name),
     );
   }
-  async downloadFile(fileId: string, version?: string) {
-    const response = requireSuccess(
-      'box',
-      await this.gateway.request({
-        provider: 'box',
-        method: 'GET',
-        path: `/2.0/files/${boxId(fileId)}/content` + (version ? '?version=' + boxId(version) : ''),
-        ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.download(fileId) } : {}),
-      }),
-    );
-    const error = new FileLimitError('Box downloads cannot exceed 64 MiB.');
-    if (Number(response.headers.get('content-length')) > maxDownload) {
-      await response.body?.cancel();
-      throw error;
-    }
-    if (!response.body) throw new Error('Empty Box download');
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > maxDownload) {
-        await reader.cancel();
-        throw error;
+  async downloadFile(fileId: string, version?: string, part?: { offset: number; total: number }) {
+    const start = part?.offset ?? 0;
+    const cap = part?.total ?? maxDownload;
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(cap) ||
+      start < 0 ||
+      start >= cap ||
+      cap > maxDownload
+    )
+      throw new FileLimitError('Box downloads cannot exceed 64 MiB.');
+    const end = Math.min(start + sectionBytes, cap) - 1;
+    const range = !!part && cap > sectionBytes;
+    const response = await this.gateway.request({
+      provider: 'box',
+      method: 'GET',
+      path:
+        '/2.0/files/' + boxId(fileId) + '/content' + (version ? '?version=' + boxId(version) : ''),
+      ...(range ? { headers: { range: 'bytes=' + start + '-' + end } } : {}),
+      ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.download(fileId) } : {}),
+    });
+    const interrupted = () => new GatewayError('box', 502);
+    const reader = response.body?.getReader();
+    try {
+      requireSuccess('box', response);
+      if (!reader) throw interrupted();
+      const declared = response.headers.get('content-length');
+      if (Number(declared) > maxDownload)
+        throw new FileLimitError('Box downloads cannot exceed 64 MiB.');
+      const contentRange = response.headers.get('content-range');
+      if (response.status === 206) {
+        if (!range || contentRange !== 'bytes ' + start + '-' + end + '/' + cap)
+          throw interrupted();
+      } else if (response.status !== 200 || start !== 0 || contentRange !== null)
+        throw interrupted();
+      const limit = response.status === 206 ? end - start + 1 : cap;
+      if (
+        declared !== null &&
+        (!/^\d+$/.test(declared) ||
+          Number(declared) > limit ||
+          (part && Number(declared) !== limit))
+      )
+        throw interrupted();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > maxDownload) throw new FileLimitError('Box downloads cannot exceed 64 MiB.');
+        if (size > limit) throw interrupted();
+        chunks.push(value);
       }
-      chunks.push(value);
+      if (!size || (part && size !== limit) || (declared !== null && size !== Number(declared)))
+        throw interrupted();
+      return Buffer.concat(chunks, size);
+    } catch (error) {
+      if (error instanceof GatewayError || error instanceof FileLimitError) throw error;
+      throw interrupted();
+    } finally {
+      await reader?.cancel().catch(() => undefined);
     }
-    return Buffer.concat(chunks);
   }
   async uploadFile(input: Upload) {
     const error = new FileLimitError(
@@ -205,7 +237,8 @@ export class BoxVaultClient {
         ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.upload(input) } : {}),
       }),
     );
-    return z.object({ entries: z.array(item).min(1) }).parse(await response.json()).entries[0]!;
+    return z.object({ entries: z.array(item).length(1) }).parse(await boxJson(response))
+      .entries[0]!;
   }
   async verifyDeleteProtection(probeFileId = '0') {
     // Zero can identify the Box root folder but never a medical file.

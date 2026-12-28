@@ -133,8 +133,9 @@ export function BoxFolders({ view, busy, save, importFile }: Props) {
               <>
                 <h3>Select a report</h3>
                 <p className="muted">
-                  Choose a searchable PDF, UTF-8 text or Markdown file up to 64 MiB. Scans need a
-                  searchable copy. Only the file you select will be downloaded.
+                  Choose a searchable PDF up to 64 MiB and 250 pages, or UTF-8 text or Markdown up
+                  to 2 MiB. Only the file you select will be downloaded. If interrupted, select the
+                  same version again within an hour to resume.
                 </p>
                 {!view.entries.length && <p>No private reports found here.</p>}
                 {view.entries.slice(0, limit).map((f) => (

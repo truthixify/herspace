@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import type { MedicalRecord, Store } from '../storage/repositories.js';
 import type { BoxVaultClient } from '../connectors/box.js';
-import { extractRecord } from './pdf-extractor.js';
+import { extractRecord, printedDate } from './pdf-extractor.js';
 
 type Extraction = Pick<
   MedicalRecord,
@@ -30,14 +30,20 @@ export function saveRecord(
     current.filename === file.name
   )
     return current;
-  const documentDate = data.extracted_text.match(
-    /(?:collected|recorded|date)[: ]+(\d{4}-\d\d-\d\d)/i,
-  )?.[1];
   const recorded_date =
-    z.iso.date().safeParse(documentDate).data ??
+    printedDate(data.extracted_text) ??
     z.iso.date().safeParse(file.modified_at?.slice(0, 10)).data ??
     now.toISOString().slice(0, 10);
-  const row = { ...data, filename: file.name, recorded_date, pinecone_synced: 0 as const };
+  const { record_kind, extracted_text, biomarkers_json, summary } = data;
+  const row = {
+    record_kind,
+    extracted_text,
+    biomarkers_json,
+    summary,
+    filename: file.name,
+    recorded_date,
+    pinecone_synced: 0 as const,
+  };
   if (current) {
     const replace = () => {
       const source = findSource(db, profileId, current.id);

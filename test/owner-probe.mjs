@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-export async function probe(signed) {
+export async function probe(signed, pdf) {
   assert.notEqual(process.getuid(), 0);
   assert.equal(existsSync('node_modules/@workos-inc'), false);
   assert.equal(existsSync('src'), false);
@@ -39,6 +39,21 @@ export async function probe(signed) {
       assert.equal(state.setup, null);
       assert.equal(state.demo, false);
       assert.deepEqual(state.reminderSchedule.items, []);
+    } else {
+      const upload = await fetch(base + '/api/vault/local', {
+        method: 'POST',
+        body: Buffer.from(pdf.body, 'base64'),
+        headers: pdf.headers,
+      });
+      assert.equal(upload.status, 200);
+      const { record } = await upload.json();
+      assert.equal(record.original.bytes, pdf.size);
+      assert.equal(record.original.reportedDate, '2026-01-01');
+      assert.equal(record.boxSource, null);
+      console.log(
+        'Network-isolated owner read a searchable PDF and retained the original, bytes',
+        pdf.size,
+      );
     }
     const stopped = once(child, 'exit');
     child.kill('SIGTERM');

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FolderLock, Link2, RefreshCw, Upload } from 'lucide-react';
 import { boxResult, type BoxResult } from '../../../src/connectors/box-flow';
 import { launchBox, takeBoxReturn } from '../access/boxReturn';
-import { errorMessage, useApi, type State } from '../api';
+import { ApiFailure, errorMessage, useApi, type State } from '../api';
 import { BoxFolders, type BoxEntry, type BoxListing } from './BoxFolders';
 import type { VaultRecord } from './RecordViewer';
 import { Sheet } from './Sheet';
@@ -16,7 +16,7 @@ type Props = {
   data: State;
   refresh: () => Promise<void>;
   open: (record: VaultRecord) => void;
-  upload: () => void;
+  upload: (destination: NonNullable<BoxListing['selected']>) => void;
   pending: boolean;
 };
 export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
@@ -30,21 +30,22 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
   const [message, say] = useState('');
   const [busy, wait] = useState(false);
   const [disconnect, ask] = useState(false);
-  const [uploadReady, accept] = useState(false);
+  const [uploadReady, accept] = useState<BoxListing['selected']>(null);
+  const [transferring, track] = useState(false);
   const lock = useRef(false);
   const latest = useRef(grant);
   latest.current = grant;
   useEffect(() => {
     list(undefined);
-    accept(false);
+    accept(null);
     if (!grant.enabled) return;
     const controller = new AbortController();
     api<Pick<BoxListing, 'selected'>>('vault/box', undefined, 'GET', {}, controller.signal)
       .then((r) => {
-        if (!controller.signal.aborted) accept(!!r.selected?.records);
+        if (!controller.signal.aborted) accept(r.selected);
       })
       .catch(() => {
-        if (!controller.signal.aborted) accept(false);
+        if (!controller.signal.aborted) accept(null);
       });
     return () => controller.abort();
   }, [grant.enabled, grant.approval, grant.grantedAt, api]);
@@ -115,7 +116,7 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
     )
       throw unavailable();
     list(next);
-    accept(!!next.selected?.records);
+    accept(next.selected);
     if (next.invalidated) await refresh();
   }
   async function decide(item: Grant, granted: boolean) {
@@ -132,7 +133,7 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
     )
       throw unavailable();
     if (!granted) {
-      accept(false);
+      accept(null);
       list(undefined);
     }
     await refresh();
@@ -192,6 +193,7 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
     if (!entry.selection) return;
     void run(async () => {
       try {
+        track(true);
         const reply = await api<{ record: VaultRecord }>('vault/import', {
           selection: entry.selection,
         });
@@ -211,9 +213,10 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
         show(false);
         open(reply.record);
       } catch (error) {
-        list(undefined);
+        if (!(error instanceof ApiFailure) || error.status !== 502) list(undefined);
         throw error;
       } finally {
+        track(false);
         await refresh();
       }
     });
@@ -232,10 +235,14 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
             <RefreshCw size={17} />
             Sync from Box
           </button>
-          {uploadReady && (
-            <button className="secondary" disabled={pending || busy} onClick={upload}>
+          {uploadReady?.records && (
+            <button
+              className="secondary"
+              disabled={pending || busy}
+              onClick={() => upload(uploadReady)}
+            >
               <Upload size={17} />
-              Upload Lab PDF
+              Save to Box
             </button>
           )}
         </div>
@@ -265,7 +272,13 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
               </p>
             )}
             {message && <p role="status">{message}</p>}
-            {busy && <p role="status">Checking Box…</p>}
+            {busy && (
+              <p role="status">
+                {transferring
+                  ? 'Checking the file version, downloading and reading the report…'
+                  : 'Checking Box…'}
+              </p>
+            )}
             {candidate ? (
               <div className="flow">
                 <h3>Check the account you chose</h3>

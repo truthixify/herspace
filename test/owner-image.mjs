@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { renderPdf } from '../src/vault/pdf.ts';
 import { signRequest } from '../src/managed/sign.ts';
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const pub = (k) => k.export({ type: 'spki', format: 'der' }).toString('base64url');
@@ -27,16 +28,39 @@ const target = {
   body: Buffer.alloc(0),
   method: 'GET',
 };
-const signed = signRequest(privateKey, target, {
+const principal = {
   channel: 'native',
   device: randomUUID(),
   session: randomUUID(),
   until: Date.now() + 60000,
-});
+};
+const signed = signRequest(privateKey, target, principal);
+const doc = await renderPdf('Document', (page) =>
+  page.text('Report date: 2026-01-01').text('Searchable text'),
+);
+const form = new FormData();
+form.append('file', new Blob([doc], { type: 'application/pdf' }), 'document.pdf');
+const submission = new Response(form);
+const entry = {
+  owner,
+  environment,
+  path: '/api/vault/local',
+  method: 'POST',
+  body: Buffer.from(await submission.arrayBuffer()),
+  headers: { 'content-type': submission.headers.get('content-type') },
+};
+const proof = signRequest(privateKey, entry, principal);
+const args = {
+  body: entry.body.toString('base64'),
+  headers: { ...entry.headers, 'x-herspace-delegation': proof },
+  size: doc.length,
+};
 const script =
   readFileSync(new URL('./owner-probe.mjs', import.meta.url), 'utf8') +
   '\nawait probe(' +
   JSON.stringify(signed) +
+  ',' +
+  JSON.stringify(args) +
   ')\n';
 const res = spawnSync(
   'docker',
@@ -59,6 +83,8 @@ const res = spawnSync(
 );
 console.log(res.stdout);
 if (res.status !== 0) {
-  console.error(res.stderr.replaceAll(signed, '[redacted]').slice(-600));
+  console.error(
+    res.stderr.replaceAll(signed, '[redacted]').replaceAll(proof, '[redacted]').slice(-600),
+  );
   process.exitCode = 1;
 }

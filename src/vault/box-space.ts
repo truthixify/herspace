@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { safeLabel } from './documents.js';
 import { stamp } from '../connectors/assignment.js';
 import { requireSuccess, type SpritesConnectorClient } from '../connectors/gateway.js';
 import { HTTPError } from '../server/http.js';
@@ -24,6 +25,7 @@ const file = privateEntry.extend({
     .string()
     .min(1)
     .max(255)
+    .refine(safeLabel)
     .regex(/^[^\\/\x00-\x1f\x7f]+$/),
   size: z.int().nonnegative(),
   modified_at: z.iso.datetime({ offset: true }),
@@ -79,7 +81,7 @@ const unavailable = () =>
     'Box did not confirm the listing. Try again or reconnect the original account.',
   );
 const names = { records: 'Records', briefs: 'VisitBriefs' };
-async function json(response: Response) {
+export async function boxJson(response: Response) {
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401 || response.status === 403)
@@ -128,7 +130,7 @@ export class BoxSpace {
     if (this.location()?.revision !== snapshot.revision) throw changed();
   }
   private async get(path: string) {
-    return json(
+    return boxJson(
       await this.gateway.request({ provider: 'box', method: 'GET', path: '/2.0/' + path }),
     );
   }
@@ -196,7 +198,7 @@ export class BoxSpace {
       await response.body?.cancel();
       throw changed();
     }
-    const created = item.safeParse(await json(response));
+    const created = item.safeParse(await boxJson(response));
     if (
       !created.success ||
       created.data.type !== 'folder' ||

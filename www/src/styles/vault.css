@@ -298,3 +298,15 @@
   white-space: normal;
   min-height: 44px;
 }
+.report-file,
+.viewer .record-text,
+.viewer h3 {
+  overflow-wrap: anywhere;
+}
+.report-file input[hidden] {
+  display: none;
+}
+.report-file small,
+.viewer small {
+  color: var(--ink-secondary);
+}

@@ -315,6 +315,7 @@ export function runSchedulerTick(
   const store = repositories(db);
   const batches = transaction(db, () => {
     context?.check();
+    db.prepare('DELETE FROM box_sections WHERE expires<=?').run(now.toISOString());
     const profiles = store.profiles.list(profileId ? { id: profileId } : {});
     return profiles.map((profile) => {
       const candidates = planDay(now, store, profile, db);

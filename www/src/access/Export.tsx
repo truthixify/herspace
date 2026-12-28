@@ -34,8 +34,8 @@ export function CopiesList({ data }: { data: State }) {
   useEffect(() => {
     void load();
   }, [load]);
-  const files = data.records.filter(
-    (r) => r.record_kind !== 'visit_brief' || r.destination !== 'local',
+  const files = data.records.filter((r) =>
+    r.record_kind === 'visit_brief' ? r.destination !== 'local' : !!r.boxSource || !r.original,
   );
   return (
     <div className="form-stack">

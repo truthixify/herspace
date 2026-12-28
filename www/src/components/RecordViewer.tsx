@@ -3,6 +3,7 @@ import { Download, FileText } from 'lucide-react';
 import { useApi, errorMessage, shortDate, type State } from '../api';
 import { ReportReview, type Source } from './ReportReview';
 import { downloadBlob } from '../access/Export';
+import { OriginalFile } from './ImportReport';
 import { Sheet } from './Sheet';
 
 export type VaultRecord = State['records'][number];
@@ -125,7 +126,16 @@ export function RecordViewer({
       <div className="form-stack viewer">
         <div className="flow">
           <h3>{record.filename}</h3>
-          <p className="muted">{shortDate(record.recorded_date, true)}</p>
+          <p className="muted">
+            {record.original
+              ? record.original.reportedDate
+                ? 'Report date · '
+                : record.boxSource
+                  ? 'File modified · '
+                  : 'Added · '
+              : ''}
+            {shortDate(record.recorded_date, true)}
+          </p>
         </div>
         {isBrief && document && (
           <>
@@ -230,6 +240,19 @@ export function RecordViewer({
                   </p>
                 )}
               </div>
+            )}
+            {record.original && source && (
+              <>
+                {!record.boxSource && (
+                  <small>Private space · {record.original.bytes.toLocaleString()} bytes</small>
+                )}
+                {!record.original.reportedDate && (
+                  <p className="muted">
+                    Check the original for the report date. No single date was identified.
+                  </p>
+                )}
+                <OriginalFile key={record.id + ':' + record.sourceVersion} record={record} />
+              </>
             )}
             {source && !record.boxSource?.superseded && !data.demo && (
               <ReportReview

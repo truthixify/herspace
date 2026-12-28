@@ -27,8 +27,10 @@ import { auditSpriteEnvironment } from '../connectors/telemetry.js';
 import { streamEvents } from '../domain/events.js';
 import { runSchedulerTick } from '../domain/scheduler.js';
 import { schemas } from '../storage/repositories.js';
-import { extractBiomarkers } from '../vault/pdf-extractor.js';
-import { browseBox, importBox, sourceInfo } from '../vault/import.js';
+import { documentInfo, readOriginal, savePrivate } from '../vault/original.js';
+import { documentType } from '../vault/documents.js';
+import { extractRecord, extractBiomarkers } from '../vault/pdf-extractor.js';
+import { uploadVerified, browseBox, importBox, sourceInfo } from '../vault/import.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
 import { recordView, reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
@@ -631,6 +633,18 @@ export function createApp(options: Options) {
             );
           }),
         );
+      case 'GET /api/vault/original': {
+        const { data, extension } = readOriginal(store, id, searchParams);
+        authority?.check();
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Cache-Control': 'private, no-store',
+          'Content-Disposition': 'attachment; filename="herspace-report.' + extension + '"',
+          'Content-Length': data.length,
+        });
+        res.end(data);
+        return;
+      }
       case 'GET /api/vault/records': {
         const recordId = searchParams.get('id');
         if (recordId !== null) {
@@ -677,6 +691,7 @@ export function createApp(options: Options) {
             reviewedAt,
             provenance,
             boxSource: sourceInfo(store, record),
+            original: documentInfo(store, record, sourceVersion),
             extracted: record.biomarkers_json,
             sourceLines,
           });
@@ -712,7 +727,10 @@ export function createApp(options: Options) {
       case 'POST /api/vault/import': {
         consent.require('box');
         const changed = () => events.emit({ type: 'vault_synced', profileId: id, count: 0 });
-        const imported = await importBox(store, box, await readJson(), now, changed);
+        const imported = await importBox(store, box, await readJson(), now, changed, () => {
+          authority?.check();
+          consent.require('box');
+        });
         consent.require('box');
         if (!imported.replayed) events.emit({ type: 'vault_synced', profileId: id, count: 1 });
         return sendJson(res, {
@@ -746,10 +764,41 @@ export function createApp(options: Options) {
           records: contextFor(store, profile, now).records,
         });
       }
+      case 'POST /api/vault/local':
       case 'POST /api/vault/upload': {
-        consent.require('box');
-        const { filename, bytes } = await multipart(req, 'file', maxBoxUpload);
-        authority?.check();
+        const local = path === '/api/vault/local';
+        const check = () => {
+          authority?.check();
+          if (!local) consent.require('box');
+        };
+        check();
+        const { filename, bytes, mimeType } = await multipart(req, 'file', maxBoxUpload);
+        check();
+        if (local || !globalThis.__HERSPACE_DEV__) {
+          if (!documentType(filename, mimeType))
+            throw new HTTPError(
+              415,
+              'Choose a searchable PDF, text or Markdown report with the matching file type.',
+            );
+          const parsed = await extractRecord(filename, bytes);
+          check();
+          const saved = local
+            ? savePrivate(store, id, filename, parsed, bytes, now)
+            : await uploadVerified(
+                store,
+                box,
+                req.headers['if-match'],
+                filename,
+                bytes,
+                parsed,
+                check,
+              );
+          if (!saved.replayed) events.emit({ type: 'vault_synced', profileId: id, count: 1 });
+          return sendJson(res, {
+            replayed: saved.replayed,
+            record: recordView(store, saved.record),
+          });
+        }
         const record = await uploadRecord(store, box, id, now, filename, bytes);
         if (globalThis.__HERSPACE_DEV__ && demo && consent.demonstration)
           await verifyFixture(store, record, now);

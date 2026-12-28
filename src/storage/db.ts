@@ -248,6 +248,25 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         FOREIGN KEY(profile_id,source_id) REFERENCES entry_sources(profile_id,source_id) ON DELETE CASCADE
       ) STRICT;
       CREATE INDEX latest_box_source ON box_sources(profile_id,account,folder_id,file_id,superseded_at);`);
+      if (version < 19)
+        db.exec(`CREATE TABLE report_documents(
+        profile_id TEXT NOT NULL,source_id TEXT NOT NULL,version INTEGER NOT NULL,
+        filename TEXT NOT NULL,mime TEXT NOT NULL,sha256 TEXT NOT NULL,
+        parser TEXT NOT NULL,reported_date TEXT,page_starts_json TEXT NOT NULL,
+        original BLOB NOT NULL CHECK(length(original)>0 AND length(original)<=67108864),
+        PRIMARY KEY(profile_id,source_id,version),
+        FOREIGN KEY(profile_id,source_id,version) REFERENCES report_extractions(profile_id,source_id,version) ON DELETE CASCADE
+      ) STRICT;
+      CREATE INDEX matching_document ON report_documents(profile_id,filename,sha256);
+      CREATE TABLE box_sections(
+        profile_id TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL REFERENCES box_locations(revision) ON DELETE CASCADE,
+        file_id TEXT NOT NULL,selection TEXT NOT NULL,offset INTEGER NOT NULL CHECK(offset>=0),
+        content BLOB NOT NULL CHECK(length(content)>0 AND length(content)<=4194304),
+        sha256 TEXT NOT NULL,expires TEXT NOT NULL, PRIMARY KEY(profile_id,selection,offset)
+      ) STRICT;
+      CREATE TRIGGER discard_box_sections BEFORE UPDATE OF revision ON box_locations
+        BEGIN DELETE FROM box_sections WHERE revision=OLD.revision; END;`);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

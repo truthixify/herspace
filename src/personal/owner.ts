@@ -1,3 +1,4 @@
+import { isMainThread } from 'node:worker_threads';
 import { matchEvent } from '../connectors/audit.js';
 import { OwnerProviders } from './providers.js';
 import { delegationField, sha } from './delegation.js';
@@ -179,7 +180,7 @@ async function listen(config: Options['config']) {
   console.log('Personal service ready.');
 }
 
-if (import.meta.main) {
+if (import.meta.main && isMainThread) {
   try {
     const { config, binding } = ownerConfiguration(process.env);
     const action = process.argv[2];

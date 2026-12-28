@@ -1,3 +1,5 @@
+import { ImportReport } from '../components/ImportReport';
+import type { BoxListing } from '../components/BoxFolders';
 import { BoxAccess } from '../components/BoxAccess';
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { ChevronRight, FileText, FolderLock, RefreshCw, Settings2, Upload } from 'lucide-react';
@@ -15,6 +17,7 @@ interface Props {
 }
 export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
   const api = useApi();
+  const [destination, selectReport] = useState<BoxListing['selected']>();
   const [preferences, setPreferences] = useState(false);
   const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
   const [result, setResult] = useState('');
@@ -99,7 +102,14 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
               <span>
                 {record.filename}
                 {record.outdated && <small>Out of date · Prepare a new brief</small>}
-                <small>{shortDate(record.recorded_date, true)}</small>
+                <small>
+                  {record.original && !record.original.reportedDate
+                    ? record.boxSource
+                      ? 'File modified · '
+                      : 'Added · '
+                    : ''}
+                  {shortDate(record.recorded_date, true)}
+                </small>
               </span>
               <ChevronRight size={18} />
             </button>
@@ -146,7 +156,7 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
         <div className="section-head">
           <h2>
             <FolderLock size={21} />
-            Box medical vault
+            {__HERSPACE_DEV__ ? 'Box medical vault' : 'Medical vault'}
           </h2>
         </div>
         {__HERSPACE_DEV__ ? (
@@ -174,15 +184,21 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
             )}
           </>
         ) : (
-          <BoxAccess
-            data={data}
-            refresh={refresh}
-            open={setOpen}
-            pending={!!pending}
-            upload={() => picker.current?.click()}
-          />
+          <>
+            <button className="secondary" disabled={!!pending} onClick={() => selectReport(null)}>
+              <Upload size={17} />
+              Add a private report
+            </button>
+            <BoxAccess
+              data={data}
+              refresh={refresh}
+              open={setOpen}
+              pending={!!pending}
+              upload={selectReport}
+            />
+          </>
         )}
-        {canSync && (
+        {__HERSPACE_DEV__ && canSync && (
           <input
             aria-label="Choose a lab report"
             ref={picker}
@@ -209,6 +225,20 @@ export function VaultScreen({ data, refresh, choose, applyTracking }: Props) {
       </section>
       {briefs.length > 0 && list(briefs, 'Visit briefs')}
       {list(files, 'Medical records')}
+      {!__HERSPACE_DEV__ && destination !== undefined && (
+        <ImportReport
+          destination={destination}
+          close={() => selectReport(undefined)}
+          open={(record) => {
+            setError('');
+            selectReport(undefined);
+            setOpen(record);
+            void refresh().catch(() =>
+              setError('Your report was saved. Reopen Vault to refresh the list.'),
+            );
+          }}
+        />
+      )}
       {preferences && (
         <ProfileSettings data={data} refresh={refresh} close={() => setPreferences(false)} />
       )}

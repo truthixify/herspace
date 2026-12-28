@@ -118,7 +118,8 @@ const authenticated = new WeakMap<IncomingMessage, Buffer<ArrayBuffer>>();
 export function payloadLimit(method: string, target: string) {
   if (method === 'GET' || method === 'HEAD') return 0;
   const path = target.split('?')[0];
-  if (method === 'POST' && path === '/api/vault/upload') return maxBoxUpload;
+  if (method === 'POST' && (path === '/api/vault/upload' || path === '/api/vault/local'))
+    return maxBoxUpload;
   if (method === 'POST' && path === '/api/companion/voice') return audioLimit - 1 + 64 * 1024;
   return 64 * 1024;
 }
@@ -162,7 +163,7 @@ export async function jsonBody(request: IncomingMessage): Promise<unknown> {
 export async function multipart(request: IncomingMessage, field: string, limit: number) {
   const type = request.headers['content-type'] ?? '';
   if (!/^multipart\/form-data;/i.test(type)) throw new HTTPError(415, 'Expected a file upload.');
-  const bytes = await readBody(request, limit + 64 * 1024);
+  const bytes = await readBody(request, field === 'file' ? limit : limit + 64 * 1024);
   const form = await new Response(bytes, { headers: { 'content-type': type } })
     .formData()
     .catch(() => {
