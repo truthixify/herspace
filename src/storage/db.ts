@@ -150,7 +150,7 @@ export function openDatabase(path: string): DatabaseSync {
     registerLocalDate(db);
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version > 6)
+      if (typeof version !== 'number' || version > 7)
         throw new Error('Unsupported database schema version');
       if (version === 0) db.exec(initialSchema);
       if (version < 2) db.exec(consentSchema);
@@ -161,7 +161,19 @@ export function openDatabase(path: string): DatabaseSync {
       if (version < 4) createSourceSchema(db);
       if (version < 5) createEpisodes(db);
       if (version < 6) createHistory(db);
-      db.exec('PRAGMA user_version = 6');
+      if (version < 7)
+        db.exec(`
+      CREATE TABLE schedule_snapshots(
+        profile_id TEXT PRIMARY KEY REFERENCES profile(id) ON DELETE CASCADE,
+        snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json))
+      ) STRICT;
+      CREATE TABLE device_schedules(
+        profile_id TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,device_id TEXT NOT NULL,
+        revision INTEGER NOT NULL, permission TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY(profile_id,device_id)
+      ) STRICT;
+      `);
+      db.exec('PRAGMA user_version = 7');
     });
     return db;
   } catch (error) {

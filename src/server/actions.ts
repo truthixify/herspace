@@ -15,7 +15,8 @@ import { localTime } from '../domain/dates.js';
 import type { EventBus } from '../domain/events.js';
 import { calculatePregnancy } from '../domain/pregnancy.js';
 import { evaluateClinicalSafety } from '../domain/safety.js';
-import { schedulePainCheck } from '../domain/scheduler.js';
+import { horizon } from '../domain/schedule.js';
+import { candidates, schedulePainCheck } from '../domain/scheduler.js';
 import { schemas, pain, type Store, type Profile } from '../storage/repositories.js';
 import { HTTPError } from './http.js';
 
@@ -283,7 +284,9 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
   const { snoozeMinutes } = z
     .strictObject({ snoozeMinutes: z.int().min(1).max(1440).optional() })
     .parse(body);
-  const reminder = store.reminders.get(id);
+  const saved = store.reminders.get(id);
+  const reminder =
+    saved ?? candidates(now, store, profile, horizon(now)).find((entry) => entry.id === id);
   if (!reminder || reminder.profile_id !== profile.id)
     throw new HTTPError(404, 'Reminder unavailable.');
   const { value } = oncePerEvent(
@@ -291,19 +294,24 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
     'reminder',
     { id, snoozeMinutes },
     capture,
-    () => ({
-      id,
-      value: store.reminders.update(
+    () => {
+      if (!saved) store.reminders.create(reminder);
+      if (reminder.status === 'acknowledged' && snoozeMinutes)
+        throw new HTTPError(409, 'This reminder is no longer active.');
+      return {
         id,
-        snoozeMinutes
-          ? {
-              status: 'snoozed',
-              due_at: new Date(now.getTime() + snoozeMinutes * 60000).toISOString(),
-              delivered_at: null,
-            }
-          : { status: 'acknowledged' },
-      ),
-    }),
+        value: store.reminders.update(
+          id,
+          snoozeMinutes
+            ? {
+                status: 'snoozed',
+                due_at: new Date(now.getTime() + snoozeMinutes * 60000).toISOString(),
+                delivered_at: null,
+              }
+            : { status: 'acknowledged' },
+        ),
+      };
+    },
     (source) => store.reminders.get(source),
   );
   return value;

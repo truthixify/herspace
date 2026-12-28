@@ -16,6 +16,7 @@ export interface Environments {
     res: ServerResponse,
     authority: Authority | 'scheduler',
   ) => Promise<void>;
+  revokeSchedule?: (environment: string, id: string) => void;
   close: () => Promise<void>;
 }
 
@@ -96,6 +97,14 @@ export class LocalEnvironments implements Environments {
     } finally {
       this.grants.delete(req);
     }
+  }
+  revokeSchedule(environment: string, id: string) {
+    if (!this.active.has(environment) && !existsSync(join(this.directory, environment + '.db')))
+      return;
+    const space = this.open(environment);
+    space.db
+      .prepare("UPDATE device_schedules SET permission='revoked',updated_at=? WHERE device_id=?")
+      .run(this.clock().toISOString(), id);
   }
   async close() {
     for (const { db, app } of this.active.values()) {

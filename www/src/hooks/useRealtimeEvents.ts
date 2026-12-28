@@ -39,7 +39,7 @@ export function useRealtimeEvents(
     let stopped = false;
     let reconnecting = false;
     function connect() {
-      source = new EventSource('/api/events');
+      source = new EventSource('/api/events?schedule=1');
       source.onopen = () => {
         if (stopped) return;
         setConnected(true);
@@ -80,6 +80,7 @@ export function useRealtimeEvents(
         'consents_changed',
         'tracking_changed',
         'history_changed',
+        'schedule_changed',
         'conversation_saved',
         'safety_alert',
         'brief_ready',
@@ -92,12 +93,14 @@ export function useRealtimeEvents(
       if (!document.hidden) void refresh();
     };
     document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
     return () => {
       stopped = true;
       source.close();
       clearTimeout(retry);
       setConnected(false);
       document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
     };
   }, [profileId, refresh]);
 

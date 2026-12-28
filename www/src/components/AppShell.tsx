@@ -60,7 +60,12 @@ export function AppShell() {
     try {
       const next = await api<State>('state');
       if (ticket === sequence.current) {
-        setData(next);
+        setData((current) =>
+          current?.profile.id === next.profile.id &&
+          current.reminderSchedule.revision > next.reminderSchedule.revision
+            ? current
+            : next,
+        );
         setError('');
       }
     } catch (e) {

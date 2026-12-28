@@ -27,7 +27,7 @@ Open the local URL printed by Vite. It starts at [127.0.0.1:5173](http://127.0.0
 
 ## One person, one private Sprite
 
-The intended deployment gives each person a dedicated, persistent Fly.io Sprite. One Node process serves the React app, HTTP API, and server-sent events. A SQLite database on the Sprite stores the profile, logs, conversations, records, and activity outcomes. A scheduler checks for upcoming periods, hydration, prenatal routines, and follow-ups after high pain scores. Quiet hours use the profile’s time zone.
+The intended deployment gives each person a dedicated, persistent Fly.io Sprite. One Node process serves the React app, HTTP API, and server-sent events. A SQLite database on the Sprite stores the profile, logs, conversations, records, and activity outcomes. A scheduler checks for upcoming periods, hydration, prenatal routines, and follow-ups after high pain scores. Quiet hours use the profile’s time zone. The [seven-day schedule](docs/spec.md#45-scheduling-and-delivery) is separate from due reminders. A connected client can replace its schedule after a snooze, a cancellation or a missed connection. The browser shows notices while open. Server dispatch does not confirm that an operating system displayed an alert.
 
 Live mode sends selected data to external providers. [Sprites Connectors](https://docs.fly.io/flyctl/cmd/fly_sprites_connectors) hold provider credentials outside the Sprite. HerSpace calls the gateway with non-secret connection IDs. Review each provider’s permissions and data handling before using personal information.
 

@@ -1,3 +1,4 @@
+import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
 import { history, changeHistory } from './history.js';
 import { startPregnancy, modifyPregnancy } from './pregnancies.js';
 import { sourceMatches } from '../storage/episodes.js';
@@ -55,7 +56,17 @@ export function createApp(options: Options) {
   const streams = new Set<ServerResponse>();
   const inspect = () => auditSpriteEnvironment(env, config);
   const mode = config.HERSPACE_CONNECTOR_MODE;
+  function schedule(id: string, force = false) {
+    const profile = store.profiles.get(id);
+    if (profile) return scheduleFor(store, profile, clock(), events, force);
+  }
+  function tick(id: string) {
+    const delivered = runSchedulerTick(clock(), db, events, id);
+    schedule(id);
+    return delivered;
+  }
   function state(profile: Parameters<typeof dashboard>[1], now: Date) {
+    const reminderSchedule = scheduleFor(store, profile, now, events);
     const current = dashboard(store, profile, now);
     const conversations = current.conversations.map((c) => ({
       ...c,
@@ -63,6 +74,8 @@ export function createApp(options: Options) {
     }));
     return {
       ...current,
+      reminderSchedule,
+      scheduleRevision: reminderSchedule.revision,
       conversations,
       mode,
       demo,
@@ -91,7 +104,7 @@ export function createApp(options: Options) {
     if (gate && key === 'POST /api/cron/tick') {
       if (!gate.scheduler(req)) throw new HTTPError(403, 'Scheduler authorization required.');
       z.strictObject({}).parse(await jsonBody(req));
-      return sendJson(res, { delivered: runSchedulerTick(clock(), db, events, 'owner').length });
+      return sendJson(res, { delivered: tick('owner').length });
     }
     const authority = gate?.authorize(req);
     const readJson = async () => {
@@ -148,8 +161,23 @@ export function createApp(options: Options) {
       ) => T,
     ) => {
       const { data, capture } = capturedWrite(req, await readJson(), now);
-      return action({ ...scope, profile: store.profiles.get(id)! }, data, capture);
+      const response = await action({ ...scope, profile: store.profiles.get(id)! }, data, capture);
+      schedule(id);
+      return response;
     };
+    if (key === 'POST /api/reminders/applied') {
+      if (!authority) throw new HTTPError(403, 'Pair this device before applying a schedule.');
+      const { revision, permission } = z
+        .strictObject({
+          revision: z.int().positive(),
+          permission: z.enum(['granted', 'denied', 'unavailable']),
+        })
+        .parse(await readJson());
+      schedule(id);
+      if (!recordDevicePlan(db, id, authority.device.id, clock(), revision, permission))
+        throw new HTTPError(409, 'Refresh the reminder schedule before applying it.');
+      return sendJson(res, { revision, permission, deviceDelivery: 'unknown' });
+    }
     if (key === 'GET /api/history')
       return sendJson(res, history(scope, searchParams, gate?.environment));
     const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);
@@ -182,6 +210,7 @@ export function createApp(options: Options) {
         .strictObject({ granted: z.boolean(), version: z.number().int().positive() })
         .parse(await readJson());
       const consents = consent.decide(consentPurpose.parse(purpose), body.granted, body.version);
+      schedule(id, true);
       events.emit({ type: 'consents_changed', profileId: id });
       return sendJson(res, { consents });
     }
@@ -210,7 +239,9 @@ export function createApp(options: Options) {
             minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
           })
           .parse(await readJson());
-        return sendJson(res, await companionTurn(scope, profile, input, now));
+        const result = await companionTurn(scope, store.profiles.get(id)!, input, now);
+        schedule(id);
+        return sendJson(res, result);
       }
       case 'POST /api/companion/voice': {
         consent.require('voice');
@@ -226,10 +257,14 @@ export function createApp(options: Options) {
                 .optional()
                 .parse(form.get('previewTranscript') ?? undefined)
             : undefined;
-        return sendJson(
-          res,
-          await companionTurn(scope, profile, { bytes, mimeType, previewTranscript }, now),
+        const result = await companionTurn(
+          scope,
+          store.profiles.get(id)!,
+          { bytes, mimeType, previewTranscript },
+          now,
         );
+        schedule(id);
+        return sendJson(res, result);
       }
       case 'GET /api/relief/catalog': {
         const context = contextFor(store, profile, now);
@@ -335,7 +370,13 @@ export function createApp(options: Options) {
         authority?.watch(res);
         streams.add(res);
         res.once('close', () => streams.delete(res));
-        return streamEvents(events, id, res, authority?.check);
+        return streamEvents(
+          events,
+          id,
+          res,
+          authority?.check,
+          searchParams.get('schedule') === '1',
+        );
       case 'POST /api/cron/tick': {
         const { simulate } = z
           .strictObject({ simulate: z.boolean().optional() })
@@ -357,7 +398,7 @@ export function createApp(options: Options) {
           events.emit({ type: 'reminder_due', profileId: id, reminder });
           return sendJson(res, { delivered: [reminder] });
         }
-        return sendJson(res, { delivered: runSchedulerTick(now, db, events, id) });
+        return sendJson(res, { delivered: tick(id) });
       }
       case 'POST /api/sprite/verify-box-guard':
         if (gate) throw new HTTPError(403, 'This check requires a dedicated test environment.');
@@ -381,7 +422,7 @@ export function createApp(options: Options) {
   const timer = setInterval(() => {
     const profiles = demo ? (['amara', 'nadia'] as const) : (['owner'] as const);
     for (const id of profiles) {
-      runSchedulerTick(clock(), db, events, id);
+      tick(id);
       if (
         store.profiles.get(id) &&
         db

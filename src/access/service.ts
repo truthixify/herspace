@@ -236,6 +236,7 @@ export function createLocalAccess(options: Options) {
     if (key === 'GET /api/devices') return sendJson(res, { devices: registry.list(device) });
     if (key === 'POST /api/session/logout') {
       registry.revoke(device.environment, device.id);
+      environments.revokeSchedule?.(device.environment, device.id);
       registry.clearCookie(res);
       return sendJson(res, { signedOut: true });
     }
@@ -245,6 +246,7 @@ export function createLocalAccess(options: Options) {
     if (req.method === 'DELETE' && remove) {
       await authority.reverify();
       registry.revoke(device.environment, remove[1]!);
+      environments.revokeSchedule?.(device.environment, remove[1]!);
       if (remove[1] === device.id) registry.clearCookie(res);
       return sendJson(res, { revoked: true });
     }

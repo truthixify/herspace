@@ -190,6 +190,10 @@ Create one logical reminder per owner, purpose and source occurrence. Examples i
 
 Return active reminders separately from an authoritative seven-day schedule including future items, snoozes and cancellations (§5.3). Emit changes after commit through SSE while connected. Refetch the schedule on launch, resume, reconnect, account or permission change. Reconcile by stable ID and revision, cancel obsolete local requests and avoid double delivery from the stream and device. A server dispatch timestamp cannot prove OS display.
 
+Schedules cover the next 168 hours. Hydration and evening check-ins use 10:00 and 18:00 local time. Prenatal routines use 09:00. A milestone or period preparation becomes available at 07:00. Defer pain follow-ups during quiet hours to the next available minute. A repeating routine that would move to another day is skipped. For a nonexistent local time use the first valid minute after the gap. For a repeated time use the first occurrence. Travel recalculates wall-clock schedules while preserving elapsed-time follow-ups and recorded history.
+
+Subscribe to `GET /api/events?schedule=1` for a `schedule_changed` event with the committed revision. Fetch `GET /api/state` after a change or missed connection. Replace the entire schedule, including removal of absent items, even if an ID has fallen out of the most recent 256 cancellations. Use the same ID for a snooze with a new revision. Paired devices can post `{revision, permission}` to `/api/reminders/applied` with `granted`, `denied` or `unavailable`. A stale revision returns `409`. This reports schedule handling only. Device display remains unknown.
+
 The initial phone release schedules known reminders on the device. A new server event created while the app is closed appears when the app next connects. Promising immediate delivery of those events requires a separately verified [remote push channel](https://capacitorjs.com/docs/apis/push-notifications). No reminder is an emergency service. Keep a visible in-app alternative when notifications are denied or delayed.
 
 ## 5. HTTP API Contract

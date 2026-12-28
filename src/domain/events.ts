@@ -6,6 +6,7 @@ export type CareEvent = { profileId: string } & (
   | { type: 'reminder_due'; reminder: Reminder }
   | { type: 'consents_changed' }
   | { type: 'tracking_changed' }
+  | { type: 'schedule_changed'; revision: number }
   | { type: 'history_changed' }
   | { type: 'log_saved'; id: string }
   | { type: 'vault_synced'; count: number }
@@ -36,6 +37,7 @@ export function streamEvents(
   profileId: string,
   response: ServerResponse,
   authorize?: () => void,
+  scheduleChanges = true,
 ) {
   response.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -53,9 +55,10 @@ export function streamEvents(
     }
     if (!response.destroyed && !response.writableEnded && !response.write(message)) response.end();
   };
-  const unsubscribe = bus.subscribe(profileId, (event) =>
-    write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`),
-  );
+  const unsubscribe = bus.subscribe(profileId, (event) => {
+    if (event.type === 'schedule_changed' && !scheduleChanges) return;
+    write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  });
   const heartbeat = setInterval(() => write(': heartbeat\n\n'), 15000);
   heartbeat.unref();
   const cleanup = () => {
