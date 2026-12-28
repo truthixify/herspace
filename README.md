@@ -9,3 +9,11 @@ Use Node.js 24 or later, npm and Make. Run `make setup` to install locked depend
 The store opens `./data/herspace.db` by default. On a Sprite, set `HERSPACE_DB_PATH=/data/herspace.db`. Keep the database private and outside the web root. Preview mode is the default. Live configuration accepts connector identifiers and a model name. Keep provider credentials out of the service environment and disk.
 
 HerSpace supports tracking and preparing questions for a clinician. It does not diagnose or prescribe medication.
+
+## Understanding estimates
+
+The cycle calendar uses the intervals between the most recent six period starts. Its fertile window is an estimate from five days before estimated ovulation through the following day. Dates can shift, especially with irregular cycles. Do not use calendar estimates as contraception. See [Johns Hopkins Medicine on the fertile window](https://www.hopkinsmedicine.org/health/wellness-and-prevention/calculating-your-monthly-fertility-window).
+
+A supplied due date takes priority over the estimate from the first day of the last period. Weekly comparisons are approximate illustrations. See the [NHS due date guide](https://www.nhs.uk/pregnancy/finding-out/due-date-calculator/) and [Cleveland Clinic’s fetal development overview](https://my.clevelandclinic.org/health/articles/7247-fetal-development-stages-of-growth).
+
+The activity catalog draws on NHS guidance for [period discomfort](https://www.nhs.uk/symptoms/period-pain/), [movement](https://www.nhs.uk/pregnancy/keeping-well/exercise/), [back discomfort](https://www.nhs.uk/pregnancy/common-symptoms/back-pain/) and [nausea in pregnancy](https://www.nhs.uk/pregnancy/common-symptoms/vomiting-and-morning-sickness/). Individual circumstances vary. Follow your care team’s advice.
