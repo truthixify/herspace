@@ -1,3 +1,4 @@
+import { openNotice } from '../storage/notices.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -254,6 +255,11 @@ export class ConsentLedger {
     return this.extra.run(purpose, work);
   }
   authorize(provider: Provider) {
+    if (
+      ['llm', 'deepgram', 'pinecone', 'workos'].includes(provider) &&
+      openNotice(this.db, 'owner')
+    )
+      throw new SharingError(409, 'Read the urgent guidance before continuing.');
     const extra = this.extra.getStore();
     if (extra) this.require(extra);
     this.require(operation[provider]);
@@ -306,6 +312,7 @@ export class ConsentLedger {
     return null;
   }
   approvedAuditAction(action: string) {
+    if (openNotice(this.db, 'owner')) return false;
     return this.gate?.providers?.workos?.actions?.includes(action) && this.grant('audit');
   }
   report(provider: Provider, success: boolean) {

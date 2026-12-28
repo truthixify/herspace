@@ -1,3 +1,4 @@
+import { guidanceKeys } from '../../../src/domain/safety-rules';
 import { z } from 'zod';
 import { managedSession } from '../../../src/managed/capabilities';
 import type { State } from '../api';
@@ -18,6 +19,14 @@ const check = z.object({
     .object({
       goal: z.enum(['cycle', 'pregnancy', 'wellbeing']).nullable(),
       completedAt: z.iso.datetime(),
+    })
+    .nullable(),
+  safetyNotice: z
+    .object({
+      id: z.uuid(),
+      action: z.enum(guidanceKeys),
+      message: z.string(),
+      rulesVersion: z.string(),
     })
     .nullable(),
   syncedAt: z.iso.datetime(),

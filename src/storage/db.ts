@@ -1,3 +1,4 @@
+import { createNotices } from './notices.js';
 import { createPreparation } from './preparation.js';
 import { ownerSchema } from './version.js';
 import { createOperations } from './operations.js';
@@ -218,6 +219,7 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
       status TEXT NOT NULL CHECK(status IN('sending','accepted','failed','unknown','confirmed')),
       provider_digest TEXT UNIQUE,confirmed_at TEXT,UNIQUE(action,resource)
       ) STRICT;`);
+      if (version < 13) createNotices(db);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

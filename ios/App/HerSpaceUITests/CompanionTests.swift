@@ -130,6 +130,41 @@ final class CompanionTests: XCTestCase {
         leave()
     }
 
+    func testUrgentGuidanceBeforeUpload() {
+        pair()
+        app.terminate()
+        app.launchArguments.append("-InterruptLogUpload")
+        app.launch()
+        tap("Quick check-in")
+        let symptom = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Chest pain'")).firstMatch
+        XCTAssertTrue(symptom.waitForExistence(timeout: 5))
+        symptom.tap()
+        let title = app.staticTexts["Please get urgent help now"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 2))
+        let action = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'emergency services'")).firstMatch
+        XCTAssertTrue(action.exists)
+        app.swipeUp()
+        tap("Save check-in")
+        tap("Done")
+        let pending = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '1 pending'")).firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        XCTAssertTrue(pending.exists)
+        tap("Care")
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(action.exists)
+        app.terminate()
+        app.launchArguments = ["-SyntheticMicrophone"]
+        app.launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 6))
+        tap("I’ve read this alert")
+        XCTAssertTrue(title.waitForNonExistence(timeout: 6))
+        leave()
+    }
+
     func testRecording() {
         pair()
         tap("Friend")

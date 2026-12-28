@@ -15,7 +15,6 @@ import { ReceiptChecker } from '../access/RemovalReceipt';
 import { DeleteEntry, entryLabels, entryLabel } from '../access/Removal';
 import { EntryFacts, Correction } from './Correction';
 import { Sheet } from './Sheet';
-import { Urgent } from './Urgent';
 import '../styles/history.css';
 
 type Page = ReturnType<typeof history>;
@@ -199,7 +198,6 @@ export function History({ data, close, vault, refresh, warn, warning }: Options)
   return (
     <Sheet title="History" onClose={close}>
       <div className="form-stack history-pane" ref={pane}>
-        {warning && !editing && <Urgent message={warning} />}
         {notice && (
           <div className="access-note" role="status">
             {notice}

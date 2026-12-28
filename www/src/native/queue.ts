@@ -2,11 +2,9 @@ import { z } from 'zod';
 import {
   evaluateClinicalSafety,
   higherSafety,
+  guidanceKeys,
   type Safety,
 } from '../../../src/domain/safety-rules.js';
-
-// The companion disallows dynamic code generation, including feature probes.
-z.config({ jitless: true });
 
 const level = z.enum(['normal', 'caution', 'urgent']);
 const checkIn = z.strictObject({
@@ -67,6 +65,7 @@ const ack = z.object({
     level,
     rulesVersion: z.string(),
     reasons: z.array(z.string()),
+    guidance: z.enum(guidanceKeys).optional(),
     actionAdvice: z.array(z.string()),
     addToVisitBrief: z.boolean(),
     bannerTitle: z.string().optional(),

@@ -280,6 +280,11 @@ it('skips stale, backdated and urgent follow-ups and retires a corrected source 
   ).toMatchObject({ safetyLevel: 'urgent' });
   await tick();
   expect((await plan()).items.filter((i) => i.kind === 'relief_checkin')).toEqual([]);
+  const { safetyNotice } = z
+    .object({ safetyNotice: z.object({ id: z.uuid() }) })
+    .parse(await owner.request('state'));
+  expect((await plan()).items).toEqual([]);
+  expect(await owner.request('safety/read', { id: safetyNotice.id })).toMatchObject({ read: true });
   const log = z
     .object({ log: z.object({ id: z.string() }) })
     .parse(await send('logs', { pain_level: 7 }));

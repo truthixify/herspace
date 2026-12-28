@@ -37,7 +37,7 @@ import { VaultScreen } from '../screens/VaultScreen';
 import { useSafetyNotice } from '../hooks/useSafetyNotice';
 import { useTheme } from '../hooks/useTheme';
 import { CheckIn } from './CheckIn';
-import { HelpButton } from './Sheet';
+import { HelpButton, OpenGuidance } from './Sheet';
 import { Urgent } from './Urgent';
 import { InspectSpriteDrawer } from './InspectSpriteDrawer';
 import { Garden, Mark, Blossom, Sprig } from './Botanical';
@@ -97,10 +97,16 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   useEffect(() => {
     if (!initial) void refresh();
   }, [refresh, initial]);
-  const { message: active, acknowledge, warn } = useSafetyNotice(data);
+  const {
+    message: active,
+    acknowledge,
+    warn,
+    saving: reading,
+    status: readingStatus,
+  } = useSafetyNotice(data, refresh);
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState(false);
-  const feed = useRealtimeEvents(data?.profile.id, refresh, !!active);
+  const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn);
   const sync = useDraftSync(warn, refresh, feed.connected);
   const pendingStrip = phone.installed && (
     <RetrySync.Provider value={sync}>
@@ -109,8 +115,9 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   );
   const alert = active && (
     <div className="priority-care">
-      <Urgent message={active} />
-      <button className="secondary" onClick={acknowledge}>
+      <Urgent message={active} announce={!checking} />
+      {readingStatus && <p role="status">{readingStatus}</p>}
+      <button className="secondary" onClick={acknowledge} disabled={reading}>
         I’ve read this alert
       </button>
     </div>
@@ -173,7 +180,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
       </button>
     </div>
   );
-  return (
+  const surface = (
     <div className="stage">
       <Garden />
       <div className="workspace">
@@ -479,5 +486,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
       )}
       {inspecting && <InspectSpriteDrawer close={() => setInspecting(false)} />}
     </div>
+  );
+  return (
+    <OpenGuidance.Provider value={{ message: active, status: readingStatus }}>
+      {surface}
+    </OpenGuidance.Provider>
   );
 }

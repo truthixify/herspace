@@ -1,9 +1,42 @@
 import type { Biomarker, Profile } from '../storage/repositories.js';
 
-export const safetyVersion = '2026-12-28.1';
+export const safetyVersion = '2026-12-28.2';
 export const urgentHelp =
   'Call local emergency services now if you’re in danger or have severe symptoms. For urgent pregnancy concerns or warning signs in the year after birth, contact your OB-GYN or maternity team immediately. If you can’t reach them, seek emergency care now.';
 export const unassessedHelp = 'This report could not be assessed. ' + urgentHelp;
+
+export const guidanceKeys = [
+  'general',
+  'unassessed',
+  'maternity',
+  'emergency',
+  'maternalEmergency',
+  'crisis',
+] as const;
+export const guidance: Record<(typeof guidanceKeys)[number], string> = {
+  general: urgentHelp,
+  unassessed: unassessedHelp,
+  maternity:
+    'Contact your OB-GYN or maternity unit immediately. For severe symptoms, or if you cannot reach them, call local emergency services now.',
+  emergency:
+    'Seek emergency care now. Call local emergency services or go to the nearest emergency department.',
+  maternalEmergency:
+    'Call local emergency services now. Tell them about the pregnancy or recent birth. If you can, also contact your OB-GYN or maternity unit immediately.',
+  crisis:
+    'Contact local emergency services now. If you can, stay with someone you trust and move away from anything you could use to hurt yourself or someone else.',
+};
+export type Guidance = keyof typeof guidance;
+const priority: Record<Guidance, number> = {
+  general: 0,
+  unassessed: 1,
+  maternity: 2,
+  emergency: 3,
+  maternalEmergency: 4,
+  crisis: 5,
+};
+export function strongerGuidance(first: Guidance, second: Guidance) {
+  return priority[second] > priority[first] ? second : first;
+}
 
 export interface SafetyInput {
   currentOrRecentPregnancy?: boolean;
@@ -18,6 +51,7 @@ export interface Safety {
   rulesVersion: string;
   level: 'normal' | 'caution' | 'urgent';
   reasons: string[];
+  guidance?: Guidance;
   bannerTitle?: string;
   bannerBody?: string;
   actionAdvice: string[];
@@ -30,9 +64,9 @@ const danger = {
   faint:
     /\b(faint(ed|ing)?|pass(ed|ing)? out|black(ed|ing)? out|lost consciousness|loss of consciousness|about to collapse)\b/,
   chest:
-    /\b(chest (pain|pressure|tightness|hurts?|ache|feels tight)|pain (in|across) (my |the )?chest|crushing chest)\b/,
+    /\b(chest (pain|pressure|tightness|hurts?|ache|feels tight)|(pain|pressure|tightness|aching) (in|across) (my |the )?chest|crushing chest)\b/,
   breathing:
-    /\b(short(ness)? of breath|breathless\w*|trouble breathing|difficulty breathing|hard to breathe|can'?t (breathe|catch my breath)|struggling to breathe)\b/,
+    /\b(short(ness)? of breath|breathless\w*|trouble breathing|difficulty breathing|hard to breathe|(can'?t|cannot|can not|unable to) (breathe|catch my breath)|struggling (to breathe|for breath)|trouble catching my breath|difficulty in breathing)\b/,
   severity:
     /\b(severe\w*|extreme\w*|sudden\w*|intense\w*|unbearable|excruciating|incapacitating|agonizing|worst|terrible|can'?t stand|doubled over)\b/,
   pain: /\b(pains?|cramp\w*|ache\w*|hurts?|hurting)\b/,
@@ -47,7 +81,7 @@ const danger = {
   fluid:
     /\b((water(s)?|fluid|liquid) (has |is |are )?(break\w*|broke\w*|leak\w*|gush\w*|trickl\w*)|(leak\w*|gush\w*|trickl\w*) (of )?(amniotic |clear |vaginal )?(fluid|liquid|water))\b/,
   vision:
-    /\b(blurr\w* (vision|sight)|vision (is )?(blurr\w*|changes?|loss|spots?|fuzzy)|seeing (spots|flashes|stars)|flashing lights|visual (disturbances?|changes?)|changes? (in|to) (my |the )?(sight|vision)|seeing double|vision (has )?changed|double vision|spots in my vision)\b/,
+    /\b(blurr\w* (vision|sight)|vision (is )?(blurr\w*|changes?|loss|spots?|fuzzy)|(see|seeing) (spots|flashes|stars)|flashing lights|visual (disturbances?|changes?)|changes? (in|to) (my |the )?(sight|vision)|seeing double|vision (has )?changed|double vision|spots in my vision)\b/,
   swelling:
     /\b(face|facial|hands?|fingers?|eyes?)\b.{0,30}\b(swell\w*|swoll\w*|puff\w*)\b|\b(swell\w*|swoll\w*|puff\w*)\b.{0,30}\b(face|facial|hands?|fingers?|eyes?)\b/,
 };
@@ -65,29 +99,40 @@ function fever(text: string) {
 
 export function higherSafety(local: Safety, remote: Safety): Safety {
   const rank = { normal: 0, caution: 1, urgent: 2 };
+  if (local.level === 'urgent' && remote.level === 'urgent')
+    return priority[remote.guidance ?? 'general'] > priority[local.guidance ?? 'general']
+      ? remote
+      : local;
   return rank[remote.level] > rank[local.level] ? remote : local;
 }
 
+export function urgentAssessment(action: Guidance, reasons: string[] = []): Safety {
+  return {
+    rulesVersion: safetyVersion,
+    level: 'urgent',
+    guidance: action,
+    reasons,
+    bannerTitle: 'Please get urgent help now',
+    bannerBody: guidance[action],
+    actionAdvice: [guidance[action]],
+    addToVisitBrief: false,
+  };
+}
 export function evaluateClinicalSafety(input: SafetyInput): Safety {
   try {
     return assess(input);
   } catch {
-    return {
-      rulesVersion: safetyVersion,
-      level: 'urgent',
-      reasons: ['Assessment unavailable'],
-      bannerTitle: 'Please get urgent help now',
-      bannerBody: unassessedHelp,
-      actionAdvice: [unassessedHelp],
-      addToVisitBrief: false,
-    };
+    return urgentAssessment('unassessed', ['Assessment unavailable']);
   }
 }
 function assess(input: SafetyInput): Safety {
-  const denied =
-    '(?:chest pain|shortness of breath|(?:vaginal |heavy )?bleeding|spotting|fainting|fever|(?:severe )?headaches?|(?:vision|visual) changes|fluid leakage|blurry vision|changes? in (?:my |the )?(?:fetal |baby\\x27?s? )?movements?|reduced fetal movement|thoughts of self harm|suicidal thoughts)';
+  const denied = String.raw`(?:chest (?:pain|pressure|tightness)|shortness of breath|(?:trouble|difficulty) breathing|(?:vaginal |heavy )?bleeding|spotting|fainting|fever|(?:severe |persistent )?headaches?|(?:vision|visual) changes|fluid leakage|blurry vision|changes? in (?:my |the )?(?:fetal |baby'?s? )?movements?|reduced fetal movement|(?:thoughts of (?:self harm|(?:hurting|harming|killing) (?:myself|my baby|the baby))|suicidal thoughts)|loss of consciousness)`;
   const negative = new RegExp(
-    '\\b(?:no|without|denies) ' + denied + '(?: (?:or|and) ' + denied + ')*\\b',
+    "\\b(?:no|without|denies|(?:do not|don't|didn't|did not) have|(?:am |was )?not (?:having|experiencing)) (?:a |any )?" +
+      denied +
+      '(?: (?:or|and) ' +
+      denied +
+      ')*\\b',
     'g',
   );
   const text = [input.text ?? '', ...(input.symptoms ?? [])]
@@ -98,7 +143,8 @@ function assess(input: SafetyInput): Safety {
         .replace(/[’‘]/g, "'")
         .replace(/[_‐‑–—-]/g, ' ')
         .replace(/\s+/g, ' ')
-        .replace(negative, '')
+        .replace(negative, ' ')
+        .replace(/\b(?:have not|haven'?t|did not|didn'?t) (?:lost|lose) consciousness\b/g, ' ')
         .replace(/\b(?:not|isn'?t|haven'?t been) (?:bleeding|spotting|suicidal|pregnant)\b/g, '')
         .replace(/\b(?:do not|don'?t) want to (?:kill|harm|hurt) myself\b/g, ''),
     )
@@ -108,12 +154,12 @@ function assess(input: SafetyInput): Safety {
   const pregnancy =
     input.mode === 'pregnancy' ||
     input.currentOrRecentPregnancy ||
-    /\b(postpartum|post partum|postnatal|gave birth|had (a |my |the )?baby|after (giving )?birth|since delivery|recently delivered|pregnant|in my (first|second|third) trimester|weeks? along)\b/.test(
+    /\b(postpartum|post partum|postnatal|gave birth|had (a |my |the )?baby|after (giving )?birth|since delivery|recent(?:ly)? (?:birth|delivered|delivery)|(?:i|just) delivered (?:\w+ )?(?:days?|weeks?|months?) ago|pregnant|in my (first|second|third) trimester|weeks? along)\b/.test(
       text,
     );
   const painLevel = Math.max(
     input.painLevel ?? 0,
-    Number(text.match(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/)?.[1] ?? 0),
+    ...Array.from(text.matchAll(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/g), (m) => Number(m[1])),
   );
   const pain = danger.pain.test(text) || painLevel > 0;
   const severe = danger.severity.test(text) || painLevel >= 8;
@@ -127,7 +173,9 @@ function assess(input: SafetyInput): Safety {
     (danger.soaking.test(text) &&
       /\b(pads?|tampons?)\b/.test(text) &&
       (danger.hourly.test(text) ||
-        /\b(quickly|rapidly|soak\w* through|flooding|in \d+ minutes?)\b/.test(text))) ||
+        /\b(quickly|rapidly|soak\w* (?:right )?through|in half an hour|flooding|in \d+ minutes?)\b/.test(
+          text,
+        ))) ||
     /\b((heavy|severe|uncontrolled|excessive) (vaginal )?bleeding|bleeding (very )?(heavily|a lot)|heavy flow)\b/.test(
       text,
     )
@@ -136,6 +184,7 @@ function assess(input: SafetyInput): Safety {
   if (severe && pain && danger.abdomen.test(text))
     urgent.push('Severe or sudden abdominal or pelvic pain');
   if (fever(text) && severe && /cramp/.test(text)) urgent.push('Fever with severe cramps');
+  const emergency = urgent.length > 0;
   if (danger.movement.test(text) && (pregnancy || /baby|fetal|foetal|kicks?/.test(text)))
     urgent.push('Change in fetal movement');
   if (pregnancy) {
@@ -151,13 +200,13 @@ function assess(input: SafetyInput): Safety {
       danger.swelling.test(text) ||
       (/head ?ache/.test(text) &&
         (severe ||
-          /persistent|swelling|won'?t (go away|stop)|doesn'?t go away|will not go away|getting worse/.test(
+          /persistent|swelling|won'?t (go away|stop)|doesn'?t go away|will not go away|not going away|getting worse|will not stop/.test(
             text,
           )))
     )
       urgent.push('Headache, vision or swelling warning sign');
     if (
-      /\b(can'?t|cannot|unable to|couldn'?t) keep (any )?(food or )?((water|fluids?|liquids?|anything) down|down (water|fluids?|liquids?|anything))\b/.test(
+      /\b(can'?t|cannot|unable to|couldn'?t) keep (any )?(food or )?((water|fluids?|liquids?|anything|water or (other )?fluids?) down|down (any )?(water|fluids?|liquids?|anything))\b/.test(
         text,
       )
     )
@@ -168,20 +217,14 @@ function assess(input: SafetyInput): Safety {
   if (!urgent.length && input.minimumLevel === 'urgent')
     urgent.push('Urgent sign reported on this device');
   if (urgent.length) {
-    const bannerBody = crisis
-      ? 'Contact local emergency services now. If you can, stay with someone you trust and move away from anything you could use to hurt yourself.'
+    const action = crisis
+      ? 'crisis'
       : pregnancy
-        ? 'Contact your OB-GYN or maternity unit immediately. For severe symptoms, or if you cannot reach them, call local emergency services now.'
-        : 'Seek emergency care now. Call local emergency services or go to the nearest emergency department.';
-    return {
-      rulesVersion: safetyVersion,
-      level: 'urgent',
-      reasons: urgent,
-      bannerTitle: 'Please get urgent help now',
-      bannerBody,
-      actionAdvice: [bannerBody],
-      addToVisitBrief: false,
-    };
+        ? emergency
+          ? 'maternalEmergency'
+          : 'maternity'
+        : 'emergency';
+    return urgentAssessment(action, urgent);
   }
   if (painLevel >= 8 || (/persistent|ongoing|recurring/.test(text) && pain && severe))
     caution.push('High or persistent pain');

@@ -1,5 +1,9 @@
 import { phone } from '../native/runtime';
-import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
+import {
+  evaluateClinicalSafety,
+  higherSafety,
+  urgentAssessment,
+} from '../../../src/domain/safety-rules';
 import { useEffect, type ReactNode, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowUp,
@@ -18,6 +22,7 @@ import {
 import { previewSilence } from '../../../src/domain/preview-audio';
 import {
   useApi,
+  ApiFailure,
   errorMessage,
   shortDate,
   type Activity,
@@ -231,6 +236,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
       return;
     }
     setUnassessed(false);
+    setLatest(undefined);
     setPending({ message, previous: last?.id });
     setError('');
     voice.stopPlayback();
@@ -246,6 +252,15 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         form.set('audio', body, 'message.' + extension);
         if (__HERSPACE_DEV__ && preview) form.set('previewTranscript', sample);
         turn = await api<Turn>('companion/voice', form);
+      }
+      if (
+        !turn.transcript?.trim() ||
+        !turn.replyText?.trim() ||
+        !turn.safety?.rulesVersion ||
+        !['caution', 'normal', 'urgent'].includes(turn.safety.level)
+      ) {
+        warn(urgentAssessment('unassessed'));
+        throw new Error('No confirmed assessment was received.');
       }
       const checked = higherSafety(
         local,
@@ -264,6 +279,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
           mode: data.profile.mode,
           currentOrRecentPregnancy: data.currentOrRecentPregnancy,
           text: turn.replyText,
+          minimumLevel: turn.safety.level === turn.safetyLevel ? undefined : turn.safetyLevel,
         }),
       );
       warn(safety);
@@ -279,7 +295,8 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         void voice.play(turn);
       await refresh();
     } catch (e) {
-      setUnassessed(typeof body !== 'string');
+      if (e instanceof ApiFailure && e.urgentAction) warn(urgentAssessment(e.urgentAction));
+      setUnassessed(typeof body !== 'string' && !(e instanceof ApiFailure && e.urgentAction));
       setError(errorMessage(e));
     } finally {
       setPending(undefined);

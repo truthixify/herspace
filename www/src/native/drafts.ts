@@ -30,7 +30,7 @@ export async function prepareWrites(owner: { scope: string; deviceId: string }, 
   const file = await draftsOnPhone();
   const queue = await file.open({ scope: owner.scope, endpoint: phone.origin });
   const saved = queue.read().book;
-  const urgent = state.conversations.findLast((row) => row.safety_level === 'urgent');
+  const urgent = state.safetyNotice;
   delivery.urgent(saved.alert || (!!urgent && urgent.id !== saved.read));
   const applied = await delivery.sync(
     owner.scope + '|' + owner.deviceId,

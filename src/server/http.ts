@@ -1,3 +1,4 @@
+import type { Guidance } from '../domain/safety-rules.js';
 import { serveDownload } from './downloads.js';
 import { SharingError } from '../domain/consent.js';
 import { sha } from '../personal/delegation.js';
@@ -24,6 +25,7 @@ export class HTTPError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly urgentAction?: Guidance,
   ) {
     super(message);
   }
@@ -86,10 +88,19 @@ export function sendError(response: ServerResponse, error: unknown) {
         ? 'Please check the submitted values.'
         : 'The request could not be completed.';
   const retryable = status === 429 || status >= 500;
+  let action = error instanceof HTTPError ? error.urgentAction : undefined;
+  if (action) {
+    try {
+      guards.get(response)?.();
+    } catch {
+      action = undefined;
+    }
+  }
   return sendJson(
     response,
     {
       error: message,
+      ...(action ? { urgentAction: action } : {}),
       code: codes[status] ?? 'request_failed',
       reference: randomUUID(),
       retryable,

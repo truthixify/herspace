@@ -1,5 +1,7 @@
+import { openNotice, requireReading } from '../storage/notices.js';
+import { localTime } from '../domain/dates.js';
 import { modelApproved } from '../vault/review.js';
-import { sourceMatches, latestEpisode } from '../storage/episodes.js';
+import { sourceMatches, latestEpisode, trackingFor } from '../storage/episodes.js';
 import { HTTPError } from '../server/http.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
@@ -60,6 +62,15 @@ export async function companionTurn(services: Services, profile: Profile, input:
         .get(profile.id)?.revision ?? 0,
     );
   const atStart = contentRevision();
+  const maternal = trackingFor(
+    store,
+    profile,
+    localTime(now, profile.timezone).date,
+  ).currentOrRecentPregnancy;
+  const review = () => {
+    if (openNotice(services.db, profile.id))
+      throw new HTTPError(409, 'Read the urgent guidance before continuing the conversation.');
+  };
   const original = latestEpisode(services.db, profile.id);
   function checkTracking() {
     const current = latestEpisode(services.db, profile.id);
@@ -74,8 +85,64 @@ export async function companionTurn(services: Services, profile: Profile, input:
       );
   }
   const isVoice = 'bytes' in input;
-  if (isVoice) consent.require('voice');
+  if (isVoice) {
+    review();
+    consent.require('voice');
+  }
   const transcript = isVoice ? (await voice.transcribeAudio(input)).transcript : input.text;
+  const first = evaluateClinicalSafety({
+    minimumLevel: isVoice ? undefined : input.minimumLevel,
+    mode: profile.mode,
+    currentOrRecentPregnancy: maternal,
+    text: transcript,
+  });
+  function urgentTurn(safety: Safety) {
+    alertUrgent(services, profile.id, safety);
+    const id = randomUUID();
+    const replyText = safety.bannerBody!;
+    try {
+      checkTracking();
+      transaction(services.db, () => {
+        if (!consent.demonstration) requireReading(services.db, profile.id, safety);
+        store.conversations.create({
+          id,
+          profile_id: profile.id,
+          role: 'companion',
+          input_mode: isVoice ? 'voice' : 'text',
+          transcript,
+          reply_text: replyText,
+          audio_available: 0,
+          safety_level: 'urgent',
+          cited_memory_ids_json: [],
+          cited_record_ids_json: [],
+          suggested_activities_json: [],
+          created_at: now.toISOString(),
+        });
+      });
+    } catch (error) {
+      throw new HTTPError(
+        error instanceof HTTPError ? error.status : 503,
+        'The message was assessed but could not be saved.',
+        safety.guidance ?? 'general',
+      );
+    }
+    events.emit({ type: 'conversation_saved', profileId: profile.id, id });
+    return {
+      id,
+      transcript,
+      replyText,
+      audioType: null,
+      audioBase64: null,
+      safetyLevel: safety.level,
+      safety,
+      suggestedActivities: [],
+      memoryCitations: [],
+      recordCitations: [],
+      memorySynced: false,
+    };
+  }
+  if (first.level === 'urgent') return urgentTurn(first);
+  review();
   const painLevel = Number(transcript.match(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/i)?.[1] ?? 0);
   checkTracking();
   const context = contextFor(store, profile, now, symptomTags(transcript));
@@ -96,19 +163,23 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const labs = /lab|test |blood|ferritin|hemoglobin|tsh|iron/i.test(transcript)
     ? recordCitations.flatMap((r) => r.biomarkers_json)
     : [];
-  const initial = evaluateClinicalSafety({
-    minimumLevel: isVoice ? undefined : input.minimumLevel,
-    mode: profile.mode,
-    currentOrRecentPregnancy: context.currentOrRecentPregnancy,
-    text: transcript,
-    painLevel,
-    biomarkers: labs,
-  });
-  const initialUrgent = initial.level === 'urgent';
+  const initial = higherSafety(
+    first,
+    evaluateClinicalSafety({
+      minimumLevel: isVoice ? undefined : input.minimumLevel,
+      mode: profile.mode,
+      currentOrRecentPregnancy: context.currentOrRecentPregnancy,
+      text: transcript,
+      painLevel,
+      biomarkers: labs,
+    }),
+  );
+  if (initial.level === 'urgent') return urgentTurn(initial);
   const memoryCitations: MemoryCitation[] = [];
-  if (!initialUrgent && context.suggestions.length && consent.allows('memory')) {
+  if (context.suggestions.length && consent.allows('memory')) {
     const query = { profileId: profile.id, queryText: transcript };
     const matches = await memory.recallMemories(query).catch(() => []);
+    review();
     const eligible = (m: MemoryCitation) =>
       sourceMatches(store, profile.id, m.id, context, true) &&
       (m.kind !== 'relief_outcome' ||
@@ -136,6 +207,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     }
   }
   checkTracking();
+  review();
   const prompt = {
     example: globalThis.__HERSPACE_DEV__ && consent.demonstration,
     context: {
@@ -152,51 +224,44 @@ export async function companionTurn(services: Services, profile: Profile, input:
     ),
     safety: initial,
   };
-  const response = initialUrgent
-    ? { text: initial.bannerBody!, activities: [], usedMemory: undefined, usedRecord: undefined }
-    : consent.allows('model')
-      ? prompt.context.records.length
-        ? await consent.withDocument('document-model', () => model.reply(prompt))
-        : await model.reply(prompt)
-      : model.local(prompt);
+  const response = consent.allows('model')
+    ? prompt.context.records.length
+      ? await consent.withDocument('document-model', () => model.reply(prompt))
+      : await model.reply(prompt)
+    : model.local(prompt);
   checkTracking();
   if (!consent.allows('memory')) memoryCitations.length = 0;
   const candidate = sanitizeCompanionReply(response.text, initial);
-  const safety = initialUrgent
-    ? initial
-    : higherSafety(
-        initial,
-        evaluateClinicalSafety({
-          mode: profile.mode,
-          currentOrRecentPregnancy: context.currentOrRecentPregnancy,
-          text: candidate,
-        }),
-      );
-  const urgent = safety.level === 'urgent';
-  if (urgent) {
-    alertUrgent(services, profile.id, safety);
-    memoryCitations.length = 0;
-  }
-  const activities = urgent ? [] : response.activities;
+  review();
+  const safety = higherSafety(
+    initial,
+    evaluateClinicalSafety({
+      mode: profile.mode,
+      currentOrRecentPregnancy: context.currentOrRecentPregnancy,
+      text: candidate,
+    }),
+  );
+  if (safety.level === 'urgent') return urgentTurn(safety);
+  const activities = response.activities;
   const replyText = safety === initial ? candidate : sanitizeCompanionReply(response.text, safety);
   const speech =
-    profile.voice_enabled && !urgent && consent.allows('voice')
+    profile.voice_enabled && consent.allows('voice')
       ? await voice.synthesizeSpeech({ text: replyText }).catch(() => null)
       : null;
   checkTracking();
+  review();
   const id = randomUUID();
-  const usedMemory = urgent
-    ? []
-    : memoryCitations.filter((m) => m.id === response.usedMemory && consent.canRecall(m.id));
-  const visibleRecords = urgent
-    ? []
-    : recordCitations.filter(
-        (r) =>
-          r.id === response.usedRecord &&
-          ((globalThis.__HERSPACE_DEV__ && consent.demonstration) ||
-            modelApproved(store, profile.id, r.id, consent)),
-      );
+  const usedMemory = memoryCitations.filter(
+    (m) => m.id === response.usedMemory && consent.canRecall(m.id),
+  );
+  const visibleRecords = recordCitations.filter(
+    (r) =>
+      r.id === response.usedRecord &&
+      ((globalThis.__HERSPACE_DEV__ && consent.demonstration) ||
+        modelApproved(store, profile.id, r.id, consent)),
+  );
   transaction(services.db, () => {
+    review();
     const turn = store.conversations.create({
       id,
       profile_id: profile.id,
@@ -211,12 +276,13 @@ export async function companionTurn(services: Services, profile: Profile, input:
       suggested_activities_json: activities.map((a) => a.id),
       created_at: now.toISOString(),
     });
-    if (!urgent && context.remindersEnabled && painLevel >= 6)
+    if (context.remindersEnabled && painLevel >= 6)
       schedulePainCheck(store, profile.id, id, turn.created_at);
-    if (!urgent) enqueueMemory({ ...services, now, profile }, id, turn.created_at);
+    enqueueMemory({ ...services, now, profile }, id, turn.created_at);
   });
   const memorySynced = (await processMemory({ ...services, now, profile }, id)) === 'complete';
   checkTracking();
+  review();
   events.emit({ type: 'conversation_saved', profileId: profile.id, id });
   return {
     id,

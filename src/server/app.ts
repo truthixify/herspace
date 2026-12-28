@@ -1,3 +1,4 @@
+import { openNotice, readNotice } from '../storage/notices.js';
 import { OwnerRights } from '../personal/rights.js';
 import { ExportLedger, exportContents } from '../access/exports.js';
 import { delegationField, sha } from '../personal/delegation.js';
@@ -401,6 +402,15 @@ export function createApp(options: Options) {
       schedule(id);
       return response;
     };
+    if (key === 'POST /api/safety/read') {
+      const input = z.strictObject({ id: z.uuid() }).parse(await readJson());
+      authority?.check();
+      if (!readNotice(db, id, input.id, clock()))
+        throw new HTTPError(409, 'There is newer guidance. Read it before continuing.');
+      schedule(id);
+      events.emit({ type: 'safety_read', profileId: id });
+      return sendJson(res, { id: input.id, read: true });
+    }
     if (key === 'POST /api/reminders/applied') {
       if (!authority) throw new HTTPError(403, 'Pair this device before applying a schedule.');
       const { revision, permission } = z
@@ -530,6 +540,8 @@ export function createApp(options: Options) {
       }
       case 'POST /api/companion/voice': {
         consent.require('voice');
+        if (openNotice(db, id))
+          throw new HTTPError(409, 'Read the urgent guidance before recording.');
         const { bytes, mimeType, form } = await multipart(req, 'audio', audioLimit - 1);
         authority?.check();
         const previewTranscript =
@@ -554,6 +566,7 @@ export function createApp(options: Options) {
         return sendJson(res, result);
       }
       case 'GET /api/relief/catalog': {
+        if (openNotice(db, id)) return sendJson(res, { activities: [] });
         const context = contextFor(store, profile, now);
         const queryText =
           context.todayLog?.symptoms_json.join(' ').replaceAll('_', ' ') ||

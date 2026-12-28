@@ -215,6 +215,18 @@ it('stops delivered, snoozed and future prompts, and invalidates obsolete activi
   });
   app.advance(7200000);
   expect(tick()).toEqual([]);
+  await phone.request('companion/chat', { text: 'How many weeks?' }, 409);
+  const alert = z
+    .object({ safetyNotice: z.object({ id: z.uuid(), action: z.literal('maternity') }) })
+    .parse(await phone.request('state'));
+  expect(await phone.request('safety/read', { id: alert.safetyNotice.id })).toMatchObject({
+    read: true,
+  });
+  expect(await phone.request('state')).toMatchObject({
+    trackingStatus: 'paused',
+    safetyNotice: null,
+    reminders: [],
+  });
   expect(await phone.request('companion/chat', { text: 'How many weeks?' })).toMatchObject({
     suggestedActivities: [],
     memoryCitations: [],

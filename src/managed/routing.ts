@@ -25,6 +25,7 @@ const routes = new Set([
   'PATCH /api/profile',
   'POST /api/periods',
   'POST /api/logs',
+  'POST /api/safety/read',
   'POST /api/pregnancies',
   'POST /api/relief/sessions',
   'POST /api/reminders/applied',

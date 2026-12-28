@@ -1,7 +1,7 @@
 import { phone } from '../native/runtime';
 import { readSetting } from '../storage';
 import { useEffect, useState, useRef } from 'react';
-import { useApi, type CareEvent, type Reminder } from '../api';
+import { useApi, type Safety, type CareEvent, type Reminder } from '../api';
 import { TIMING } from '../motion';
 
 function notificationKey(profileId: string) {
@@ -20,9 +20,12 @@ export function useRealtimeEvents(
   profileId: string | undefined,
   refresh: () => Promise<void>,
   pauseReminders: boolean,
+  warn: (s: Safety) => void,
 ) {
   const api = useApi();
   const preference = api.owner?.deviceId ?? profileId;
+  const latest = useRef(warn);
+  latest.current = warn;
   const paused = useRef(pauseReminders);
   useEffect(() => {
     paused.current = pauseReminders;
@@ -59,6 +62,10 @@ export function useRealtimeEvents(
       };
       const receive = (data: CareEvent) => {
         if (stopped || data.profileId !== profileId) return;
+        if (data.type === 'safety_alert') {
+          paused.current = true;
+          latest.current(data.safety);
+        }
         if (data.type === 'reminder_due' && !paused.current) {
           setReminder(data.reminder);
           if (document.hidden && enabled(preference!)) {
@@ -85,6 +92,7 @@ export function useRealtimeEvents(
         'schedule_changed',
         'conversation_saved',
         'safety_alert',
+        'safety_read',
         'brief_ready',
         'vault_synced',
       ];

@@ -107,6 +107,7 @@ export async function harness(t, customize = () => ({})) {
     path,
     { body, headers = {}, method = body ? 'POST' : 'GET', client = 'web', navigation = false } = {},
   ) {
+    const payload = Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined;
     return new Promise((resolve, reject) => {
       const req = request(
         {
@@ -128,10 +129,10 @@ export async function harness(t, customize = () => ({})) {
                         : config.HERSPACE_ACCESS_ORIGIN,
                 }
               : {}),
-            ...(body
+            ...(payload
               ? {
                   'Content-Type': 'application/json',
-                  'Content-Length': String(Buffer.byteLength(JSON.stringify(body))),
+                  'Content-Length': String(Buffer.byteLength(payload)),
                 }
               : {}),
             ...headers,
@@ -154,7 +155,7 @@ export async function harness(t, customize = () => ({})) {
         },
       );
       req.on('error', reject);
-      req.end(body ? JSON.stringify(body) : undefined);
+      req.end(payload);
     });
   }
   return { server, perform, fields, provider, root, config };

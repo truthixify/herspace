@@ -34,6 +34,10 @@
 
 `PUT /api/profile/setup` accepts `declineSharing: true` to record seven declines alongside the first-use receipt. Omission leaves the decisions unchanged. An existing grant requires separate review.
 
+SQLite schema 13 stores the current unread safety action independently of conversation history. `GET /api/state` includes `safetyNotice` or `null`. `POST /api/safety/read` accepts its opaque `id` and returns `{id, read: true}` or a conflict for superseded guidance. A failed urgent transcript save can include `urgentAction` to select bundled wording. See the [safety register](clinical-safety.md).
+
+SQLite schema 13 stores the current unread safety action independently of conversation history. `GET /api/state` includes `safetyNotice` or `null`. `POST /api/safety/read` accepts its opaque `id` and returns `{id, read: true}` or a conflict for superseded guidance. A failed urgent transcript save can include `urgentAction` to select bundled wording. See the [safety register](clinical-safety.md).
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

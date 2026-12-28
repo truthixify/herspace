@@ -1,3 +1,4 @@
+import { openNotice, requireReading } from '../storage/notices.js';
 import { sharedSources, type RemovalLedger } from '../access/removals.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -250,6 +251,7 @@ function reassess(scope: Scope, source: Source, entry: DailyLog) {
     painLevel: entry.pain_level,
     text: entry.free_text,
   });
+  if (!scope.consent.demonstration) requireReading(db, profile.id, safety);
   removeSafetyNote(scope, entry.id);
   if (safety.level !== 'normal') {
     const id = 'checkin-' + entry.id;
@@ -281,6 +283,7 @@ function reassess(scope: Scope, source: Source, entry: DailyLog) {
   }
   const reminderId = profile.id + ':relief_checkin:' + entry.id;
   if (
+    !openNotice(db, profile.id) &&
     tracking.remindersEnabled &&
     sourceMatches(store, profile.id, entry.id, tracking, true) &&
     safety.level !== 'urgent' &&
@@ -423,6 +426,7 @@ export async function changeHistory(
     const cleanup = retireRevision(db, source, now, existing, localDate);
     if (revisedLog) safety = reassess(scope, source, revisedLog);
     const index =
+      !openNotice(db, profile.id) &&
       !!previous &&
       previous.grant_id === scope.consent.grant('memory') &&
       previous.status !== 'cancelled' &&

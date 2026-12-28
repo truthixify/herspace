@@ -239,6 +239,14 @@ it('rechecks safety after corrections, retires reminders and citations, and supp
   const updated = await change('log', id, 2, { symptoms: ['chest_pain'], pain_level: 8 });
   expect(updated).toMatchObject({ safety: { level: 'urgent' }, memoryStatus: 'off' });
   expect(db.prepare('SELECT * FROM memory_sources WHERE source_id=?').get(id)).toBeUndefined();
+  await client.request('companion/chat', { text: 'lavender cramps' }, 409);
+  const { safetyNotice } = z
+    .object({ safetyNotice: z.object({ id: z.uuid() }) })
+    .parse(await client.request('state'));
+  expect(await client.request('safety/read', { id: safetyNotice.id })).toMatchObject({
+    read: true,
+    id: safetyNotice.id,
+  });
   expect(JSON.stringify(await recall())).not.toContain(id);
   expect((await get('?kind=log')).items).toHaveLength(1);
   await change('log', id, 3, null);

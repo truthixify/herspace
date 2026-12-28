@@ -6,7 +6,6 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import { errorMessage, type State, type Safety } from '../api';
 import { Sheet } from './Sheet';
-import { Urgent } from './Urgent';
 
 const moods = ['Calm', 'Happy', 'Sensitive', 'Anxious', 'Low', 'Exhausted'];
 const options = [
@@ -125,9 +124,9 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
     }
     close();
   }
-  const warningRef = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
-    if (open && warning) warningRef.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
+    if (open && warning) body.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
   }, [open, warning, result, error]);
   if (!open) return null;
   const saved = draft.current;
@@ -170,11 +169,6 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
   }
   return (
     <Sheet title="Quick check-in" onClose={exit}>
-      {warning && (
-        <div className="check-warning" ref={warningRef}>
-          <Urgent message={warning} />
-        </div>
-      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -207,7 +201,14 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
           </button>
         </div>
       ) : (
-        <form onSubmit={save} onChange={update} className="form-stack" autoComplete="off">
+        <form
+          ref={body}
+          onSubmit={save}
+          onInvalidCapture={(e) => warn(assess(fields(e.currentTarget), true))}
+          onChange={update}
+          className="form-stack"
+          autoComplete="off"
+        >
           <fieldset disabled={pending} className="form-stack">
             <fieldset>
               <legend>How are you feeling?</legend>
@@ -243,11 +244,24 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
                   'Chest pain',
                   'Severe abdominal pain',
                   'Heavy bleeding',
+                  'Difficulty breathing',
+                  'Fainting',
+                  'Fever with severe cramps',
+                  'Self-harm thoughts',
                   ...(pregnancy || recent
                     ? ['Spotting', 'Reduced fetal movement', 'Fluid leakage']
-                    : []),
+                    : data.currentOrRecentPregnancy
+                      ? ['Spotting', 'Fluid leakage']
+                      : []),
                   ...(pregnancy || recent || data.currentOrRecentPregnancy
-                    ? ['Vision changes', 'Severe headache', 'High fever']
+                    ? [
+                        'Vision changes',
+                        'Severe headache',
+                        'High fever',
+                        'Swollen hands',
+                        'Face swelling',
+                        'Cannot keep fluids down',
+                      ]
                     : []),
                 ].map((s) => {
                   const value = s.toLowerCase().replaceAll(' ', '_');

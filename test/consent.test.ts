@@ -1,3 +1,4 @@
+import { openNotice, readNotice } from '../src/storage/notices.js';
 import { afterEach, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import type { PersonalGate, ProviderTerms } from '../src/access/sessions.js';
@@ -242,6 +243,10 @@ it.each(['memory', 'model', 'voice', 'box', 'audit'] as const)(
     await saveLog(scope, { symptoms: ['chest_pain'] });
     expect(store.logs.list({ profile_id: 'owner' })[0]?.symptoms_json).toEqual(['chest_pain']);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const notice = openNotice(scope.db, profile.id);
+    expect(notice?.action).toBe('emergency');
+    expect(readNotice(scope.db, profile.id, notice!.id, now)).toBe(true);
+    expect(openNotice(scope.db, profile.id)).toBeNull();
     fetchImpl.mockImplementation(async (url) => {
       if (String(url).includes('/folders/'))
         return Response.json({

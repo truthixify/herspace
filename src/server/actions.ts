@@ -1,3 +1,4 @@
+import { openNotice, requireReading } from '../storage/notices.js';
 import { transaction } from '../storage/db.js';
 import { trackingFor, sourceMatches } from '../storage/episodes.js';
 import { updatePreviewTracking, verifyEpisode } from './pregnancies.js';
@@ -173,7 +174,8 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
           cited_record_ids_json: [],
           suggested_activities_json: [],
         });
-      if (safety.level !== 'urgent') {
+      if (!scope.consent.demonstration) requireReading(scope.db, profile.id, safety);
+      if (safety.level !== 'urgent' && !openNotice(scope.db, profile.id)) {
         if (
           tracking.remindersEnabled &&
           (entry.pain_level ?? 0) >= 6 &&
@@ -199,7 +201,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     if (safety.level === 'urgent') alertUrgent(scope, profile.id, safety);
     events.emit({ type: 'log_saved', id: log.id, profileId: profile.id });
   }
-  const memoryStatus = await processMemory(scope, log.id);
+  const memoryStatus = safety.level === 'urgent' ? 'off' : await processMemory(scope, log.id);
   return {
     log,
     safety,
@@ -232,6 +234,8 @@ export async function reliefSession(scope: Scope, body: unknown, capture?: Captu
     capture,
     () => {
       verifyEpisode(scope, capture);
+      if (openNotice(scope.db, profile.id))
+        throw new HTTPError(409, 'Read the urgent guidance before continuing with care.');
       if (data.action === 'start') {
         const activity = care.find((a) => a.id === data.activity_id);
         if (!activity)

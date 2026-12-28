@@ -1,3 +1,4 @@
+import { openNotice } from '../storage/notices.js';
 import { randomUUID } from 'node:crypto';
 import { recordView } from '../vault/review.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -34,6 +35,7 @@ export function enqueueMemory(
   document = false,
 ) {
   const { db, profile, consent } = scope;
+  if (openNotice(db, profile.id)) return;
   const grant = consent.atCapture('memory', occurredAt);
   const extra = document ? consent.atCapture('document-memory', occurredAt) : null;
   if (!grant || extra === 0) return;
@@ -113,7 +115,7 @@ export async function processMemory(scope: JobContext, sourceId: string) {
   const { db, profile, now, memory, consent } = scope;
   const job = jobFor(scope, sourceId);
   const timestamp = now.toISOString();
-  if (!job) return 'off' as const;
+  if (!job || openNotice(db, profile.id)) return 'off' as const;
   if (job.status === 'complete') return consent.canRecall(sourceId) ? job.status : 'cancelled';
   if (
     ['failed', 'cancelled'].includes(job.status) ||

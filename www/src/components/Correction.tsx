@@ -3,7 +3,6 @@ import type { HistoryItem } from '../../../src/server/history';
 import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
 import { ApiFailure, errorMessage, shortDate, useApi, type Safety, type State } from '../api';
 import { entryLabels } from '../access/Removal';
-import { Urgent } from './Urgent';
 
 export function EntryFacts({ item }: { item: HistoryItem }) {
   const v = item.value;
@@ -303,7 +302,6 @@ export function Correction({
   }
   return (
     <form className="form-stack" ref={form} onSubmit={submit} autoComplete="off">
-      {warning && <Urgent message={warning} />}
       {error && (
         <p className="access-error" role="alert">
           {error}

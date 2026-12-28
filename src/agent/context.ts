@@ -1,3 +1,4 @@
+import { openNotice } from '../storage/notices.js';
 import { findSource } from '../storage/history.js';
 import { recordView } from '../vault/review.js';
 import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
@@ -37,16 +38,20 @@ export function contextFor(
     sourceMatches(store, profile.id, s.id, tracking, true),
   );
   const symptoms = [...extraSymptoms, ...(todayLog?.symptoms_json ?? [])];
-  const care = recommendReliefActivities({
-    ...(tracking.currentOrRecentPregnancy || tracking.status !== 'cycle'
-      ? { mode: 'pregnancy' as const, trimester: pregnancy?.trimester ?? null }
-      : { mode: 'cycle' as const, phase: cycle?.phase }),
-    sessions: currentSessions,
-    symptoms,
-  });
+  const safetyNotice = openNotice(store.profiles.connection(), profile.id);
+  const care = safetyNotice
+    ? []
+    : recommendReliefActivities({
+        ...(tracking.currentOrRecentPregnancy || tracking.status !== 'cycle'
+          ? { mode: 'pregnancy' as const, trimester: pregnancy?.trimester ?? null }
+          : { mode: 'cycle' as const, phase: cycle?.phase }),
+        sessions: currentSessions,
+        symptoms,
+      });
   const records = store.records.list(scope).map((r) => recordView(store, r));
   return {
     profile,
+    safetyNotice,
     date,
     time,
     cycle,
@@ -84,6 +89,7 @@ export function dashboard(store: Store, profile: Profile, now: Date) {
     .list({ ...scope, status: 'delivered' })
     .filter(
       (r) =>
+        !context.safetyNotice &&
         context.remindersEnabled &&
         (r.kind === 'appointment_prep'
           ? !!context.pregnancy

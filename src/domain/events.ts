@@ -11,6 +11,7 @@ export type CareEvent = { profileId: string } & (
   | { type: 'log_saved'; id: string }
   | { type: 'vault_synced'; count: number }
   | { type: 'brief_ready'; id: string }
+  | { type: 'safety_read' }
   | { type: 'safety_alert'; safety: Safety }
   | { type: 'conversation_saved'; id: string }
 );

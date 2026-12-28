@@ -1,6 +1,6 @@
 # Safety rule register
 
-**2026-12-28.1 · English preview · 28 December 2026**
+**2026-12-28.2 · English preview · 28 December 2026**
 
 **Qualified reviewer and decision for every row** — Unassigned, pending review. Personal use remains unapproved in every region. The regions below identify the source guidance. A reviewer for each intended region must confirm wording, referral routes, thresholds and translations and record a dated decision for the exact version before a pilot.
 
@@ -14,4 +14,8 @@
 
 The [shared rules and exact wording](../src/domain/safety-rules.ts) apply to structured selections and available text. Language matching can miss symptoms and misunderstand negation or context. An unrecognized phrase never means someone is safe. The recording itself cannot be assessed without a transcript. Help stays available independently of sign-in, save and speech. Acknowledgement records reading only.
 
-Run `make test TEST='test/safety-and-scheduler.test.ts test/server-api.test.ts'` and, after a build, `node scripts/check-browser.mjs`. [Browser cases](../scripts/check-safety.mjs) cover a failed save, delayed and conflicting responses, blocked storage, manual retry and speech failure. These are software checks. Clinical review must also consider false negatives, false positives and referral options in each region.
+Revision 2026-12-28.2 retains the review inputs and pending decisions above. The English matcher now covers additional breathlessness, pressure, recent delivery, fluid intolerance, vision and persistent headache phrases. It checks explicit denials separately from other signs in the same input and considers each reported pain score. Immediate emergency wording takes priority for severe signs, including during pregnancy. See the [wording regression set](../test/warning-register.test.ts). No automatic result confers clinical approval.
+
+In a personal space an unread alert pauses routine work. A short local action code and random reference survive restarts independent of the conversation window. A new urgent event rotates the reference. The owner can acknowledge the exact current reference on any connected device. The service clears the action, retains a reading time and rejects stale acknowledgments. Device-only warnings use protected draft storage on installed clients and a session-scoped bit on web. If device storage fails, the open screen retains the action and reports the storage problem separately. After an upgrade an older urgent conversation without an authoritative reading receipt prompts a fresh review.
+
+Run `make test TEST='test/safety-and-scheduler.test.ts test/server-api.test.ts test/warning-register.test.ts'`, `make ci` and `node --import tsx --test test/safety-browser.mjs`. For the separate isolated development client, run `node scripts/check-browser.mjs`. [Browser cases](../scripts/check-safety.mjs) cover a failed save, delayed and conflicting responses, blocked storage, manual retry and speech failure. These are software checks. Clinical review must also consider false negatives, false positives and referral options in each region.

@@ -1,3 +1,4 @@
+import { guidanceKeys, type Guidance } from '../../src/domain/safety-rules';
 import { phone } from './native/runtime';
 import { createContext, useContext } from 'react';
 import type { ConsentLedger } from '../../src/domain/consent';
@@ -47,6 +48,7 @@ export class ApiFailure extends Error {
     readonly status: number,
     message: string,
     readonly reference?: string,
+    readonly urgentAction?: Guidance,
   ) {
     super(message);
   }
@@ -119,6 +121,9 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
           'reference' in error &&
           typeof error.reference === 'string'
           ? error.reference
+          : undefined,
+        error && typeof error === 'object' && 'urgentAction' in error
+          ? guidanceKeys.find((item) => item === error.urgentAction)
           : undefined,
       );
     }

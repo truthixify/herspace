@@ -38,6 +38,10 @@ The provisioning worker registers [scheduled preparation](docs/managed.md#schedu
 
 During setup, skip dates and leave the seven sharing choices undecided or decline all seven explicitly. [Check continuity across devices](docs/managed.md#personal-entry) using a newly created account.
 
+[Urgent guidance](docs/clinical-safety.md) runs on a loaded device and the personal service. The English rules still require qualified review before personal use.
+
+[Urgent guidance](docs/clinical-safety.md) runs on a loaded device and the personal service. The English rules still require qualified review before personal use.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

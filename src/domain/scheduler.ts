@@ -1,3 +1,4 @@
+import { openNotice } from '../storage/notices.js';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   fingerprint,
@@ -149,7 +150,7 @@ export function recurring(now: Date, store: Store, profile: Profile, through: st
 export function candidates(now: Date, store: Store, profile: Profile, through: string) {
   const { date } = localTime(now, profile.timezone);
   const tracking = trackingFor(store, profile, date);
-  if (!tracking.remindersEnabled) return [];
+  if (!tracking.remindersEnabled || openNotice(store.profiles.connection(), profile.id)) return [];
   const items = recurring(now, store, profile, through);
   for (const row of store.reminders.list({ profile_id: profile.id })) {
     if (row.status === 'scheduled' || row.status === 'snoozed') {
@@ -179,7 +180,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
   const { date, time } = localTime(now, profile.timezone);
   const timestamp = now.toISOString();
   const tracking = trackingFor(store, profile, date);
-  if (!tracking.remindersEnabled) return [];
+  if (!tracking.remindersEnabled || openNotice(store.profiles.connection(), profile.id)) return [];
 
   const recent = db
     .prepare(
