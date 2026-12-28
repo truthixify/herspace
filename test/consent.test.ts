@@ -227,7 +227,7 @@ it.each(['memory', 'model', 'voice', 'box', 'audit'] as const)(
       if (purpose === 'box') return scope.box.ensureFolderStructure();
       if (purpose === 'audit') return scope.access.audit('mode.switched', now);
       if (purpose === 'memory') return saveLog(scope, { pain_level: 3 });
-      return companionTurn(scope, profile, { text: 'Hello again' }, now);
+      return companionTurn(scope, profile, { text: 'Hello again', spoken: true }, now);
     };
     if (purpose === 'box' || purpose === 'audit')
       await expect(action()).rejects.toThrow(/unavailable/);

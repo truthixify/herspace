@@ -106,17 +106,25 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     data.mode === 'preview';
   const [testing, test] = useState(false);
   const canRecord = voiceAvailable || (localCheck && testing);
-  const voiceEnabled = !!data.profile.voice_enabled;
+  const [speakHere, setSpeakHere] = useState(preview);
+  const voiceEnabled = voiceAvailable && speakHere && !!data.profile.voice_enabled;
   const sample = data.pregnancy
     ? 'My hips ache. What helped me last time?'
     : 'My lower back cramps are rough today and I’m exhausted.';
   const prompt = data.pregnancy
     ? 'What can I ask at my next visit?'
     : 'What helped my cramps last time?';
-  const voice = useVoice(canRecord && !alert, (reason) => {
-    setUnassessed(!!reason && !reason.includes('Replay'));
+  const voice = useVoice(canRecord && !alert, (reason, playback) => {
+    setUnassessed(!!reason && !playback);
     setError(reason);
   });
+  useEffect(() => {
+    if (!voiceEnabled) {
+      voice.stopPlayback();
+      setLatest(undefined);
+      setSpeakHere(false);
+    }
+  }, [voiceEnabled]);
   const speaking = voice.phase === 'speaking';
   const listening = voice.phase === 'listening';
   const recording = listening || voice.phase === 'asking' || voice.phase === 'finishing';
@@ -147,11 +155,16 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
 
   async function toggleVoice() {
     setSavingVoice(true);
+    if (voiceEnabled) {
+      setSpeakHere(false);
+      setLatest(undefined);
+    }
     setError('');
     voice.stopPlayback();
     try {
       await api('profile', { voice_enabled: voiceEnabled ? 0 : 1 }, 'PATCH');
       await refresh();
+      if (!voiceEnabled) setSpeakHere(true);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -189,12 +202,17 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     try {
       let turn: Turn;
       if (typeof body === 'string') {
-        turn = await api<Turn>('companion/chat', { text: message, minimumLevel: local.level });
+        turn = await api<Turn>('companion/chat', {
+          text: message,
+          minimumLevel: local.level,
+          spoken: voiceEnabled,
+        });
         setText('');
       } else {
         const form = new FormData();
         const extension = body.type.split(';')[0]?.split('/')[1] ?? 'webm';
         form.set('audio', body, 'message.' + extension);
+        if (voiceEnabled) form.set('spoken', '1');
         if (__HERSPACE_DEV__ && preview) form.set('previewTranscript', sample);
         turn = await api<Turn>('companion/voice', form, 'POST', {}, signal);
       }
@@ -229,7 +247,10 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
       );
       warn(safety);
       if (!mounted.current) return;
-      setLatest(safety.level === 'urgent' ? undefined : turn);
+      const safe = safety.level !== 'urgent' && !blocked.current;
+      setLatest(safe && mayPlay() ? turn : undefined);
+      if (safe && voiceEnabled && mayPlay() && !turn.audioBase64)
+        setError('Spoken reply unavailable. The full text is here.');
       if (
         safety.level !== 'urgent' &&
         !blocked.current &&
@@ -266,7 +287,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             aria-label={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
             title={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
             onClick={toggleVoice}
-            disabled={busy || occupied}
+            disabled={savingVoice || occupied || (!!pending && !voiceEnabled)}
           >
             {voiceEnabled ? <Volume2 size={21} /> : <VolumeX size={21} />}
           </button>

@@ -171,7 +171,17 @@ export async function multipart(request: IncomingMessage, field: string, limit: 
     });
   if (
     !globalThis.__HERSPACE_DEV__ &&
-    ([...form.keys()].some((name) => name !== field) || form.getAll(field).length !== 1)
+    ([...form.keys()].some(
+      (name) =>
+        name !== field &&
+        !(
+          field === 'audio' &&
+          name === 'spoken' &&
+          form.getAll(name).length === 1 &&
+          form.get(name) === '1'
+        ),
+    ) ||
+      form.getAll(field).length !== 1)
   )
     throw new HTTPError(422, 'Submit a single file.');
   const file = form.get(field);

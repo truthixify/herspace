@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { privateServices } from './route-harness.mjs';
 import { withPartners, qualify } from './partner-harness.mjs';
+import { encodeSelection } from '../www/src/voice/clip.ts';
 import { safetyVersion } from '../src/domain/safety-rules.ts';
 
 async function establish(t) {
@@ -46,7 +47,12 @@ async function establish(t) {
     };
     p.write(p.roles, { [listen]: reply });
     const form = new FormData();
-    form.set('audio', new Blob([new Uint8Array(64)], { type: 'audio/webm' }), 'message.webm');
+    form.set(
+      'audio',
+      new Blob([encodeSelection([new Float32Array(16000)], 16000, 0, 1)], { type: 'audio/wav' }),
+      'message.wav',
+    );
+    form.set('spoken', '1');
     const payload = new Response(form);
     const response = await a.web.send('companion/voice', {
       body: Buffer.from(await payload.arrayBuffer()),

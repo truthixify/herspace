@@ -16,6 +16,7 @@ interface GatewayRequest {
   headers?: Record<string, string>;
   body?: RequestInit['body'];
   timeoutMs?: number;
+  signal?: AbortSignal;
   auditId?: string;
   beforeSend?: () => void;
   preview?: PreviewConnectorMode;
@@ -193,6 +194,7 @@ export class SpritesConnectorClient {
     );
     verify?.();
     this.consent?.authorize(provider);
+    input.signal?.throwIfAborted();
     input.beforeSend?.();
     const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000, input.auditId);
     const started = performance.now();
@@ -202,12 +204,13 @@ export class SpritesConnectorClient {
         if (!input.preview) throw new Error('A local connector response is required in preview');
         response = await input.preview();
       } else {
+        const deadline = AbortSignal.timeout(input.timeoutMs ?? 30000);
         response = await this.fetchImpl(url, {
           method,
           headers,
           body,
           redirect: 'error',
-          signal: AbortSignal.timeout(input.timeoutMs ?? 30000),
+          signal: input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
         });
       }
       verify?.();

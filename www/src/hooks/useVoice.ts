@@ -2,19 +2,20 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Turn } from '../api';
 import { phone } from '../native/runtime';
 import { foreground, interrupted, microphoneAvailable, Recording } from '../voice/recorder';
+import { playSpeech } from '../voice/playback';
 import type { Clip } from '../voice/clip';
 
 type Phase = 'idle' | 'asking' | 'listening' | 'finishing' | 'speaking';
 type Session = 'off' | 'ready' | 'paused';
 
-export function useVoice(allowed: boolean, report: (message: string) => void) {
+export function useVoice(allowed: boolean, report: (message: string, playback?: boolean) => void) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [session, setSession] = useState<Session>('off');
   const [seconds, setSeconds] = useState(0);
   const [clip, store] = useState<Clip>();
   const [analyser, setAnalyser] = useState<AnalyserNode>();
   const context = useRef<AudioContext | null>(null);
-  const playback = useRef<HTMLAudioElement | null>(null);
+  const playback = useRef<AbortController | null>(null);
   const microphone = useRef<Recording | null>(null);
   const press = useRef<{ id: number; started: number } | null>(null);
   const unsent = useRef<Clip | undefined>(undefined);
@@ -39,13 +40,9 @@ export function useVoice(allowed: boolean, report: (message: string) => void) {
   }
 
   function stopPlayback() {
-    const player = playback.current;
+    generation.current++;
+    playback.current?.abort();
     playback.current = null;
-    if (player) {
-      player.pause();
-      player.removeAttribute('src');
-      player.load();
-    }
     if (!microphone.current) {
       setPhase('idle');
       setAnalyser(undefined);
@@ -64,37 +61,34 @@ export function useVoice(allowed: boolean, report: (message: string) => void) {
     )
       return;
     stopPlayback();
-    const audio = new Audio('data:' + turn.audioType + ';base64,' + turn.audioBase64);
-    audio.disableRemotePlayback = true;
-    playback.current = audio;
-    const ctx = prepareAudio();
-    let source: MediaElementAudioSourceNode | undefined;
-    let node: AnalyserNode | undefined;
-    const ended = () => {
-      audio.onpause = audio.onended = audio.onerror = null;
-      source?.disconnect();
-      node?.disconnect();
-      if (playback.current === audio) stopPlayback();
+    const controller = new AbortController();
+    playback.current = controller;
+    const finish = () => {
+      if (playback.current === controller) stopPlayback();
     };
-    audio.onended = audio.onpause = ended;
-    audio.onerror = () => {
-      if (playback.current === audio) error.current('Tap Replay to listen to this reply.');
-      ended();
-    };
-    try {
-      if (ctx?.state === 'running') {
-        source = ctx.createMediaElementSource(audio);
-        node = ctx.createAnalyser();
-        source.connect(node);
-        node.connect(ctx.destination);
-        setAnalyser(node);
+    const failed = () => {
+      if (playback.current === controller) {
+        error.current(
+          'Couldn’t play this reply. The text is still here. Try Replay or check your audio output.',
+          true,
+        );
+        finish();
       }
-      await audio.play();
-      if (playback.current === audio) setPhase('speaking');
-    } catch {
-      if (playback.current === audio) error.current('Tap Replay to listen to this reply.');
-      ended();
-    }
+    };
+    error.current('', true);
+    await playSpeech(
+      prepareAudio(),
+      turn.audioType,
+      turn.audioBase64,
+      controller.signal,
+      (node) => {
+        if (playback.current !== controller) return;
+        setAnalyser(node);
+        setPhase('speaking');
+      },
+      finish,
+      failed,
+    ).catch(failed);
   }
 
   function cancel() {
@@ -177,8 +171,7 @@ export function useVoice(allowed: boolean, report: (message: string) => void) {
       unsent.current = undefined;
       microphone.current?.discard();
       microphone.current = null;
-      playback.current?.pause();
-      playback.current?.removeAttribute('src');
+      playback.current?.abort();
       playback.current = null;
       void context.current?.close();
       context.current = null;

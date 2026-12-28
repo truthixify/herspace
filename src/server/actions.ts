@@ -77,7 +77,8 @@ export function changeProfile(scope: Scope, body: unknown) {
     store.profiles.update(profile.id, updated);
     if (timelineChanged) reconcilePeriodReminders(store, profile.id, now);
   });
-  if (timelineChanged) events.emit({ type: 'history_changed', profileId: profile.id });
+  if (timelineChanged || updated.voice_enabled !== profile.voice_enabled)
+    events.emit({ type: 'history_changed', profileId: profile.id });
   if (change) events.emit({ type: 'tracking_changed', profileId: profile.id });
   if (globalThis.__HERSPACE_DEV__ && updated.mode !== profile.mode)
     void access.audit('mode.switched', now).catch(() => undefined);

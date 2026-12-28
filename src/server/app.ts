@@ -577,7 +577,8 @@ export function createApp(options: Options) {
         body.version,
         body.approval,
       );
-      schedule(id, true);
+      // Changing speech alone must not invalidate the assessed text waiting for playback.
+      schedule(id, purpose !== 'voice');
       events.emit({ type: 'consents_changed', profileId: id });
       return sendJson(res, { consents });
     }
@@ -609,6 +610,7 @@ export function createApp(options: Options) {
           .strictObject({
             text: z.string().trim().min(1).max(4000),
             minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
+            spoken: z.boolean().optional(),
           })
           .parse(await readJson());
         const result = await companionTurn(scope, store.profiles.get(id)!, input, now);
@@ -636,7 +638,7 @@ export function createApp(options: Options) {
           store.profiles.get(id)!,
           globalThis.__HERSPACE_DEV__
             ? { bytes, mimeType, previewTranscript }
-            : { bytes, mimeType },
+            : { bytes, mimeType, spoken: form.get('spoken') === '1' },
           now,
         );
         schedule(id);

@@ -31,9 +31,10 @@ interface Services {
   model: CompanionModel;
   memory: PineconeMemoryClient;
 }
-type Input =
+type Input = { spoken?: boolean } & (
   | { text: string; minimumLevel?: Safety['level'] }
-  | { bytes: Uint8Array; mimeType: string; previewTranscript?: string };
+  | { bytes: Uint8Array; mimeType: string; previewTranscript?: string }
+);
 
 function symptomTags(text: string) {
   const tags: Record<string, RegExp> = {
@@ -61,6 +62,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
         .prepare('SELECT revision FROM schedule_versions WHERE profile_id=?')
         .get(profile.id)?.revision ?? 0,
     );
+  const speechDeadline = performance.now() + 100000;
   const atStart = contentRevision();
   const maternal = trackingFor(
     store,
@@ -89,7 +91,32 @@ export async function companionTurn(services: Services, profile: Profile, input:
     review();
     consent.require('voice');
   }
-  const transcript = isVoice ? (await voice.transcribeAudio(input)).transcript : input.text;
+  async function duringVoice<T>(output: boolean, work: (signal: AbortSignal) => Promise<T>) {
+    const grant = consent.grant('voice');
+    const controller = new AbortController();
+    const unsubscribe = events.subscribe(profile.id, (event) => {
+      if (
+        event.type === 'safety_alert' ||
+        (event.type === 'consents_changed' && consent.grant('voice') !== grant) ||
+        (output &&
+          event.type === 'history_changed' &&
+          !store.profiles.get(profile.id)?.voice_enabled)
+      )
+        controller.abort();
+    });
+    try {
+      const result = await work(controller.signal);
+      controller.signal.throwIfAborted();
+      return result;
+    } finally {
+      unsubscribe();
+    }
+  }
+  const heard = isVoice
+    ? await duringVoice(false, (signal) => voice.transcribeAudio({ ...input, signal }))
+    : undefined;
+  const transcript = isVoice ? heard!.transcript : input.text;
+  const recognition = heard?.requestId ? { listenRequestId: heard.requestId } : {};
   const first = evaluateClinicalSafety({
     minimumLevel: isVoice ? undefined : input.minimumLevel,
     mode: profile.mode,
@@ -131,6 +158,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
       id,
       transcript,
       replyText,
+      ...recognition,
       audioType: null,
       audioBase64: null,
       safetyLevel: safety.level,
@@ -269,12 +297,33 @@ export async function companionTurn(services: Services, profile: Profile, input:
   if (safety.level === 'urgent') return urgentTurn(safety);
   const activities = response.activities;
   const replyText = safety === initial ? candidate : sanitizeCompanionReply(response.text, safety);
-  const speech =
-    profile.voice_enabled && consent.allows('voice')
-      ? await consent
-          .whileCurrent(checkDocuments, () => voice.synthesizeSpeech({ text: replyText }))
-          .catch(() => null)
-      : null;
+  const requested = input.spoken === true || (globalThis.__HERSPACE_DEV__ && consent.demonstration);
+  const maySpeak = () =>
+    requested &&
+    profile.voice_enabled &&
+    store.profiles.get(profile.id)?.voice_enabled &&
+    consent.allows('voice');
+  function checkSpeech() {
+    checkTracking();
+    checkDocuments();
+    review();
+    if (!maySpeak()) throw new HTTPError(409, 'Spoken replies are off.');
+  }
+  const speak = async () => {
+    if (!maySpeak() || Array.from(replyText).length > 600) return null;
+    const result = await duringVoice(true, (signal) =>
+      consent.whileCurrent(checkSpeech, () =>
+        voice.synthesizeSpeech({
+          text: replyText,
+          signal,
+          timeoutMs: Math.min(15000, Math.floor(speechDeadline - performance.now())),
+        }),
+      ),
+    );
+    checkSpeech();
+    return result;
+  };
+  let speech = await speak().catch(() => null);
   checkTracking();
   checkDocuments();
   review();
@@ -310,12 +359,16 @@ export async function companionTurn(services: Services, profile: Profile, input:
   });
   const memorySynced = (await processMemory({ ...services, now, profile }, id)) === 'complete';
   checkTracking();
+  checkDocuments();
   review();
+  if (speech && !maySpeak()) speech = null;
   events.emit({ type: 'conversation_saved', profileId: profile.id, id });
   return {
     id,
     transcript,
     replyText,
+    ...recognition,
+    ...(speech?.requestId ? { speakRequestId: speech.requestId } : {}),
     audioBase64: speech?.audioBytes.toString('base64') ?? null,
     audioType: speech?.contentType ?? null,
     safetyLevel: safety.level,
