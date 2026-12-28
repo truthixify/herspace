@@ -24,6 +24,8 @@ Urgent messages replace routine suggestions. The rules use [CDC maternal warning
 
 ## Medical records
 
+In Vault, sync records and saved briefs from Box. Open a record to read the extracted text. The API returns this text on demand for the current profile through `GET /api/vault/records?id=<record-id>`. Paired PDF and Markdown visit briefs appear as one document and stay out of lab indexing.
+
 Searchable PDFs and UTF-8 text or Markdown notes are parsed locally. Image-only PDFs need a text layer. Flags use a printed label or the report’s own reference range. Unmarked values remain informational. [MedlinePlus explains why reference ranges vary](https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/).
 
 The Box adapter limits downloads to 64 MiB and uploads to 50 MiB including multipart headers. It generates a one-page PDF and a Markdown copy in `HerSpace/VisitBriefs`. The deletion check addresses only a fixed non-file sentinel. Preview operations use synthetic responses and cannot verify a live gateway policy. See [Fly’s connector catalog](https://fly.io/sprites/ecosystem/) and [Box multipart uploads](https://developer.box.com/guides/uploads/direct/file).

@@ -138,6 +138,8 @@ it('audits names without copying secret values', () => {
     'OPENROUTER_KEY',
     'GEMINI_KEY',
     'WORKOS_API_KEY',
+    'WORKOS_KEY',
+    'LLM_KEY',
     'SOME_TOKEN',
     'A_SECRET',
     'AN_API_KEY',

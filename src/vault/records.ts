@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import type { Store } from '../storage/repositories.js';
+import type { MedicalRecord, Store } from '../storage/repositories.js';
 import type { BoxVaultClient } from '../connectors/box.js';
 import { extractRecord } from './pdf-extractor.js';
 
-type Extraction = Awaited<ReturnType<typeof extractRecord>>;
+type Extraction = Pick<
+  MedicalRecord,
+  'record_kind' | 'extracted_text' | 'biomarkers_json' | 'summary'
+>;
 function saveRecord(
   store: Store,
   profileId: string,
@@ -39,6 +42,33 @@ export async function syncRecords(store: Store, box: BoxVaultClient, profileId: 
   for (const file of await box.listRecords(folders.records)) {
     const doc = await extractRecord(file.name, await box.downloadFile(file.id));
     result.push(saveRecord(store, profileId, file, doc, now));
+  }
+  const briefs = await box.listRecords(folders.briefs);
+  const files = new Map(briefs.map((file) => [file.name.toLowerCase(), file]));
+  for (const file of briefs) {
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.md') && files.has(name.slice(0, -3) + '.pdf')) continue;
+    const existing = store.records.list({ profile_id: profileId, box_file_id: file.id })[0];
+    if (existing?.record_kind === 'visit_brief' && existing.filename === file.name) {
+      result.push(existing);
+      continue;
+    }
+    const readable = files.get(name.replace(/\.pdf$/, '.md')) ?? file;
+    const document = await extractRecord(readable.name, await box.downloadFile(readable.id));
+    result.push(
+      saveRecord(
+        store,
+        profileId,
+        file,
+        {
+          extracted_text: document.extracted_text,
+          biomarkers_json: [],
+          record_kind: 'visit_brief',
+          summary: 'OB-GYN Visit Brief',
+        },
+        now,
+      ),
+    );
   }
   return result;
 }

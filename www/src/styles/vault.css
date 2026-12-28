@@ -1,0 +1,237 @@
+.vault {
+  padding-top: 6px;
+  gap: 15px;
+}
+.vault-head {
+  margin-right: -8px;
+  gap: 6px;
+}
+.vault-head select[aria-label] {
+  width: auto;
+  min-height: 44px;
+  padding: 6px 21px 6px 8px;
+  margin: 0 0 0 auto;
+  font-size: 14px;
+  color: var(--ink-secondary);
+  border: none;
+  background-color: transparent;
+}
+.segments {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+  padding: 4px;
+  gap: 3px;
+}
+.segments button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+  font-weight: 550;
+  font-size: clamp(12px, 3.4vw, 14px);
+  border-radius: 9px;
+}
+.segments svg {
+  width: 18px;
+  height: 18px;
+}
+.segments button[aria-pressed='true'] {
+  color: var(--action-text);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.segments button + button[aria-pressed='true'] {
+  color: var(--accent-sage);
+}
+.milestone {
+  margin-top: 12px;
+  background: var(--glass);
+  padding: 16px 18px 2px;
+  border-radius: var(--radius-card);
+  font-size: 14px;
+}
+.milestone-title {
+  position: relative;
+  padding-right: 58px;
+  margin-bottom: 8px;
+}
+.milestone-title svg {
+  position: absolute;
+  top: -5px;
+  right: 5px;
+  width: 53px;
+  height: 94px;
+  transform: rotate(20deg);
+  color: var(--accent-sage);
+}
+.milestone-title .eyebrow {
+  color: var(--accent-sage);
+}
+.milestone-title h2 {
+  margin: 7px 0 3px;
+  font-size: 27px;
+}
+.milestone .text-btn {
+  color: var(--accent-sage);
+}
+.kicks {
+  border-top: 1px solid var(--border-strong);
+  padding-top: 3px;
+}
+.milestone details {
+  margin-top: 0;
+}
+.milestone summary {
+  color: var(--accent-sage);
+}
+.milestone details p {
+  padding-bottom: 15px;
+}
+.vault-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vault-actions h2 {
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 6px;
+}
+.vault-actions h2 svg {
+  color: var(--accent-sage);
+  margin-top: -4px;
+}
+.vault-actions > .section-head + p {
+  margin: -6px 0 3px;
+}
+.vault-actions .secondary {
+  min-height: 48px;
+}
+.vault-actions .primary {
+  font-size: clamp(13px, 3.6vw, 14px);
+  padding-inline: 9px;
+}
+.vault input[type='file'][hidden] {
+  display: none;
+}
+.record-group {
+  border-top: 1px solid var(--border-strong);
+  padding-top: 18px;
+}
+.record-group > h2 {
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+.record + .record {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.open-record {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 7px 0;
+  font-weight: 550;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.open-record span {
+  overflow-wrap: anywhere;
+}
+.open-record small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.open-record svg {
+  color: var(--accent-sage);
+}
+.open-record svg:last-child {
+  margin-left: auto;
+}
+.open-record:hover {
+  color: var(--action-text);
+}
+.record > p {
+  white-space: pre-line;
+}
+.markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.markers li {
+  font-size: 12px;
+  line-height: 1.55;
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 6px 11px;
+}
+.markers li > span:nth-child(2) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.markers li.flag-high,
+.markers li.flag-low {
+  background: var(--wash);
+}
+.markers li.flag-high strong,
+.markers li.flag-low strong {
+  color: var(--action-text);
+}
+.markers li.flag-normal strong {
+  color: var(--accent-sage);
+}
+.viewer {
+  gap: 14px;
+}
+.saved-brief {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.saved-brief svg {
+  color: var(--accent-sage);
+  margin-top: 2px;
+}
+.saved-brief p {
+  font-size: 14px;
+  color: var(--accent-sage);
+  font-weight: 550;
+}
+.saved-brief span {
+  display: block;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+.record-text {
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+.brief-text {
+  border-top: 1px solid var(--border-strong);
+  padding-top: 20px;
+}
+.brief-text h3 {
+  margin: 16px 0 7px;
+  color: var(--accent-sage);
+}
+.brief-text p {
+  font-size: 14px;
+  margin-top: 4px;
+}
+.brief-text p:last-child {
+  font-size: 12px;
+  padding-top: 12px;
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}

@@ -189,7 +189,14 @@ export function AppShell() {
                     refresh={refresh}
                   />
                 )}
-                {tab === 'Vault' && <VaultScreen data={data} choose={choose} />}
+                {tab === 'Vault' && (
+                  <VaultScreen
+                    key={data.profile.id}
+                    data={data}
+                    choose={choose}
+                    refresh={refresh}
+                  />
+                )}
               </>
             )}
           </main>
@@ -273,7 +280,13 @@ export function AppShell() {
                       <Icon size={21} />
                     </span>
                     <span className="persona-name">{name}</span>
-                    <span className="persona-detail">{detail}</span>
+                    <span className="persona-detail">
+                      {data.profile.id === id
+                        ? data.pregnancy
+                          ? 'Pregnancy · Week ' + data.pregnancy.gestationalWeeks
+                          : 'Cycle'
+                        : detail}
+                    </span>
                     {data.profile.id === id && <Check size={17} />}
                   </button>
                 ))}

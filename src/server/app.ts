@@ -40,7 +40,7 @@ export function createApp(options: Options) {
       'Content-Security-Policy',
       "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
     );
-    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://localhost');
     const key = req.method + ' ' + path;
     if (!path.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD')
@@ -156,12 +156,20 @@ export function createApp(options: Options) {
       }
       case 'POST /api/relief/sessions':
         return sendJson(res, await reliefSession(scope, await jsonBody(req)));
-      case 'GET /api/vault/records':
+      case 'GET /api/vault/records': {
+        const recordId = searchParams.get('id');
+        if (recordId !== null) {
+          const record = store.records.get(recordId);
+          if (!record || record.profile_id !== id) throw new HTTPError(404, 'Record unavailable.');
+          return sendJson(res, { text: record.extracted_text });
+        }
         return sendJson(res, { records: contextFor(store, profile, now).records });
+      }
       case 'POST /api/vault/sync': {
         const records = await syncRecords(store, box, id, now);
         for (const record of records)
-          if (!record.pinecone_synced) await indexRecord(store, memory, record);
+          if (record.record_kind !== 'visit_brief' && !record.pinecone_synced)
+            await indexRecord(store, memory, record);
         events.emit({ type: 'vault_synced', profileId: id, count: records.length });
         return sendJson(res, {
           count: records.length,

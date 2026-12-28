@@ -15,7 +15,18 @@ export function contextFor(
   const cycle = calculateCycle(profile, store.periods.list(scope), date);
   const pregnancy = profile.mode === 'pregnancy' ? calculatePregnancy(profile, date) : null;
   const logs = store.logs.list({ ...scope, log_date: date });
-  const todayLog = logs[0] ?? null;
+  const todayLog =
+    logs.find(
+      (log) =>
+        log.fetal_kicks === null ||
+        log.symptoms_json.length > 0 ||
+        log.free_text.trim() ||
+        [log.mood, log.pain_level, log.sleep_hours, log.hydration_glasses, log.energy_level].some(
+          (value) => value !== null,
+        ),
+    ) ??
+    logs[0] ??
+    null;
   const recentSessions = store.sessions.list(scope);
   const symptoms = [...extraSymptoms, ...(todayLog?.symptoms_json ?? [])];
   const care = recommendReliefActivities({

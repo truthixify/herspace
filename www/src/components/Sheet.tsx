@@ -15,6 +15,7 @@ export function Sheet({
   technical?: boolean;
 }) {
   const label = useId();
+  const side = technical && window.matchMedia('(min-width:600px)').matches;
   const ref = useRef<HTMLDialogElement>(null);
   const { reduced, spring } = useCalmMotion();
   useEffect(() => {
@@ -36,8 +37,8 @@ export function Sheet({
       }}
     >
       <motion.section
-        initial={reduced ? false : { y: 20, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
+        initial={reduced ? false : { x: side ? 48 : 0, y: side ? 0 : 20, opacity: 0 }}
+        animate={{ x: 0, y: 0, opacity: 1 }}
         transition={spring}
         className="sheet-body"
       >

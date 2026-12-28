@@ -6,6 +6,9 @@ import { chromium } from 'playwright-core';
 import { loadConfig } from '../dist/config.js';
 import { createApp } from '../dist/server/app.js';
 import { openDatabase } from '../dist/storage/db.js';
+import { sampleRecordPdf } from '../dist/vault/pdf.js';
+import { extractText } from 'unpdf';
+import { readFile } from 'node:fs/promises';
 import { repositories } from '../dist/storage/repositories.js';
 
 process.env.TZ = 'UTC';
@@ -201,6 +204,102 @@ async function flow() {
     await click('Browser reminders');
     await visible(page.getByText(/Browser reminders are on/));
     await click('Dismiss notification');
+    await page.setViewportSize({ width: 375, height: 812 });
+    await click('Vault');
+    await click('Pregnancy Mode');
+    await click('Edit dates');
+    await page.getByText('Due date', { exact: true }).click();
+    await page.getByLabel('Estimated due date').fill('2027-05-28');
+    await click('Save pregnancy dates');
+    await visible(page.getByText('Week 18 · Day 3'));
+    await click('Log a kick');
+    await visible(page.getByText('1 kick today'));
+    await page.reload();
+    await visible(page.getByText('Week 18', { exact: true }));
+    await click('Care');
+    await visible(page.getByText('Side-lying hip release', { exact: true }).first());
+    assert.equal(await page.getByText('A warm wrap for cramps').count(), 0);
+    assert.equal(await page.getByText('4–7–8 breathing').count(), 0);
+    await click('Vault');
+    await visible(page.getByText('1 kick today'));
+    await click('Edit dates');
+    await page.getByText('Last period', { exact: true }).click();
+    await page.getByLabel('First day of last period').fill('2026-08-21');
+    await click('Save pregnancy dates');
+    await visible(page.locator('.segments button[aria-pressed=true]:enabled'));
+    assert.equal(store.profiles.get('amara').lmp_date, '2026-08-21');
+    assert.equal(store.profiles.get('amara').due_date, null);
+    await click('Cycle Mode');
+    await visible(page.locator('.segments button[aria-pressed=true]', { hasText: 'Cycle Mode' }));
+    await page.reload();
+    await visible(page.getByText('Day 2', { exact: true }));
+    await click('Vault');
+    await click('Sync from Box');
+    await visible(page.getByText('Checked 1 document in preview.'));
+    await visible(page.locator('li.flag-low', { hasText: 'Ferritin' }));
+    const file = page.getByLabel('Choose a lab report');
+    await file.evaluate((input) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File([new Uint8Array(50 * 1024 * 1024 + 1)], 'oversize.pdf', {
+          type: 'application/pdf',
+        }),
+      );
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await visible(page.getByText(/under 50 MiB/));
+    const chooser = page.waitForEvent('filechooser');
+    await click('Upload Lab PDF');
+    await (
+      await chooser
+    ).setFiles({
+      name: 'Example December lab.pdf',
+      mimeType: 'application/pdf',
+      buffer: await sampleRecordPdf('lab'),
+    });
+    const viewer = page.getByRole('dialog');
+    await visible(viewer.locator('.record-text'));
+    assert.match(await viewer.innerText(), /Ferritin 11 ng.mL · Low/);
+    await click('Close');
+    await click('Generate Next OB-GYN Visit Brief');
+    await visible(viewer.locator('.brief-text'));
+    assert.match(await viewer.innerText(), /Box upload simulated/);
+    const downloading = page.waitForEvent('download');
+    await click('Download one-page PDF');
+    const pdf = await downloading;
+    assert.match(pdf.suggestedFilename(), /Visit Brief.*pdf/);
+    const pages = await extractText(new Uint8Array(await readFile(await pdf.path())));
+    assert.equal(pages.totalPages, 1);
+    assert.match(pages.text.join(' '), /Ferritin/);
+    await click('Close');
+    await click('Sync from Box');
+    await visible(page.getByText('Checked 3 documents in preview.'));
+    await page.reload();
+    await click('Vault');
+    await page.getByRole('button', { name: /Visit Brief .*pdf/ }).click();
+    await visible(viewer.locator('.brief-text', { hasText: 'Record highlights' }));
+    await click('Close');
+    console.log(
+      'Passed mode changes, dates, safe care, movement, PDF upload, sync and brief download',
+    );
+    await click('Inspect Sprite');
+    await visible(viewer.getByText('zeroKeysVerified: true'));
+    await visible(viewer.getByText('Local Preview Connectors'));
+    assert.ok((await viewer.locator('.runtime').innerText()).includes('preview.db'));
+    await viewer.locator('.storage summary').click();
+    await visible(viewer.getByText('medical_records', { exact: true }));
+    await click('Verify Box Delete Protection');
+    await visible(viewer.locator('.guard-trace'));
+    const proof = await viewer.locator('.guard-trace').first().innerText();
+    assert.match(proof, /Box · DELETE.*403.*preview_mock.*Simulated blocked_by_gateway/s);
+    const trace = store.traces.list({ method: 'DELETE' })[0];
+    assert.equal(trace.outcome, 'preview_mock');
+    assert.equal(trace.status_code, 403);
+    assert.equal(trace.provider, 'box');
+    await click('Close');
+    console.log('Passed runtime details, key-name audit, preview policy check and trace');
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: /Nadia/ }).click();
     await visible(page.getByText('Week 18', { exact: true }));
     await click('Friend');

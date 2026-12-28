@@ -40,7 +40,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
             ? `Week ${pregnancy.gestationalWeeks}, day ${pregnancy.remainderDays}  /  Trimester ${pregnancy.trimester}  /  Due ${pregnancy.estimatedDueDate}`
             : 'Pregnancy dates not recorded',
           kicks.length
-            ? `Recorded movements: ${kicks.reduce((a, b) => a + b, 0)} across ${kicks.length} check-ins. No clinical threshold inferred.`
+            ? `Recorded movements: ${kicks.reduce((a, b) => a + b, 0)} across ${kicks.length} ${kicks.length === 1 ? 'check-in' : 'check-ins'}. No clinical threshold inferred.`
             : 'No movement counts recorded.',
         ]
       : [

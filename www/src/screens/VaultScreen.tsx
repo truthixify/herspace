@@ -1,28 +1,178 @@
-import { shortDate, type State } from '../api';
-export function VaultScreen({ data, choose }: { data: State; choose: (id: string) => void }) {
-  return (
-    <div className="screen">
-      <h1>Vault</h1>
-      {data.demo && (
-        <label>
-          Preview profile
-          <select value={data.profile.id} onChange={(e) => choose(e.target.value)}>
-            <option value="amara">Amara · Cycle</option>
-            <option value="nadia">Nadia · Week 18</option>
-          </select>
-        </label>
-      )}
-      <h2>Medical records</h2>
-      {data.records.length ? (
-        data.records.map((r) => (
-          <article key={r.id} className="flow">
-            <h3>{r.filename}</h3>
-            <p>{shortDate(r.recorded_date, true)}</p>
-            <p>{r.summary}</p>
+import { useRef, useState, type ChangeEvent } from 'react';
+import { ChevronRight, FileText, FolderLock, RefreshCw, Settings2, Upload } from 'lucide-react';
+import { api, errorMessage, shortDate, type State } from '../api';
+import { ModeSettings, ProfileSettings } from '../components/ProfileSettings';
+import { Biomarkers, RecordViewer, type Brief, type VaultRecord } from '../components/RecordViewer';
+import '../styles/vault.css';
+
+interface Props {
+  data: State;
+  refresh: () => Promise<void>;
+  choose: (id: string) => void;
+}
+export function VaultScreen({ data, refresh, choose }: Props) {
+  const [preferences, setPreferences] = useState(false);
+  const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
+  const [result, setResult] = useState('');
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<VaultRecord>();
+  const [brief, setBrief] = useState<Brief>();
+  const picker = useRef<HTMLInputElement>(null);
+  const preview = data.mode === 'preview';
+  const files = data.records.filter((record) => record.record_kind !== 'visit_brief');
+  const briefs = data.records.filter((record) => record.record_kind === 'visit_brief');
+  async function process(action: NonNullable<typeof pending>, file?: File) {
+    setError('');
+    setResult('');
+    setPending(action);
+    try {
+      if (action === 'sync') {
+        const { count } = await api<{ count: number }>('vault/sync', {});
+        setResult(
+          'Checked ' +
+            count +
+            ' ' +
+            (count === 1 ? 'document' : 'documents') +
+            (preview ? ' in preview.' : ' in Box.'),
+        );
+      } else if (action === 'upload' && file) {
+        if (!file.size || file.size >= 50 * 1024 * 1024)
+          throw new Error(
+            'Choose a nonempty file under 50 MiB. Box counts the upload headers too.',
+          );
+        if (!/\.(pdf|txt|md)$/i.test(file.name))
+          throw new Error('Choose a searchable PDF, text or Markdown file.');
+        const form = new FormData();
+        form.set('file', file);
+        const { record } = await api<{ record: VaultRecord }>('vault/upload', form);
+        setResult(preview ? 'File added locally. Box upload simulated.' : 'File saved to Box.');
+        setOpen(record);
+      } else if (action === 'brief') {
+        const response = await api<Brief>('vault/visit-brief', {});
+        setBrief(response);
+        setOpen(response.record);
+      }
+      await refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setPending(undefined);
+    }
+  }
+  function upload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void process('upload', file);
+  }
+  function list(records: VaultRecord[], title: string) {
+    return (
+      <section className="record-group">
+        <h2>{title}</h2>
+        {records.length === 0 && <p>No files yet. Add a lab report or sync your records.</p>}
+        {records.map((record) => (
+          <article key={record.id} className="record">
+            <button className="open-record" onClick={() => setOpen(record)}>
+              <FileText size={21} />
+              <span>
+                {record.filename}
+                <small>{shortDate(record.recorded_date, true)}</small>
+              </span>
+              <ChevronRight size={18} />
+            </button>
+            {record.biomarkers_json.length ? (
+              <Biomarkers record={record} />
+            ) : (
+              record.record_kind !== 'visit_brief' && <p className="muted">{record.summary}</p>
+            )}
           </article>
-        ))
-      ) : (
-        <p>No records saved yet.</p>
+        ))}
+      </section>
+    );
+  }
+  return (
+    <div className="screen vault">
+      <div className="section-head vault-head">
+        <h1>Vault</h1>
+        {data.demo && (
+          <select
+            aria-label="Preview profile"
+            value={data.profile.id}
+            onChange={(e) => choose(e.target.value)}
+            disabled={!!pending}
+          >
+            <option value="amara">Amara</option>
+            <option value="nadia">Nadia</option>
+          </select>
+        )}
+        <button
+          className="icon-btn"
+          aria-label="Your preferences"
+          title="Your preferences"
+          onClick={() => setPreferences(true)}
+        >
+          <Settings2 size={21} />
+        </button>
+      </div>
+      <ModeSettings data={data} refresh={refresh} />
+      <section className="vault-actions">
+        <div className="section-head">
+          <h2>
+            <FolderLock size={21} />
+            Box medical vault
+          </h2>
+        </div>
+        <p className="muted">
+          {preview ? 'Local preview. Use sample files only.' : 'Your private records in Box.'}
+        </p>
+        <div className="action-pair">
+          <button className="secondary" disabled={!!pending} onClick={() => process('sync')}>
+            <RefreshCw size={17} />
+            {pending === 'sync' ? 'Syncing…' : 'Sync from Box'}
+          </button>
+          <button
+            className="secondary"
+            disabled={!!pending}
+            onClick={() => picker.current?.click()}
+          >
+            <Upload size={17} />
+            {pending === 'upload' ? 'Uploading…' : 'Upload Lab PDF'}
+          </button>
+          <input
+            aria-label="Choose a lab report"
+            ref={picker}
+            type="file"
+            accept=".pdf,.md,.txt"
+            hidden
+            onChange={upload}
+          />
+        </div>
+        <button className="primary" disabled={!!pending} onClick={() => process('brief')}>
+          <FileText size={18} />
+          {pending === 'brief' ? 'Preparing your brief…' : 'Generate Next OB-GYN Visit Brief'}
+        </button>
+        {result && (
+          <p className="muted" role="status">
+            {result}
+          </p>
+        )}
+        {error && (
+          <p className="muted" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+      {briefs.length > 0 && list(briefs, 'Visit briefs')}
+      {list(files, 'Medical records')}
+      {preferences && (
+        <ProfileSettings data={data} refresh={refresh} close={() => setPreferences(false)} />
+      )}
+      {open && (
+        <RecordViewer
+          preview={preview}
+          record={open}
+          brief={brief?.record.id === open.id ? brief : undefined}
+          close={() => setOpen(undefined)}
+        />
       )}
     </div>
   );

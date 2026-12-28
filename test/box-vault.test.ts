@@ -127,6 +127,29 @@ describe('Box vault', () => {
     ).toBe('37');
     expect(transport).toHaveBeenCalledOnce();
   });
+  it('imports a Box brief as one readable document without mining its contents as a lab', async () => {
+    const { briefs } = await box.ensureFolderStructure();
+    const pdf = await box.uploadFile({
+      folderId: briefs,
+      filename: 'Past brief.pdf',
+      bytes: await sampleRecordPdf('lab'),
+      contentType: 'application/pdf',
+    });
+    await box.uploadFile({
+      folderId: briefs,
+      filename: 'Past brief.md',
+      bytes: Buffer.from('# Past brief\nFerritin 11 ng/mL Low'),
+      contentType: 'text/markdown',
+    });
+    const synced = await syncRecords(store, box, profile.id, at);
+    expect(synced).toHaveLength(2);
+    expect(synced[1]).toMatchObject({
+      record_kind: 'visit_brief',
+      extracted_text: '# Past brief\nFerritin 11 ng/mL Low',
+      box_file_id: pdf.id,
+      biomarkers_json: [],
+    });
+  });
   it('upserts synced records idempotently and supports direct text uploads', async () => {
     await syncRecords(store, box, profile.id, at);
     await uploadRecord(

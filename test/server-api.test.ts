@@ -255,6 +255,35 @@ describe('HTTP service', () => {
     expect((await state()).cycle?.cycleDay).toBe(1);
   });
 
+  it('counts individual movements without clearing the latest check-in', async () => {
+    await persona('nadia');
+    await request('logs', { mood: 'calm', pain_level: 3, symptoms: ['lower_back_pain'] });
+    await request('logs', { fetal_kicks: 1 });
+    await request('logs', { fetal_kicks: 1 });
+    expect(await request('state')).toMatchObject({
+      kicksToday: 2,
+      todayLog: { mood: 'calm', pain_level: 3, symptoms_json: ['lower_back_pain'] },
+    });
+    await request('logs', { fetal_kicks: 1, energy_level: 4 });
+    expect(await request('state')).toMatchObject({ kicksToday: 3, todayLog: { energy_level: 4 } });
+  });
+
+  it('shows extracted record text only to the current profile and keeps a single brief per PDF and Markdown pair', async () => {
+    const doc = (await state()).records[0]!;
+    const path = 'vault/records?id=' + doc.id;
+    expect(await request(path)).toMatchObject({ text: expect.stringContaining('Ferritin') });
+    const brief = z
+      .object({ record: schemas.medical_records, markdown: z.string() })
+      .parse(await request('vault/visit-brief', {}));
+    expect(await request('vault/sync', {})).toMatchObject({ count: 2 });
+    expect((await state()).records.filter((r) => r.record_kind === 'visit_brief')).toHaveLength(1);
+    expect(await request('vault/records?id=' + brief.record.id)).toEqual({ text: brief.markdown });
+    expect(repositories(db).records.get(brief.record.id)?.pinecone_synced).toBe(0);
+    await persona('nadia');
+    await request(path, undefined, 'GET', 404);
+    await request('vault/records?id=' + brief.record.id, undefined, 'GET', 404);
+  });
+
   it('syncs, uploads, indexes and generates a readable brief', async () => {
     expect(await request('vault/sync', {})).toMatchObject({ count: 1 });
     const form = new FormData();
