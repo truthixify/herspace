@@ -147,6 +147,8 @@ Use a dedicated per-owner index or a globally unique server-assigned owner names
 
 Use `HERSPACE_LLM_PROVIDER` and `HERSPACE_LLM_MODEL` with OpenRouter, Anthropic, OpenAI or Google Gemini through the gateway. Send minimum consented context. Constrain output to vetted responses and eligible activities. Validate the result locally and use safe deterministic wording on invalid or unavailable responses. Never forward raw files or a full health history.
 
+**Applied choice.** A non-urgent companion turn and its saved conversation expose `assistance`. An assisted outcome includes provider, exact model, downstream or null and the validated opening, focus and activity ID. A built-in outcome identifies unavailable, invalid, blocked or off assistance. Urgent turns have no selection. Store the applied choice and a digest of the provider response reference in `conversation_choices` with the turn. A replacement of the reply discards its old selection. Validate a single complete response from the approved recipient. Never switch routes or repeat a failed model request automatically.
+
 ### 3.6 Identity and audit
 
 A trusted sign-in front end can use WorkOS AuthKit with issuer, client, expiry, owner and organization validation. Optional WorkOS Audit Logs use a scoped custom API connector and metadata-only events. Authentication and account lifecycle must still work with an equivalent selected identity service when this integration is absent. Test the full sign-in and recovery path before describing personal access as available.

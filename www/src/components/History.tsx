@@ -200,6 +200,7 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
 }
 interface Options {
   initialEntry?: HistoryItem;
+  initialCalendar?: boolean;
   initialPatterns?: boolean;
   add: (date: string) => void;
   period: (date: string) => void;
@@ -213,6 +214,7 @@ interface Options {
 export function History({
   initialEntry,
   initialPatterns = false,
+  initialCalendar = false,
   data,
   close,
   vault,
@@ -223,7 +225,7 @@ export function History({
   period,
 }: Options) {
   const api = useApi();
-  const [calendar, toggle] = useState(false);
+  const [calendar, toggle] = useState(initialCalendar);
   const [review, patterns] = useState(initialPatterns);
   const [range, setRange] = useState<WindowFilter>({});
   const [kind, filter] = useState('');

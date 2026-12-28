@@ -183,6 +183,7 @@ export function createApp(options: Options) {
         return {
           ...c,
           reply_text: replacedReply,
+          assistance: null,
           audio_available: 0,
           lookup: { route: 'retired' as const, basis: 'changed' as const, source: null },
           suggested_activities_json: [],

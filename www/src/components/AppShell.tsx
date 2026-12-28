@@ -74,7 +74,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [tab, setTab] = useState<Tab>('Today');
   const [visitId, openVisit] = useState<string>();
   const [activity, setActivity] = useState<Activity>();
-  const [source, openHistory] = useState<HistoryItem | null>();
+  const [source, openHistory] = useState<HistoryItem | null | 'calendar'>();
   const [patterns, showPatterns] = useState(false);
   const [careClock] = useState(() => new CareClock());
   useLayoutEffect(
@@ -308,6 +308,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                   {tab === 'Friend' && (
                     <FriendScreen
+                      vault={() => navigate('Vault')}
                       history={(entry) => {
                         navigate('Today');
                         openHistory(entry);

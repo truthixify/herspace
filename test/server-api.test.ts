@@ -146,6 +146,8 @@ describe('HTTP service', () => {
     const spy = vi.spyOn(CompanionModel.prototype, 'reply').mockResolvedValueOnce({
       text: 'I have sudden severe abdominal pain',
       activities: [],
+      assistance: { kind: 'invalid' },
+      proof: undefined,
       usedMemory: 'unconfirmed',
       usedRecord: 'unconfirmed',
     });

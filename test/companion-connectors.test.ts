@@ -31,12 +31,30 @@ it.each([
   'uses the %s gateway for structured response generation and ignores unapproved content',
   async (provider, path) => {
     const choice = JSON.stringify({ opening: 'worried', focus: 'care', activityId: 'slow-breath' });
+    const modelName = provider === 'openrouter' ? 'approved/example-model' : 'example-model';
+    const confirmed = { id: 'response_id', model: modelName };
     const json =
       provider === 'anthropic'
-        ? { content: [{ text: choice }] }
+        ? {
+            ...confirmed,
+            type: 'message',
+            role: 'assistant',
+            stop_reason: 'end_turn',
+            content: [{ type: 'text', text: choice }],
+          }
         : provider === 'google-gemini'
-          ? { candidates: [{ content: { parts: [{ text: choice }] } }] }
-          : { choices: [{ message: { content: choice } }] };
+          ? {
+              responseId: 'response_id',
+              modelVersion: modelName,
+              candidates: [
+                { finishReason: 'STOP', content: { role: 'model', parts: [{ text: choice }] } },
+              ],
+            }
+          : {
+              ...confirmed,
+              ...(provider === 'openrouter' ? { provider: 'Approved' } : {}),
+              choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: choice } }],
+            };
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(json))
@@ -45,7 +63,12 @@ it.each([
       );
     const model = new CompanionModel(
       new SpritesConnectorClient(
-        loadConfig({ ...liveSettings, HERSPACE_LLM_PROVIDER: provider }),
+        loadConfig({
+          ...liveSettings,
+          HERSPACE_LLM_PROVIDER: provider,
+          HERSPACE_LLM_MODEL: modelName,
+          HERSPACE_LLM_DOWNSTREAM: provider === 'openrouter' ? 'approved' : undefined,
+        }),
         db,
         fetchImpl,
       ),
@@ -63,7 +86,7 @@ it.each([
       '1',
     );
     const input = {
-      text: 'cramps',
+      text: 'I’m worried about cramps',
       context: contextFor(repositories(db), profile, date),
       memories: [
         {
@@ -77,6 +100,7 @@ it.each([
       safety: evaluateClinicalSafety({ mode: 'cycle' }),
     };
     const answer = await model.reply(input);
+    expect(answer.assistance.kind).toBe('assisted');
     expect(answer.text).toContain('weighing on you');
     expect(answer.activities[0]?.id).toBe('slow-breath');
     const [url, init] = fetchImpl.mock.calls[0]!;

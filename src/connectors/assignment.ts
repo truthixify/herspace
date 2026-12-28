@@ -81,9 +81,10 @@ export const reviewedRoute = z
       (route.provider === 'openrouter'
         ? !!route.downstream &&
           route.model.includes('/') &&
-          !/:(?:free|nitro|floor|online|exacto|extended|thinking)$/i.test(route.model) &&
-          route.model !== 'openrouter/auto'
-        : !route.downstream && !route.model.includes('/')),
+          !route.downstream.includes('/') &&
+          !route.model.includes(':') &&
+          !/^(?:openrouter|auto)\//i.test(route.model)
+        : !route.downstream && !route.model.includes('/') && !route.model.includes(':')),
   );
 export type ReviewedRoute = z.infer<typeof reviewedRoute>;
 export const assignment = z

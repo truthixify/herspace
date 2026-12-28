@@ -25,7 +25,7 @@ import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
 
 interface Props {
-  source?: HistoryItem | null;
+  source?: HistoryItem | null | 'calendar';
   patterns: boolean;
   data: State;
   connected: boolean;
@@ -206,7 +206,8 @@ export function TodayScreen({
       )}
       {dialog === 'history' && (
         <History
-          initialEntry={initialSource}
+          initialCalendar={initialSource === 'calendar'}
+          initialEntry={initialSource === 'calendar' ? undefined : initialSource}
           initialPatterns={initialPatterns}
           add={(day) => {
             if (draft) {

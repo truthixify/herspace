@@ -39,7 +39,8 @@ import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
-  history: (entry: HistoryItem | null) => void;
+  vault: () => void;
+  history: (entry: HistoryItem | null | 'calendar') => void;
   alert?: ReactNode;
   warn: (safety: Safety) => void;
   checkIn: () => void;
@@ -48,6 +49,51 @@ interface Props {
   care: (activity: Activity) => void;
 }
 type Conversation = State['conversations'][number];
+
+function Assistance({
+  value,
+  history,
+  vault,
+}: {
+  value: Conversation['assistance'];
+  history: Props['history'];
+  vault: Props['vault'];
+}) {
+  if (!value || value.kind === 'preview') return null;
+  if (value.kind !== 'assisted') {
+    const reason = {
+      off: 'Model assistance off',
+      blocked: 'Assistance paused',
+      invalid: 'Couldn’t verify a model response',
+      unavailable: 'Model unavailable',
+    }[value.kind];
+    return <small className="assistance">Built-in reply · {reason}</small>;
+  }
+  const provider = {
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    'google-gemini': 'Google Gemini',
+    openrouter: 'OpenRouter',
+  }[value.provider];
+  return (
+    <div className="assistance">
+      <small>
+        Assisted by {provider}
+        {value.downstream ? ' via ' + value.downstream : ''} · {value.model}
+      </small>
+      {value.selection.focus === 'calendar' && (
+        <button type="button" className="text-btn" onClick={() => history('calendar')}>
+          Open calendar
+        </button>
+      )}
+      {value.selection.focus === 'records' && (
+        <button type="button" className="text-btn" onClick={vault}>
+          Open Vault
+        </button>
+      )}
+    </div>
+  );
+}
 
 function Sources({
   conversation,
@@ -171,7 +217,7 @@ function Sources({
   );
 }
 
-export function FriendScreen({ data, refresh, care, alert, warn, checkIn, history }: Props) {
+export function FriendScreen({ data, refresh, care, alert, warn, checkIn, history, vault }: Props) {
   const api = useApi();
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -472,6 +518,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn, histor
                 ) : (
                   <div className="reply">
                     <p>{c.reply_text}</p>
+                    <Assistance value={c.assistance} history={history} vault={vault} />
                     <Sources
                       data={data}
                       conversation={c}

@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -17,12 +17,18 @@ export async function untilValue(check) {
     await delay(15);
   }
 }
-export async function attachIndex(t, s, a, kind = 'documents') {
+export async function attachIndex(
+  t,
+  s,
+  a,
+  kind = 'documents',
+  directory = dirname(a.service.env.HERSPACE_DB_PATH),
+) {
   const role = rolesFor(s).find((r) => r.role === 'pinecone');
   role.kind = kind;
   const p = await withPartners(s, a, [role]);
   const namespace = 'user:' + a.row.environment;
-  const file = join(s.root, 'isolated-index');
+  const file = join(directory, 'isolated-index');
   const path = a.service.env.HERSPACE_DB_PATH;
   const db = new DatabaseSync(path);
   t.after(() => db.close());
@@ -150,7 +156,11 @@ export async function attachIndex(t, s, a, kind = 'documents') {
 export async function indexAccount(t, kind = 'documents', count = 1) {
   const s = await privateServices(t);
   const accounts = [];
-  for (let i = 0; i < count; i++) accounts.push(await attachIndex(t, s, await s.account(), kind));
+  const owners = [];
+  for (let i = 0; i < count; i++) owners.push(await s.account());
+  // Test hooks close services in registration order. Keep the shared store with the last writer to shut down.
+  const directory = dirname(owners.at(-1).service.env.HERSPACE_DB_PATH);
+  for (const a of owners) accounts.push(await attachIndex(t, s, a, kind, directory));
   assert.equal(
     (
       await qualify(

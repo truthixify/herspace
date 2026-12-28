@@ -27,9 +27,13 @@ export async function reviewAccount(t, x) {
   raw[model] = {
     status: 200,
     body: {
+      id: 'response_id',
+      model: role('llm').model,
       choices: [
         {
+          finish_reason: 'stop',
           message: {
+            role: 'assistant',
             content: JSON.stringify({ opening: 'listen', focus: 'records', activityId: null }),
           },
         },

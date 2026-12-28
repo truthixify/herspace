@@ -1,4 +1,6 @@
+import { reportQuestion, vaultQuestion } from './topic.js';
 import { recallHistory, checkReference } from './recall.js';
+import { saveAssistance } from '../storage/assistance.js';
 import { saveEvidence, lookupEvidence } from '../storage/citations.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { localTime } from '../domain/dates.js';
@@ -161,6 +163,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
       transcript,
       replyText,
       ...recognition,
+      assistance: null,
       audioType: null,
       audioBase64: null,
       safetyLevel: safety.level,
@@ -176,10 +179,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const painLevel = Number(transcript.match(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/i)?.[1] ?? 0);
   checkTracking();
   const context = contextFor(store, profile, now, symptomTags(transcript));
-  const aboutRecords =
-    /record|lab|test |blood|ferritin|hemoglobin|tsh|iron|thyroid|brief|visit|appointment|report/i.test(
-      transcript,
-    );
+  const aboutRecords = reportQuestion(transcript);
   const recordCitations = context.records
     .filter(
       (r) =>
@@ -190,9 +190,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
           : modelApproved(store, profile.id, r.id, consent)),
     )
     .slice(0, 3);
-  const labs = /lab|test |blood|ferritin|hemoglobin|tsh|iron/i.test(transcript)
-    ? recordCitations.flatMap((r) => r.biomarkers_json)
-    : [];
+  const labs = aboutRecords ? recordCitations.flatMap((r) => r.biomarkers_json) : [];
   const initial = higherSafety(
     first,
     evaluateClinicalSafety({
@@ -206,10 +204,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   );
   if (initial.level === 'urgent') return urgentTurn(initial);
   const reference =
-    (globalThis.__HERSPACE_DEV__ && memory.preview) ||
-    /\b(?:records?|lab|test|blood|ferritin|hemoglobin|tsh|iron|thyroid|brief|visit|appointment|report)\b/i.test(
-      transcript,
-    )
+    (globalThis.__HERSPACE_DEV__ && memory.preview) || vaultQuestion(transcript)
       ? undefined
       : await recallHistory(services, context, transcript);
   const memoryCitations: MemoryCitation[] = reference?.match ? [reference.match] : [];
@@ -256,6 +251,8 @@ export async function companionTurn(services: Services, profile: Profile, input:
   checkTracking();
   review();
   function checkDocuments() {
+    checkTracking();
+    review();
     checkReference(services, context, reference);
     if (globalThis.__HERSPACE_DEV__ && consent.demonstration) return;
     if (
@@ -290,14 +287,32 @@ export async function companionTurn(services: Services, profile: Profile, input:
     ),
     safety: initial,
   };
-  const response =
-    !reference && consent.allows('model')
-      ? prompt.context.records.length
-        ? await consent.whileCurrent(checkDocuments, () =>
-            consent.withDocument('document-model', () => model.reply(prompt)),
-          )
-        : await consent.whileCurrent(checkDocuments, () => model.reply(prompt))
-      : model.local(prompt);
+  const modelGrant = consent.grant('model');
+  const response = modelGrant
+    ? prompt.context.records.length
+      ? await consent.whileCurrent(checkDocuments, () =>
+          consent.withDocument('document-model', () => model.reply(prompt)),
+        )
+      : await consent.whileCurrent(checkDocuments, () => model.reply(prompt))
+    : model.local(prompt, consent.modelUnavailable() ? 'unavailable' : 'off');
+  const confirmChoice = () => {
+    if (modelGrant && consent.grant('model') !== modelGrant)
+      throw new HTTPError(409, 'Your sharing choice changed. Ask again with the current settings.');
+    if (response.assistance.kind !== 'assisted') return;
+    const id = response.assistance.selection.activityId;
+    if (id) {
+      const current = contextFor(store, profile, now, symptomTags(transcript));
+      if (
+        !current.suggestions.length ||
+        !current.care.some((a) => a.id === id && a.feedback !== -1)
+      )
+        throw new HTTPError(
+          409,
+          'Your activity choices changed. Ask again with the latest feedback.',
+        );
+    }
+  };
+  confirmChoice();
   checkTracking();
   checkDocuments();
   if (!consent.allows('memory')) memoryCitations.length = 0;
@@ -324,6 +339,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     checkTracking();
     checkDocuments();
     review();
+    confirmChoice();
     if (!maySpeak()) throw new HTTPError(409, 'Spoken replies are off.');
   }
   const speak = async () => {
@@ -370,6 +386,8 @@ export async function companionTurn(services: Services, profile: Profile, input:
       suggested_activities_json: activities.map((a) => a.id),
       created_at: now.toISOString(),
     });
+    confirmChoice();
+    saveAssistance(services.db, profile.id, id, response.assistance, response.proof);
     if (reference) saveEvidence(services.db, profile.id, id, reference.evidence);
     if (context.remindersEnabled && painLevel >= 6)
       schedulePainCheck(store, profile.id, id, turn.created_at);
@@ -392,6 +410,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     safetyLevel: safety.level,
     safety,
     suggestedActivities: activities,
+    assistance: response.assistance,
     lookup: lookupEvidence(store, profile.id, id),
     memoryCitations: usedMemory,
     recordCitations: visibleRecords,

@@ -117,8 +117,24 @@ test('each base, dependent permission and per-review authorization is necessary 
   const model = await save(3, { shareWithModel: true, permissions: { model: both.model } });
   assert.equal(model.status, 200, model.body.error);
   assert.deepEqual(model.body.sharing, { memory: false, model: true });
-  assert.equal((await chat()).recordCitations.length, 1);
+  const reviewedTurn = await chat();
+  assert.equal(reviewedTurn.recordCitations.length, 1);
+  assert.equal(reviewedTurn.assistance.kind, 'assisted');
+  assert.equal(reviewedTurn.assistance.selection.focus, 'records');
   assert.deepEqual(prompts().at(-1).labs, [choices[0].result, (await read()).extracted[2]]);
+  for (const text of [
+    'How can I record cramps?',
+    'What is my next visit?',
+    'Which cycle day is recorded?',
+    'I want to record my period.',
+  ]) {
+    const previous = prompts().length;
+    const other = await a.web.send('companion/chat', { body: { text } });
+    assert.equal(other.status, 200);
+    assert.deepEqual(other.body.recordCitations, []);
+    assert.equal(prompts().length, previous + 1);
+    assert.deepEqual(prompts().at(-1).labs, []);
+  }
   assert.equal(copies().length, 1);
   await approve('model', false);
   assert.equal((await p.decisions()).find((c) => c.purpose === 'document-model').enabled, false);

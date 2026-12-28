@@ -231,6 +231,9 @@ export class ConsentLedger {
     const dependency = policies[purpose].requires;
     return dependency && !this.grant(dependency) ? 0 : current;
   }
+  modelUnavailable() {
+    return !!this.latest('model')?.granted && !this.current('model');
+  }
   memoryUnavailable() {
     return !!this.latest('memory')?.granted && !this.current('memory');
   }

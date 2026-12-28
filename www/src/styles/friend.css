@@ -376,3 +376,21 @@
 .source-link button svg {
   flex: none;
 }
+
+.assistance {
+  display: block;
+  margin-top: 0.55rem;
+  color: var(--accent-sage);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.assistance small {
+  font: inherit;
+}
+.assistance button {
+  display: flex;
+  min-height: 44px;
+  margin: 0;
+}

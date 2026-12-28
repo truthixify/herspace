@@ -206,6 +206,7 @@ async function services(fetchImpl: typeof fetch, mode: 'live' | 'preview' = 'liv
   const config = loadConfig({
     ...liveSettings,
     HERSPACE_CONNECTOR_MODE: mode,
+    HERSPACE_LLM_PROVIDER: 'openai',
     HERSPACE_WORKOS_CONN_ID: 'activity-example',
     HERSPACE_WORKOS_ORG_ID: 'org',
     HERSPACE_SURFACE: 'personal',
@@ -272,9 +273,13 @@ it.each(['memory', 'model', 'voice', 'box', 'audit'] as const)(
       if (purpose === 'voice')
         return new Response(new Uint8Array([2, 1]), { headers: { 'Content-Type': 'audio/mpeg' } });
       return Response.json({
+        id: 'response_id',
+        model: liveSettings.HERSPACE_LLM_MODEL,
         choices: [
           {
+            finish_reason: 'stop',
             message: {
+              role: 'assistant',
               content: JSON.stringify({ opening: 'listen', focus: 'listen', activityId: null }),
             },
           },

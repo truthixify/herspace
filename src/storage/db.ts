@@ -319,6 +319,15 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         ALTER TABLE memory_copies ADD COLUMN routing TEXT;
         CREATE TABLE cleanup_bindings(receipt TEXT NOT NULL,remote_id TEXT NOT NULL,routing TEXT, PRIMARY KEY(receipt,remote_id)) STRICT;
       `);
+      if (version < 24)
+        db.exec(`CREATE TABLE conversation_choices (
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profile(id),
+        outcome TEXT NOT NULL CHECK(json_valid(outcome)), response_digest TEXT
+      ) STRICT;
+      CREATE TRIGGER retract_choice AFTER UPDATE OF reply_text ON conversations
+        WHEN OLD.reply_text<>NEW.reply_text
+        BEGIN DELETE FROM conversation_choices WHERE conversation_id=NEW.id AND profile_id=NEW.profile_id; END;`);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

@@ -1,3 +1,4 @@
+import { assistanceFor } from '../storage/assistance.js';
 import { lookupEvidence } from '../storage/citations.js';
 import { liveVisit, visitPrefix } from '../storage/appointments.js';
 import { clockView, readTimer } from '../storage/care.js';
@@ -111,8 +112,18 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
     .reverse()
     .map((c) =>
       sourceMatches(store, profile.id, c.id, context, true)
-        ? { ...c, lookup: lookupEvidence(store, profile.id, c.id) }
-        : { ...c, lookup: null, suggested_activities_json: [], cited_memory_ids_json: [] },
+        ? {
+            ...c,
+            assistance: assistanceFor(store.profiles.connection(), profile.id, c.id),
+            lookup: lookupEvidence(store, profile.id, c.id),
+          }
+        : {
+            ...c,
+            assistance: null,
+            lookup: null,
+            suggested_activities_json: [],
+            cited_memory_ids_json: [],
+          },
     );
   const sourceDates: Record<string, string> = {};
   for (const message of conversations)

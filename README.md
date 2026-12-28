@@ -111,6 +111,8 @@ Choose **Enable spoken replies** in Friend on the device you want to hear. Check
 
 In **Account & privacy → Sharing choices → Recall past patterns**, open **Check latest job** to see the saved revision, Pinecone acknowledgment and the separate check of the remote copy. A pending or unavailable memory update leaves your saved entry in History. Enabling memory starts with newly permitted entries. It does not import earlier history. See [memory setup and reconciliation](docs/managed.md#personal-memory).
 
+In **Account & privacy → Sharing choices → Assist with replies**, review the recipient, model and terms first. OpenRouter also names the approved downstream provider. Friend labels applied choices with the recipient and model. A built-in reply explains when assistance is off, unavailable or could not be verified. HerSpace uses the saved calendar, activity choices and reviewed results to supply the facts in a reply. See [model route checks](docs/managed.md#model-assistance).
+
 Ask **Friend** about a past check-in or how you rated an activity. Tap a dated answer to open the entry in **History**. Friend labels a personal memory match and shows when it checked local history because memory was off or unavailable. A missing or uncertain match offers a check-in and access to History. A correction or removal retires the linked answer. Cleanup of a shared copy has its own receipt.
 
 Open a report in **Vault** to compare each value with its original page and line. Correct, include or exclude each field. A printed flag and a comparison with the printed range are labeled separately. Check **Optional sharing** and confirm the included values and recipients if you want to use this review for memory or model assistance. Leaving both off keeps this review local.
