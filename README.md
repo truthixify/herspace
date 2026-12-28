@@ -4,7 +4,7 @@ HerSpace is a personal cycle, pregnancy and everyday care companion designed for
 
 ## Development
 
-Use Node.js 24 or later, npm and Make. Run `make setup` to install locked dependencies, `make dev` to work with the watch runner, and `make ci` for formatting checks, strict type checking, tests and the production build. Run a single suite with `make test TEST=test/storage.test.ts`.
+Use Node.js 24 or later, npm and Make. Run `make setup` to install locked dependencies, `make dev` to start the local preview service, and `make ci` for formatting checks, strict type checking, tests and the production build. Run a single suite with `make test TEST=test/storage.test.ts`.
 
 The store opens `./data/herspace.db` by default. On a Sprite, set `HERSPACE_DB_PATH=/data/herspace.db`. Keep the database private and outside the web root. Preview mode is the default. Live configuration accepts connector identifiers and a model name. Keep provider credentials out of the service environment and disk.
 
@@ -31,3 +31,11 @@ The Box adapter limits downloads to 64 MiB and uploads to 50 MiB including multi
 Live audio clips must be smaller than 10 MiB. In local preview, the service uses a sample transcript and silent WAV response. It does not transcribe your microphone. The text companion works offline.
 
 For live memory, provision a Pinecone document index named `herspace-memory` with integrated embeddings on the string field `text`. See [document upsert](https://docs.pinecone.io/reference/api/2026-10/data-plane/upsert_documents) and [semantic search](https://docs.pinecone.io/reference/api/2026-10/data-plane/search_documents). For a compatible standard vector index, set `HERSPACE_PINECONE_INDEX_KIND=vectors`. The adapter uses [Pinecone inference](https://docs.pinecone.io/reference/api/2025-10/inference/generate-embeddings) through the same gateway.
+
+## API and access
+
+Run `make build && npm start` to serve the production build on `0.0.0.0:8080`. The [API contract](docs/spec.md#5-http-api-contract) covers JSON, file and audio uploads, and event streaming. The preview launcher passes only non-secret settings to the service. The environment audit checks variable names and never returns values. It cannot certify filesystem contents or prior history.
+
+Preview loads synthetic Amara and Nadia profiles. Set `HERSPACE_DEMO_MODE=false` for an empty personal profile. Live operation defaults to the personal profile. Keep a private service behind access controls and dedicate separate storage and provider accounts to any shared demo. Users of the same demo persona share its records. Never enter real health information into a public demo.
+
+Optional WorkOS audit logs use a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID` and `HERSPACE_WORKOS_ORG_ID`. To enable owner-only API access, also set `HERSPACE_WORKOS_CLIENT_ID` and `HERSPACE_WORKOS_USER_ID`. A trusted AuthKit front end must supply the signed access token in the Secure, HttpOnly, same-site `__Host-herspace_session` cookie. HerSpace checks the [WorkOS session signature, issuer and claims](https://workos.com/docs/reference/authkit/session-tokens/access-token) and emits [audit events](https://workos.com/docs/reference/audit-logs/event/create) without clinical text. Health checks stay public.

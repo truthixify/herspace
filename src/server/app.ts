@@ -1,0 +1,241 @@
+import { randomUUID } from 'node:crypto';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+import { dashboard, contextFor } from '../agent/context.js';
+import { indexRecord } from '../agent/memory.js';
+import { companionTurn } from '../agent/orchestrator.js';
+import { maxBoxUpload } from '../connectors/box.js';
+import { audioLimit } from '../connectors/deepgram.js';
+import { auditSpriteEnvironment } from '../connectors/telemetry.js';
+import { streamEvents } from '../domain/events.js';
+import { runSchedulerTick } from '../domain/scheduler.js';
+import { schemas } from '../storage/repositories.js';
+import { syncRecords, uploadRecord } from '../vault/records.js';
+import { generateVisitBrief } from '../vault/visit-brief.js';
+import { changeProfile, saveLog, savePeriod, reliefSession, acknowledge } from './actions.js';
+import { HTTPError, jsonBody, multipart, sendError, sendJson, serveWeb } from './http.js';
+import { createRuntime, type Options } from './runtime.js';
+
+function cookie(req: IncomingMessage, name: string) {
+  return req.headers.cookie
+    ?.split(';')
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(name + '='))
+    ?.slice(name.length + 1);
+}
+
+export function createApp(options: Options) {
+  const { db, config, env = process.env, webRoot = resolve('www/dist') } = options;
+  const runtime = createRuntime(options);
+  const { events, access, store, demo, clock } = runtime;
+  const streams = new Set<ServerResponse>();
+  const inspect = () => auditSpriteEnvironment(env, config);
+  const mode = config.HERSPACE_CONNECTOR_MODE;
+
+  async function route(req: IncomingMessage, res: ServerResponse) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
+    );
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const key = req.method + ' ' + path;
+    if (!path.startsWith('/api/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD')
+        throw new HTTPError(405, 'Unsupported method.');
+      return serveWeb(webRoot, path, res, req.method === 'HEAD');
+    }
+    if (
+      req.headers['sec-fetch-site'] === 'cross-site' ||
+      (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)
+    )
+      throw new HTTPError(403, 'Same-origin requests only.');
+    if (key === 'GET /api/health') {
+      const { spriteHost, spriteId, dbPath } = inspect();
+      return sendJson(res, {
+        ok: true,
+        spriteHost,
+        spriteId,
+        dbPath,
+        mode,
+        uptime: process.uptime(),
+      });
+    }
+    if (
+      access.privateAccess &&
+      !(await access.authorized(cookie(req, '__Host-herspace_session'), clock()))
+    )
+      throw new HTTPError(401, 'Sign in with your private session to continue.');
+    if (key === 'GET /api/sprite/inspect') {
+      const counts = Object.fromEntries(
+        Object.keys(schemas).map((table) => [
+          table,
+          db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n,
+        ]),
+      );
+      const pages = Number(db.prepare('PRAGMA page_count').get()?.page_count);
+      const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size);
+      return sendJson(res, {
+        ...inspect(),
+        counts,
+        dbBytes: pages * pageSize,
+        connector_traces: store.traces.list({}, 40),
+      });
+    }
+    if (key === 'POST /api/demo/load-persona') {
+      if (!demo) throw new HTTPError(403, 'Demo profiles are disabled.');
+      const { persona } = z
+        .strictObject({ persona: z.enum(['amara', 'nadia']) })
+        .parse(await jsonBody(req));
+      const { profile, now } = await runtime.forProfile(persona);
+      res.setHeader(
+        'Set-Cookie',
+        `herspace_persona=${persona}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`,
+      );
+      return sendJson(res, { ...dashboard(store, profile, now), mode, demo });
+    }
+    const id = demo ? (cookie(req, 'herspace_persona') === 'nadia' ? 'nadia' : 'amara') : 'owner';
+    const scope = await runtime.forProfile(id);
+    const { profile, now, box, memory } = scope;
+    switch (key) {
+      case 'GET /api/state':
+        return sendJson(res, { ...dashboard(store, profile, now), mode, demo });
+      case 'PATCH /api/profile': {
+        const updated = changeProfile(scope, await jsonBody(req));
+        return sendJson(res, { ...dashboard(store, updated, now), mode, demo });
+      }
+      case 'POST /api/periods':
+        return sendJson(res, savePeriod(scope, await jsonBody(req)));
+      case 'POST /api/logs':
+        return sendJson(res, await saveLog(scope, await jsonBody(req)));
+      case 'POST /api/companion/chat': {
+        const input = z
+          .strictObject({ text: z.string().trim().min(1).max(4000) })
+          .parse(await jsonBody(req));
+        return sendJson(res, await companionTurn(scope, profile, input, now));
+      }
+      case 'POST /api/companion/voice': {
+        const { bytes, mimeType, form } = await multipart(req, 'audio', audioLimit - 1);
+        const previewTranscript =
+          mode === 'preview'
+            ? z
+                .string()
+                .trim()
+                .min(1)
+                .max(4000)
+                .optional()
+                .parse(form.get('previewTranscript') ?? undefined)
+            : undefined;
+        return sendJson(
+          res,
+          await companionTurn(scope, profile, { bytes, mimeType, previewTranscript }, now),
+        );
+      }
+      case 'GET /api/relief/catalog': {
+        const context = contextFor(store, profile, now);
+        const queryText =
+          context.todayLog?.symptoms_json.join(' ').replaceAll('_', ' ') ||
+          'pain relief that helped';
+        const matches = await memory
+          .recallMemories({ profileId: id, queryText, filterKind: 'relief_outcome' })
+          .catch(() => []);
+        const preferred = matches
+          .filter((m) => m.score > 0)
+          .flatMap((m) => context.recentSessions.filter((s) => s.id === m.id && s.helped === 1));
+        const eligible = context.care.find(
+          (a) =>
+            preferred.some((s) => s.activity_id === a.id) &&
+            a.targetSymptoms.some((t) => context.todayLog?.symptoms_json.includes(t)),
+        );
+        const activities = eligible
+          ? [eligible, ...context.care.filter((a) => a.id !== eligible.id)]
+          : context.care;
+        return sendJson(res, { activities });
+      }
+      case 'POST /api/relief/sessions':
+        return sendJson(res, await reliefSession(scope, await jsonBody(req)));
+      case 'GET /api/vault/records':
+        return sendJson(res, { records: contextFor(store, profile, now).records });
+      case 'POST /api/vault/sync': {
+        const records = await syncRecords(store, box, id, now);
+        for (const record of records)
+          if (!record.pinecone_synced) await indexRecord(store, memory, record);
+        events.emit({ type: 'vault_synced', profileId: id, count: records.length });
+        return sendJson(res, {
+          count: records.length,
+          records: contextFor(store, profile, now).records,
+        });
+      }
+      case 'POST /api/vault/upload': {
+        const { filename, bytes } = await multipart(req, 'file', maxBoxUpload);
+        const record = await uploadRecord(store, box, id, now, filename, bytes);
+        const indexed = await indexRecord(store, memory, record);
+        events.emit({ type: 'vault_synced', profileId: id, count: 1 });
+        return sendJson(res, { record: indexed });
+      }
+      case 'POST /api/vault/visit-brief': {
+        const { record, markdown, pdf } = await generateVisitBrief(store, box, profile, now);
+        events.emit({ type: 'brief_ready', profileId: id, id: record.id });
+        await access.audit('vault.brief_generated', now).catch(() => undefined);
+        return sendJson(res, { record, markdown, pdfBase64: pdf.toString('base64') });
+      }
+      case 'GET /api/events':
+        streams.add(res);
+        res.once('close', () => streams.delete(res));
+        return streamEvents(events, id, res);
+      case 'POST /api/cron/tick': {
+        const { simulate } = z
+          .strictObject({ simulate: z.boolean().optional() })
+          .parse(await jsonBody(req));
+        if (simulate) {
+          if (!demo) throw new HTTPError(403, 'Demo check-ins are disabled.');
+          const timestamp = now.toISOString();
+          const reminder = store.reminders.create({
+            id: randomUUID(),
+            profile_id: id,
+            kind: 'gentle_checkin',
+            title: 'How are you feeling?',
+            message: 'Take a moment to check in with yourself.',
+            due_at: timestamp,
+            created_at: timestamp,
+            delivered_at: timestamp,
+            status: 'delivered',
+          });
+          events.emit({ type: 'reminder_due', profileId: id, reminder });
+          return sendJson(res, { delivered: [reminder] });
+        }
+        return sendJson(res, { delivered: runSchedulerTick(now, db, events, id) });
+      }
+      case 'POST /api/sprite/verify-box-guard':
+        return sendJson(res, await box.verifyDeleteProtection());
+      default: {
+        const match = path.match(/^\/api\/reminders\/([^/]+)\/ack$/);
+        if (req.method === 'POST' && match)
+          return sendJson(
+            res,
+            acknowledge(scope, decodeURIComponent(match[1]!), await jsonBody(req)),
+          );
+        throw new HTTPError(404, 'Unknown route.');
+      }
+    }
+  }
+  const server = createServer((req, res) => {
+    void route(req, res).catch((error) => sendError(res, error));
+  });
+  const timer = setInterval(() => {
+    for (const id of demo ? ['amara', 'nadia'] : ['owner'])
+      runSchedulerTick(clock(), db, events, id);
+  }, 60000);
+  timer.unref();
+  async function close() {
+    clearInterval(timer);
+    for (const response of streams) response.end();
+    if (server.listening)
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+  }
+  return { server, close, events };
+}

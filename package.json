@@ -8,11 +8,12 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "dev": "vitest",
+    "dev": "node scripts/dev.mjs",
     "test": "vitest run",
     "lint": "tsc --noEmit",
     "fmt": "prettier --write .",
-    "fmt-check": "prettier --check ."
+    "fmt-check": "prettier --check .",
+    "start": "node dist/server/index.js"
   },
   "dependencies": {
     "pdfkit": "0.21.0",

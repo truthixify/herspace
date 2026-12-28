@@ -95,7 +95,7 @@ export class SpritesConnectorClient {
       provider === 'llm'
         ? this.config.HERSPACE_LLM_PROVIDER
         : provider === 'workos'
-          ? 'custom'
+          ? 'custom_api'
           : provider;
     const configured = connectorIds(this.config)[provider];
     const connection = input.connectionId ?? configured ?? (this.preview ? 'preview' : undefined);

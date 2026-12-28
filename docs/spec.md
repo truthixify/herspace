@@ -285,7 +285,7 @@ All API routes live under `/api/*` on the Sprite service (`0.0.0.0:8080`):
 | `PATCH /api/profile`                | Update display name, mode (`cycle` <-> `pregnancy`), cycle dates, due date/LMP, quiet hours, voice preference                                                                                                                                                                  |
 | `POST /api/periods`                 | Log a period start/end and flow intensity; recalculates personalized cycle predictions                                                                                                                                                                                         |
 | `POST /api/logs`                    | Log daily mood, energy, pain, sleep, hydration, symptoms, fetal kicks, and notes; runs safety classifier + Pinecone memory upsert + schedules proactive check-in if needed                                                                                                     |
-| `POST /api/companion/chat`          | Text turn with HerSpace friend; retrieves Pinecone memories + Box lab summaries, runs clinical safety guardrails, generates warm reply + relief cards + optional Deepgram TTS audio URL                                                                                        |
+| `POST /api/companion/chat`          | Text turn with HerSpace friend; retrieves Pinecone memories + Box lab summaries, runs clinical safety guardrails, generates warm reply + relief cards + optional Deepgram TTS audio bytes                                                                                      |
 | `POST /api/companion/voice`         | Accepts recorded audio (`multipart/form-data`, `< 10 MiB`), transcribes via Deepgram `/v1/listen`, runs companion turn, synthesizes spoken reply via Deepgram `/v1/speak`, returns `{ transcript, replyText, audioBase64, safetyLevel, suggestedActivities, memoryCitations }` |
 | `GET /api/relief/catalog`           | Returns phase-aware or pregnancy-safe relief activities ranked by past effectiveness from `relief_sessions` & Pinecone                                                                                                                                                         |
 | `POST /api/relief/sessions`         | Start or complete a relief activity session (recording `pain_before`, `pain_after`, `helped`) and sync outcome to Pinecone                                                                                                                                                     |
@@ -297,10 +297,21 @@ All API routes live under `/api/*` on the Sprite service (`0.0.0.0:8080`):
 | `POST /api/reminders/:id/ack`       | Acknowledge or snooze a reminder                                                                                                                                                                                                                                               |
 | `POST /api/cron/tick`               | Idempotent scheduler tick invoked by Fly scheduled wake-up or manual demo trigger ("Simulate Real-Time Check-In")                                                                                                                                                              |
 | `POST /api/demo/load-persona`       | Loads a rich, realistic pre-built persona (`Amara — Cycle Mode` or `Nadia — Week 18 Pregnancy Mode`) with 3 months of cycle history, sample OB-GYN lab PDF biomarkers, and past relief memory so judges experience deep personalization in 10 seconds                          |
-| `GET /api/sprite/inspect`           | Powers the discreet **`Inspect Sprite`** judge drawer: Sprite hostname/region, SQLite durable disk stats, **live `env` key audit** proving zero raw provider tokens exist in `process.env`, active connector IDs, and the last 40 `connector_traces`                           |
-| `POST /api/sprite/verify-box-guard` | Executes a safe non-destructive verification probe against the Box Connector demonstrating Fly's gateway blocking `DELETE` / sharing mutations (`blocked_by_gateway`)                                                                                                          |
+| `GET /api/sprite/inspect`           | Powers the discreet **`Inspect Sprite`** judge drawer: Sprite hostname/region, SQLite durable disk stats, **runtime key-name audit** of `process.env`, active connector IDs, and the last 40 `connector_traces`                                                                |
+| `POST /api/sprite/verify-box-guard` | Executes a safe non-destructive verification probe against the Box Connector testing gateway refusal of `DELETE` on the fixed non-file ID 0                                                                                                                                    |
 
 ---
+
+### 5.1 Request fields and preview behavior
+
+- JSON profile and period bodies use the field names in the schema. Logs accept `symptoms` as a string array and a separate `free_text` field. Movement counts are increments.
+- Send `{ text }` for chat or multipart field `audio` for voice. Optional `previewTranscript` is only used for an explicit sample in preview. Responses carry `audioType`, `audioBase64`, `safety`, `memoryCitations` and `recordCitations`. Urgent turns suppress audio generation, external recall and routine care suggestions.
+- Begin a relief session with `{ action: "start", activity_id, pain_before }`. Complete it with `{ action: "complete", id, pain_after, helped, notes? }`.
+- Upload documents as multipart field `file`. Only searchable PDFs and UTF-8 Markdown or text files are accepted. Generated briefs return `record`, `markdown` and `pdfBase64`.
+- The acknowledgement body is empty or contains `snoozeMinutes`. A normal tick is idempotent. Demo-only `{ simulate: true }` sends an explicit check-in immediately.
+- Demo mode selects `{ persona: "amara" | "nadia" }` with a same-site cookie. It defaults on for preview and off for live service. Keep public demos isolated from personal databases and provider accounts.
+- The optional WorkOS custom API connector targets the WorkOS API. Audit events omit medical details. Private access checks an AuthKit session supplied by a trusted sign-in front end against the configured client, owner and organization.
+- Preview traces always use `preview_mock`, even when a refusal is simulated. A preview cannot verify live Box policy.
 
 ## 6. Frontend Structure (`www/`)
 

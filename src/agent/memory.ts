@@ -1,0 +1,62 @@
+import type { Memory, PineconeMemoryClient } from '../connectors/pinecone.js';
+import type { DailyLog, MedicalRecord, ReliefSession, Store } from '../storage/repositories.js';
+
+export function outcomeMemory(s: ReliefSession): Memory {
+  const recordedDate = (s.completed_at ?? s.started_at).slice(0, 10);
+  return {
+    id: s.id,
+    profileId: s.profile_id,
+    kind: 'relief_outcome',
+    text: `${s.activity_title}. Pain ${s.pain_before ?? 'unrated'} to ${s.pain_after ?? 'unrated'}. ${s.notes}`,
+    metadata: {
+      recordedDate,
+      activity: s.activity_id,
+      helped: s.helped ?? 0,
+      ...(s.pain_before !== null ? { pain_before: s.pain_before } : {}),
+      ...(s.pain_after !== null ? { pain_after: s.pain_after } : {}),
+    },
+  };
+}
+
+export function logMemory(l: DailyLog, pregnancy: boolean): Memory {
+  return {
+    id: l.id,
+    profileId: l.profile_id,
+    kind: pregnancy ? 'pregnancy_note' : 'symptom_episode',
+    text:
+      [
+        ...l.symptoms_json.map((s) => s.replaceAll('_', ' ')),
+        l.mood,
+        l.free_text,
+        l.pain_level !== null ? 'pain ' + l.pain_level : null,
+        l.fetal_kicks !== null ? 'movements ' + l.fetal_kicks : null,
+      ]
+        .filter(Boolean)
+        .join(', ') || 'Daily check-in',
+    metadata: { recordedDate: l.log_date },
+  };
+}
+
+export async function remember(memory: PineconeMemoryClient, entry: Memory) {
+  try {
+    await memory.upsertMemory(entry);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function indexRecord(
+  store: Store,
+  memory: PineconeMemoryClient,
+  record: MedicalRecord,
+) {
+  const synced = await remember(memory, {
+    id: record.id,
+    profileId: record.profile_id,
+    kind: record.record_kind === 'ultrasound' ? 'pregnancy_note' : 'lab_finding',
+    text: record.summary.slice(0, 1000),
+    metadata: { recordedDate: record.recorded_date },
+  });
+  return store.records.update(record.id, { pinecone_synced: synced ? 1 : 0 });
+}

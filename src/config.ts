@@ -27,6 +27,10 @@ const settings = z.object({
   HERSPACE_LLM_CONN_ID: connection,
   HERSPACE_LLM_MODEL: z.string().trim().min(1).optional(),
   HERSPACE_WORKOS_CONN_ID: connection,
+  HERSPACE_WORKOS_ORG_ID: connection,
+  HERSPACE_WORKOS_CLIENT_ID: connection,
+  HERSPACE_WORKOS_USER_ID: connection,
+  HERSPACE_DEMO_MODE: z.enum(['true', 'false']).optional(),
   HERSPACE_DEEPGRAM_TTS_MODEL: z
     .string()
     .regex(/^[a-z0-9-]+$/)
@@ -47,6 +51,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ] as const) {
       if (!config[key]) throw new Error(`${key} is required in live mode`);
     }
+  }
+  if (config.HERSPACE_WORKOS_CLIENT_ID || config.HERSPACE_WORKOS_USER_ID) {
+    if (
+      !config.HERSPACE_WORKOS_CLIENT_ID ||
+      !config.HERSPACE_WORKOS_USER_ID ||
+      !config.HERSPACE_WORKOS_CONN_ID ||
+      config.HERSPACE_CONNECTOR_MODE !== 'live'
+    )
+      throw new Error('Private access requires a live WorkOS connector, client and owner.');
   }
   return config;
 }
