@@ -35,7 +35,12 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
   const cycle = cycleFor(store, profile, today, tracking);
   const pregnancy = tracking.pregnancy;
   const kicks = logs.flatMap((l) => (l.fetal_kicks === null ? [] : [l.fetal_kicks]));
-  const mode = profile.mode === 'pregnancy' ? 'Pregnancy' : 'Cycle';
+  const mode =
+    profile.mode === 'pregnancy'
+      ? 'Pregnancy'
+      : tracking.status === 'quiet' || tracking.status === 'recovery'
+        ? 'Tracking'
+        : 'Cycle';
   const summary =
     profile.mode === 'pregnancy'
       ? [
@@ -50,18 +55,23 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
             ? `Recorded movements: ${kicks.reduce((a, b) => a + b, 0)} across ${kicks.length} ${kicks.length === 1 ? 'check-in' : 'check-ins'}. No clinical threshold inferred.`
             : 'No movement counts recorded.',
         ]
-      : [
-          cycle
-            ? `Day ${cycle.cycleDay}  /  Average cycle ${cycle.cycleLength} days  /  Estimated next start ${cycle.nextPeriodDate}`
-            : 'Cycle dates not recorded',
-          'Recent starts: ' +
-            (periods
-              .slice(0, 3)
-              .map((p) => p.start_date)
-              .join(', ') ||
-              profile.last_period_start ||
-              'None recorded'),
-        ];
+      : mode === 'Tracking'
+        ? [
+            'Cycle estimates are off.',
+            tracking.status === 'quiet' ? 'Updates paused.' : 'Recovery support selected.',
+          ]
+        : [
+            cycle
+              ? `Day ${cycle.cycleDay}  /  Average cycle ${cycle.cycleLength} days  /  Estimated next start ${cycle.nextPeriodDate}`
+              : 'Cycle dates not recorded',
+            'Recent starts: ' +
+              (periods
+                .slice(0, 3)
+                .map((p) => p.start_date)
+                .join(', ') ||
+                profile.last_period_start ||
+                'None recorded'),
+          ];
   const counts = new Map<string, number>();
   for (const log of logs)
     for (const symptom of new Set(log.symptoms_json))
@@ -260,33 +270,70 @@ export async function confirmBrief(store: Store, box: BoxVaultClient, owner: str
     return { record: file, pdf, markdown, destination: 'box' as const };
   const claim = db
     .prepare(
-      "UPDATE brief_files SET destination='sending' WHERE profile_id=? AND source_id=? AND destination='local' AND outdated=0",
+      "UPDATE brief_files SET destination='sending' WHERE profile_id=? AND source_id=? AND destination IN ('local','failed','partial') AND outdated=0",
     )
     .run(owner, id);
   if (!claim.changes)
     throw new HTTPError(409, 'Check the existing copy in Box before preparing another brief.');
-  let destination: 'failed' | 'partial' | 'box' = 'failed';
+  let destination: 'failed' | 'partial' | 'box' =
+    original.destination === 'partial' ? 'partial' : 'failed';
   let markdownId: string | null = null;
   try {
     const { briefs } = await box.ensureFolderStructure();
-    if (snapshot()?.outdated !== 0)
-      throw new HTTPError(409, 'Refresh your preview before sharing.');
-    const result = await box.uploadFile({
-      folderId: briefs,
-      filename: file.filename,
-      contentType: 'application/pdf',
-      bytes: pdf,
-    });
+    const assertCurrent = () => {
+      const current = snapshot();
+      if (current?.outdated !== 0 || current.destination !== 'sending')
+        throw new HTTPError(409, 'This preview changed. Check Box and prepare a fresh brief.');
+    };
+    const companionName = file.filename.replace(/\.pdf$/, '.md');
+    const files = await box.listRecords(briefs);
+    async function find(name: string, bytes: Buffer) {
+      const matches = files.filter((row) => row.name.toLowerCase() === name.toLowerCase());
+      if (!matches.length) return;
+      const match = matches[0]!;
+      if (
+        matches.length !== 1 ||
+        match.name !== name ||
+        !(await box.downloadFile(match.id)).equals(bytes)
+      )
+        throw new HTTPError(
+          409,
+          'A different file already has this name. Check the visit briefs folder in Box.',
+        );
+      return match;
+    }
+    const both = Buffer.from(markdown);
+    const existingPdf = await find(file.filename, pdf);
+    const existingMarkdown = await find(companionName, both);
+    if (!file.box_file_id.startsWith('local-') && file.box_file_id !== existingPdf?.id)
+      throw new HTTPError(409, 'The previous PDF could not be confirmed. Check your Box folder.');
+    assertCurrent();
+    const result =
+      existingPdf ??
+      (await box.uploadFile({
+        folderId: briefs,
+        filename: file.filename,
+        contentType: 'application/pdf',
+        bytes: pdf,
+      }));
     destination = 'partial';
-    store.records.update(id, { box_file_id: result.id, filename: result.name });
-    if (snapshot()?.outdated !== 0)
-      throw new HTTPError(409, 'Your entries have changed since the PDF upload.');
-    const companion = await box.uploadFile({
-      folderId: briefs,
-      filename: file.filename.replace(/\.pdf$/, '.md'),
-      contentType: 'text/markdown',
-      bytes: Buffer.from(markdown),
-    });
+    if (result.name !== file.filename)
+      throw new HTTPError(
+        409,
+        'The PDF has a different name in Box. Check the folder before retrying.',
+      );
+    assertCurrent();
+    store.records.update(id, { box_file_id: result.id });
+    const companion =
+      existingMarkdown ??
+      (await box.uploadFile({
+        folderId: briefs,
+        filename: companionName,
+        contentType: 'text/markdown',
+        bytes: both,
+      }));
+    if (companion.name !== companionName)
+      throw new HTTPError(409, 'Check the companion file name in Box.');
     markdownId = companion.id;
     destination = 'box';
   } catch (error) {

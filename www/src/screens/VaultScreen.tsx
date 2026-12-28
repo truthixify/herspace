@@ -57,7 +57,12 @@ export function VaultScreen({ data, refresh, choose }: Props) {
       }
       await refresh();
     } catch (e) {
-      setError(errorMessage(e));
+      const message = errorMessage(e);
+      setError(
+        /readable text|could not be read/.test(message)
+          ? message + ' If this is a scan, request a searchable copy from your clinic.'
+          : message,
+      );
     } finally {
       setPending(undefined);
     }
@@ -180,9 +185,10 @@ export function VaultScreen({ data, refresh, choose }: Props) {
       )}
       {open && (
         <RecordViewer
-          preview={preview}
-          record={open}
-          brief={brief?.record.id === open.id ? brief : undefined}
+          data={data}
+          refresh={refresh}
+          record={data.records.find((item) => item.id === open.id) ?? open}
+          brief={data.demo && brief?.record.id === open.id ? brief : undefined}
           close={() => setOpen(undefined)}
         />
       )}

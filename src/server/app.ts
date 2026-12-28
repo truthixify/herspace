@@ -20,8 +20,9 @@ import { auditSpriteEnvironment } from '../connectors/telemetry.js';
 import { streamEvents } from '../domain/events.js';
 import { runSchedulerTick } from '../domain/scheduler.js';
 import { schemas } from '../storage/repositories.js';
+import { extractBiomarkers } from '../vault/pdf-extractor.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
-import { reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
+import { recordView, reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
 import { changeProfile, saveLog, savePeriod, reliefSession, acknowledge } from './actions.js';
 import {
@@ -53,6 +54,8 @@ export function createApp(options: Options) {
   )
     throw new Error('A dedicated owner environment is required.');
   const runtime = createRuntime(options);
+  // An interrupted transfer must reconcile the existing files before sending either half again.
+  db.prepare("UPDATE brief_files SET destination='failed' WHERE destination='sending'").run();
   const { events, access, store, demo, clock, consent } = runtime;
   const streams = new Set<ServerResponse>();
   const inspect = () => auditSpriteEnvironment(env, config);
@@ -75,6 +78,11 @@ export function createApp(options: Options) {
     }));
     return {
       ...current,
+      sourceDates: Object.fromEntries(
+        conversations.flatMap((c) =>
+          c.cited_memory_ids_json.map((id) => [id, current.sourceDates[id]]),
+        ),
+      ),
       reminderSchedule,
       scheduleRevision: reminderSchedule.revision,
       conversations,
@@ -312,7 +320,35 @@ export function createApp(options: Options) {
           const record = store.records.get(recordId);
           if (!record || record.profile_id !== id) throw new HTTPError(404, 'Record unavailable.');
           const text = record.extracted_text;
-          if (record.record_kind === 'visit_brief') return sendJson(res, { text });
+          if (record.record_kind === 'visit_brief') {
+            if (searchParams.get('includePdf') !== '1') return sendJson(res, { text });
+            const file = db
+              .prepare(
+                'SELECT pdf,destination,outdated FROM brief_files WHERE profile_id=? AND source_id=?',
+              )
+              .get(id, record.id);
+            return sendJson(res, {
+              text,
+              pdfBase64:
+                file?.pdf instanceof Uint8Array ? Buffer.from(file.pdf).toString('base64') : null,
+              destination: file?.destination ?? null,
+              outdated: !!file?.outdated,
+            });
+          }
+          const lines = text.split(/[\n\r;]+/).flatMap((line) =>
+            extractBiomarkers(line).map((result) => ({
+              result,
+              line: line.trim().slice(0, 600),
+            })),
+          );
+          const sourceLines = record.biomarkers_json.map((field, i) => {
+            const matched = lines[i];
+            return matched?.result.name === field.name &&
+              matched.result.value === field.value &&
+              matched.result.unit === field.unit
+              ? matched.line
+              : null;
+          });
           const { revision, sourceVersion, reviewStatus, decisions, reviewedAt, provenance } =
             reviewFor(store, record);
           return sendJson(res, {
@@ -324,6 +360,7 @@ export function createApp(options: Options) {
             reviewedAt,
             provenance,
             extracted: record.biomarkers_json,
+            sourceLines,
           });
         }
         return sendJson(res, { records: contextFor(store, profile, now).records });
@@ -352,7 +389,7 @@ export function createApp(options: Options) {
         if (demo && consent.demonstration) await verifyFixture(store, record, now);
         const indexed = consent.demonstration ? await indexRecord(store, memory, record) : record;
         events.emit({ type: 'vault_synced', profileId: id, count: 1 });
-        return sendJson(res, { record: indexed });
+        return sendJson(res, { record: recordView(store, indexed) });
       }
       case 'POST /api/vault/visit-brief': {
         const { saveToBox, previewId } = z
@@ -376,7 +413,12 @@ export function createApp(options: Options) {
             );
         events.emit({ type: 'brief_ready', profileId: id, id: record.id });
         await access.audit('vault.brief_generated', now).catch(() => undefined);
-        return sendJson(res, { record, markdown, destination, pdfBase64: pdf.toString('base64') });
+        return sendJson(res, {
+          record: { ...record, ...recordView(store, record) },
+          markdown,
+          destination,
+          pdfBase64: pdf.toString('base64'),
+        });
       }
       case 'GET /api/events':
         authority?.watch(res);

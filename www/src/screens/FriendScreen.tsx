@@ -55,26 +55,74 @@ function Sources({
   const memory =
     turn?.memoryCitations.find((m) => m.kind === 'relief_outcome') ?? turn?.memoryCitations[0];
   const session = data.recentSessions.find((s) => memories.includes(s.id));
-  const date = memory?.recordedDate ?? session?.completed_at;
+  const date =
+    (memories[0] && data.sourceDates[memories[0]]) ?? memory?.recordedDate ?? session?.completed_at;
   if (!memories.length && !records.length) return null;
   return (
     <div className="sources" role="group" aria-label="Sources">
-      {memories.length > 0 && (
+      {memories.length > 0 && date && (
         <span>
           <BookOpen size={13} />
-          {date ? 'Remembered from ' + shortDate(date) : 'From your history'}
+          Remembered from {shortDate(date, true)} · {session?.activity_title ?? 'Check-in'}
         </span>
       )}
       {records.map((record) => (
         <span key={record.id}>
           <FileText size={13} />
-          In your vault · {record.filename}
+          In your vault · {record.filename} · {shortDate(record.recorded_date, true)}
         </span>
       ))}
     </div>
   );
 }
 
+function VoiceReview({
+  file,
+  send,
+  discard,
+  preview,
+}: {
+  file: Blob;
+  send: () => void;
+  discard: () => void;
+  preview: boolean;
+}) {
+  const audio = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    const node = audio.current!;
+    node.src = url;
+    return () => {
+      node.pause();
+      node.removeAttribute('src');
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+  return (
+    <div className="voice-review">
+      <strong role="status">Review recording · Unsent</strong>
+      <audio
+        aria-label="Your unsent recording"
+        controls
+        controlsList="nodownload noplaybackrate"
+        ref={audio}
+      />
+      <p>
+        {preview
+          ? 'This test uses a fixed transcript and silent reply. The sample does not assess your words.'
+          : 'Sending shares this audio with Deepgram for transcription.'}
+      </p>
+      <div className="voice-controls">
+        <button className="secondary" onClick={discard}>
+          Discard
+        </button>
+        <button className="primary" onClick={send}>
+          Send recording
+        </button>
+      </div>
+    </div>
+  );
+}
 export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Props) {
   const api = useApi();
   const [text, setText] = useState('');
@@ -97,26 +145,26 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   const prompt = data.pregnancy
     ? 'What can I ask at my next visit?'
     : 'What helped my cramps last time?';
-  const voice = useVoice(
-    (audio) => void send(audio),
-    (reason) => {
-      setUnassessed(!!reason && !reason.includes('Replay'));
-      setError(reason);
-    },
-  );
+  const [clip, setClip] = useState<Blob>();
+  const voice = useVoice(setClip, (reason) => {
+    setUnassessed(!!reason && !reason.includes('Replay'));
+    setError(reason);
+  });
   const speaking = voice.phase === 'speaking';
   const listening = voice.phase === 'listening';
   const recording = listening || voice.phase === 'asking';
+  const occupied = recording || !!clip;
   const last = data.conversations.at(-1);
   const empty = !last && !pending && !alert;
   const blocked = useRef(false);
   useEffect(() => {
     blocked.current = !!alert;
-    if (alert) {
+    if (alert || !voiceAvailable) {
+      setClip(undefined);
       voice.stopPlayback();
       voice.cancel();
     }
-  }, [!!alert]);
+  }, [!!alert, voiceAvailable]);
 
   useEffect(() => {
     mounted.current = true;
@@ -149,7 +197,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   }
 
   async function send(body: string | Blob) {
-    if (pending) return;
+    if (pending || document.hidden || (typeof body !== 'string' && !voiceAvailable)) return;
     const message = typeof body === 'string' ? body.trim() : preview ? sample : 'Voice message';
     if (!message) return;
     const local = evaluateClinicalSafety({
@@ -174,7 +222,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         setText('');
       } else {
         const form = new FormData();
-        const extension = body.type.split('/')[1] ?? 'webm';
+        const extension = body.type.split(';')[0]?.split('/')[1] ?? 'webm';
         form.set('audio', body, 'message.' + extension);
         if (preview) form.set('previewTranscript', sample);
         turn = await api<Turn>('companion/voice', form);
@@ -221,7 +269,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     e.preventDefault();
     void send(text);
   }
-  const playback = latest?.audioBase64 && voiceEnabled;
+  const playback = latest?.audioBase64 && voiceAvailable && voiceEnabled;
   const busy = !!pending || savingVoice;
   return (
     <div className={'friend-screen' + (empty ? ' introduction' : '')}>
@@ -234,7 +282,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             aria-label={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
             title={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
             onClick={toggleVoice}
-            disabled={busy || recording}
+            disabled={busy || occupied}
           >
             {voiceEnabled ? <Volume2 size={21} /> : <VolumeX size={21} />}
           </button>
@@ -267,7 +315,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             </p>
             <button
               className="prompt"
-              disabled={busy || recording}
+              disabled={busy || occupied}
               onClick={() => {
                 setText(prompt);
                 input.current?.focus();
@@ -281,7 +329,8 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         {alert && <article className="turn">{alert}</article>}
         {!alert &&
           data.conversations.map((c) => {
-            const turn = latest?.id === c.id ? latest : undefined;
+            const turn =
+              latest?.id === c.id && latest.replyText === c.reply_text ? latest : undefined;
             const urgent = c.safety_level === 'urgent';
             const showCare = !urgent && last?.safety_level !== 'urgent';
             return (
@@ -304,7 +353,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
                     {turn && playback && (
                       <button
                         className="text-btn replay"
-                        disabled={recording || busy}
+                        disabled={occupied || busy}
                         onClick={() => (speaking ? voice.stopPlayback() : void voice.play(turn))}
                       >
                         {speaking ? <Square size={15} /> : <Play size={15} />}
@@ -358,11 +407,19 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             <HelpButton label />
           </div>
         )}
-        {!alert && preview && (
+        {!voiceAvailable && !alert && !unassessed && (
+          <div className="silent-actions">
+            <small>Voice is off. Type below or use a</small>
+            <button type="button" className="text-btn" onClick={checkIn}>
+              Quick check-in
+            </button>
+          </div>
+        )}
+        {!alert && preview && !occupied && (
           <div className="sample-control">
             <button
               className="text-btn"
-              disabled={busy || recording}
+              disabled={busy || occupied}
               onClick={() => send(new Blob([previewSilence()], { type: 'audio/wav' }))}
             >
               <AudioLines size={16} />
@@ -371,31 +428,43 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             <span>Sample transcript &amp; silent audio</span>
           </div>
         )}
-        {voiceAvailable && (
-          <div className="voice-controls">
-            <button
-              type="button"
-              className="primary record"
-              {...(alert
-                ? { onClick: () => setError('Read the urgent guidance before recording.') }
-                : voice.controls)}
-              aria-pressed={recording}
-              disabled={busy}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              {recording ? <Square size={18} /> : <Mic size={20} />}
-              {listening
-                ? 'Stop & send'
-                : recording
-                  ? 'Waiting for mic…'
-                  : 'Hold to talk or tap to record'}
-            </button>
-            {recording && (
-              <button type="button" className="text-btn" onClick={voice.cancel}>
-                Cancel
+        {voiceAvailable && clip && !alert ? (
+          <VoiceReview
+            file={clip}
+            preview={preview}
+            discard={() => setClip(undefined)}
+            send={() => {
+              setClip(undefined);
+              void send(clip);
+            }}
+          />
+        ) : (
+          voiceAvailable && (
+            <div className="voice-controls">
+              <button
+                type="button"
+                className="primary record"
+                {...(alert
+                  ? { onClick: () => setError('Read the urgent guidance before recording.') }
+                  : voice.controls)}
+                aria-pressed={recording}
+                disabled={busy}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                {recording ? <Square size={18} /> : <Mic size={20} />}
+                {listening
+                  ? 'Stop & review'
+                  : recording
+                    ? 'Waiting for mic…'
+                    : 'Hold to talk or tap to record'}
               </button>
-            )}
-          </div>
+              {recording && (
+                <button type="button" className="text-btn" onClick={voice.cancel}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          )
         )}
         <form onSubmit={submit} className="composer">
           <input
@@ -404,7 +473,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             placeholder="Write a message…"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            disabled={!!pending || recording}
+            disabled={!!pending || occupied}
             required
             maxLength={4000}
             autoComplete="off"
@@ -412,7 +481,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
           <button
             type="submit"
             aria-label="Send message"
-            disabled={busy || recording || !text.trim()}
+            disabled={busy || occupied || !text.trim()}
             className="icon-btn"
           >
             <ArrowUp size={20} />

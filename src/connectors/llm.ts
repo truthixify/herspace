@@ -23,6 +23,7 @@ type Prompt = {
   context: CompanionContext;
   memories: MemoryCitation[];
   safety: Safety;
+  example?: boolean;
 };
 
 function offline({ text, context }: Prompt): Choice {
@@ -49,7 +50,7 @@ function offline({ text, context }: Prompt): Choice {
   return { opening: tone, focus, activityId: context.suggestions[0]?.id ?? null };
 }
 
-function compose(choice: Choice, { context, memories, text }: Prompt) {
+function compose(choice: Choice, { context, memories, text, example }: Prompt) {
   const { cycle, pregnancy, profile } = context;
   const activity = context.care.find((a) => a.id === choice.activityId) ?? context.suggestions[0];
   const suggestion = activity
@@ -69,17 +70,35 @@ function compose(choice: Choice, { context, memories, text }: Prompt) {
     familiar && session.pain_before !== null && session.pain_after !== null
       ? `Your pain score went from ${session.pain_before} to ${session.pain_after} out of 10 after ${familiar.title.toLowerCase()}.`
       : '';
-  const lab = context.records
-    .flatMap((r) => r.biomarkers_json)
-    .find((b) => b.flag === 'low' || b.flag === 'high');
+  const forCare = choice.focus === 'history' || choice.focus === 'care';
+  const entry =
+    forCare && !history
+      ? memories.find((m) => m.kind === 'symptom_episode' || m.kind === 'pregnancy_note')
+      : undefined;
+  const reference = entry
+    ? 'You made a check-in on ' + entry.recordedDate + '. Would comparing it with today help?'
+    : '';
+  const appointment = pregnancy && /next visit|appointment/i.test(text);
+  const findings = context.records.flatMap((record) =>
+    record.biomarkers_json.map((value) => ({ record, value })),
+  );
+  const selected =
+    choice.focus === 'records' && !appointment
+      ? (findings.find((f) => f.value.flag === 'low' || f.value.flag === 'high') ?? findings[0])
+      : undefined;
+  const reviewed = selected?.value;
   const records =
-    pregnancy && /next visit|appointment/i.test(text)
+    appointment && pregnancy
       ? 'One question you could bring to your visit is “' +
         pregnancy.milestone.question +
         '” You can prepare a visit brief in Vault.'
-      : lab
-        ? `Your report marked ${lab.name.toLowerCase()} as ${lab.flag}. We can add a question about it to your visit brief.`
+      : reviewed
+        ? 'Your reviewed report includes ' +
+          reviewed.name.toLowerCase() +
+          (reviewed.flag === 'info' ? '' : ' marked ' + reviewed.flag) +
+          '. We can add a question about it to your visit brief.'
         : 'You can review your records and prepare a visit brief in Vault.';
+  const exampleReport = example && forCare && history ? context.records[0] : undefined;
   const body =
     choice.focus === 'calendar'
       ? calendar
@@ -87,8 +106,20 @@ function compose(choice: Choice, { context, memories, text }: Prompt) {
         ? records
         : choice.focus === 'listen'
           ? ''
-          : [history, suggestion].filter(Boolean).join(' ');
+          : [
+              history,
+              reference,
+              suggestion,
+              exampleReport
+                ? 'For a visit, you can bring your report from ' + exampleReport.recorded_date + '.'
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+  const used = forCare && history ? previous : entry;
   return {
+    usedMemory: used?.id,
+    usedRecord: (selected?.record ?? exampleReport)?.id,
     text: [opening[choice.opening], body].filter(Boolean).join(' '),
     activities:
       choice.focus === 'listen' ||

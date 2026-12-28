@@ -241,3 +241,34 @@
 .composer .icon-btn:enabled:hover {
   background: var(--accent-sage);
 }
+.voice-review {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: var(--glass);
+  border-radius: var(--radius-control);
+}
+.voice-review audio {
+  width: 100%;
+  min-height: 54px;
+}
+.voice-review p,
+.silent-actions small {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.voice-review .voice-controls button {
+  flex: 1;
+  padding-inline: 10px;
+  font-size: 14px;
+}
+.silent-actions {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.silent-actions .text-btn {
+  font-size: 13px;
+}

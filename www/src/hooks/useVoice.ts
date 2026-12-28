@@ -5,6 +5,7 @@ const audioLimit = 10 * 1024 * 1024;
 interface Capture {
   stream?: MediaStream;
   recorder?: MediaRecorder;
+  requested?: boolean;
   timeout?: number;
   source?: MediaStreamAudioSourceNode;
 }
@@ -16,7 +17,10 @@ function release(capture: Capture) {
   capture.stream?.getTracks().forEach((track) => track.stop());
 }
 
-export function useVoice(submit: (audio: Blob) => void, report: (message: string) => void) {
+export function useVoice(
+  review: (audio: Blob | undefined) => void,
+  report: (message: string) => void,
+) {
   const [phase, setPhase] = useState<'idle' | 'asking' | 'listening' | 'speaking'>('idle');
   const [analyser, setAnalyser] = useState<AnalyserNode>();
   const context = useRef<AudioContext | null>(null);
@@ -27,12 +31,18 @@ export function useVoice(submit: (audio: Blob) => void, report: (message: string
   useEffect(() => {
     const hidden = () => {
       if (!document.hidden) return;
-      if (microphone.current) finish(true);
+      if (microphone.current) {
+        finish(true);
+        report('Recording interrupted and discarded.');
+      }
+      review(undefined);
       stopPlayback();
     };
     document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', hidden);
     return () => {
       document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', hidden);
       if (microphone.current) release(microphone.current);
       microphone.current = null;
       playback.current?.pause();
@@ -93,6 +103,7 @@ export function useVoice(submit: (audio: Blob) => void, report: (message: string
   function finish(cancel = false) {
     const active = microphone.current;
     if (!active) return;
+    active.requested = !cancel;
     if (cancel || !active.recorder) microphone.current = null;
     release(active);
     setPhase('idle');
@@ -100,6 +111,7 @@ export function useVoice(submit: (audio: Blob) => void, report: (message: string
   }
 
   async function record() {
+    if (document.hidden) return;
     if (microphone.current) {
       finish();
       return;
@@ -135,6 +147,13 @@ export function useVoice(submit: (audio: Blob) => void, report: (message: string
         active.stream,
         mimeType ? { mimeType } : {},
       ));
+      for (const track of active.stream.getAudioTracks()) {
+        track.onended = track.onmute = () => {
+          if (microphone.current !== active || active.requested) return;
+          finish(true);
+          report('Recording interrupted and discarded.');
+        };
+      }
       const chunks: Blob[] = [];
       let length = 0;
       recorder.ondataavailable = (event) => {
@@ -157,8 +176,9 @@ export function useVoice(submit: (audio: Blob) => void, report: (message: string
         release(active);
         setPhase('idle');
         setAnalyser(undefined);
-        if (length)
-          submit(new Blob(chunks, { type: recorder.mimeType.split(';')[0] || 'audio/webm' }));
+        if (!active.requested || document.hidden) report('Recording interrupted and discarded.');
+        else if (length)
+          review(new Blob(chunks, { type: recorder.mimeType.split(';')[0] || 'audio/webm' }));
         else report('I couldn’t hear anything. Try holding the microphone longer.');
       };
       recorder.start(500);

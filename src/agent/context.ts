@@ -1,3 +1,4 @@
+import { findSource } from '../storage/history.js';
 import { recordView } from '../vault/review.js';
 import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
 import { localTime } from '../domain/dates.js';
@@ -100,5 +101,11 @@ export function dashboard(store: Store, profile: Profile, now: Date) {
         ? c
         : { ...c, suggested_activities_json: [], cited_memory_ids_json: [] },
     );
-  return { ...context, reminders, conversations };
+  const sourceDates: Record<string, string> = {};
+  for (const message of conversations)
+    for (const id of message.cited_memory_ids_json) {
+      const source = findSource(store.profiles.connection(), profile.id, id);
+      if (source) sourceDates[id] = source.local_date;
+    }
+  return { ...context, reminders, conversations, sourceDates };
 }

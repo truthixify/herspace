@@ -80,6 +80,14 @@ export async function syncRecords(store: Store, box: BoxVaultClient, profileId: 
     if (ignored(file.id)) continue;
     const name = file.name.toLowerCase();
     if (name.endsWith('.md') && files.has(name.slice(0, -3) + '.pdf')) continue;
+    const pending = store.records
+      .connection()
+      .prepare(
+        `SELECT 1 FROM brief_files b JOIN medical_records m ON m.profile_id=b.profile_id AND m.id=b.source_id
+       WHERE b.profile_id=? AND b.destination IN ('sending','failed','partial') AND lower(m.filename)=?`,
+      )
+      .get(profileId, name.replace(/\.md$/, '.pdf'));
+    if (pending) continue;
     const existing = store.records.list({ profile_id: profileId, box_file_id: file.id })[0];
     if (existing?.record_kind === 'visit_brief' && existing.filename === file.name) {
       result.push(existing);

@@ -37,7 +37,7 @@ const page = z.object({
 });
 const saved = z.object({ receipt: z.object({ entryId: z.uuid() }) });
 const brief = z.object({
-  record: z.object({ id: z.uuid() }),
+  record: z.object({ id: z.uuid(), filename: z.string() }),
   destination: z.string(),
   markdown: z.string(),
   pdfBase64: z.string(),
@@ -307,6 +307,9 @@ it('preserves sources, uses only confirmed or amended results in provider reques
     await documents();
   expect(report).toMatchObject({ revision: 1, sourceVersion: 1, reviewStatus: 'pending' });
   expect(original.text).toContain('Ferritin');
+  expect(await client.request('vault/records?id=' + report.id)).toMatchObject({
+    sourceLines: expect.arrayContaining([expect.stringContaining('Ferritin')]),
+  });
   expect((await get('?kind=report')).items).toMatchObject([
     {
       reviewStatus: 'pending',
@@ -351,6 +354,9 @@ it('preserves sources, uses only confirmed or amended results in provider reques
     recordCitations: expect.arrayContaining([expect.objectContaining({ id: report.id })]),
   });
   expect(prompts()).toContain('Ferritin');
+  expect(await client.request('companion/chat', { text: 'When is my next period?' })).toMatchObject(
+    { memoryCitations: [], recordCitations: [] },
+  );
   expect(prompts()).not.toMatch(/Hemoglobin|11 ng\/mL/);
   const saved = await preview();
   const pdf = await extractText(Uint8Array.from(Buffer.from(saved.pdfBase64, 'base64')), {
@@ -522,4 +528,61 @@ it('does not reauthorize a removed source when an in-flight memory request retur
   const chat = await client.request('companion/chat', { text: 'mint tea' });
   expect(JSON.stringify(chat)).not.toContain(id);
   expect(JSON.stringify(chat)).not.toContain('fictional mint');
+});
+
+it.each(['lost-pdf', 'missing-markdown', 'lost-markdown'])(
+  'reconciles a %s response by content, finishing only the missing file',
+  async (failure) => {
+    const { client, preview, share, db, sync } = await documents();
+    const local = await preview();
+    const original = BoxVaultClient.prototype.uploadFile;
+    const uploaded: string[] = [];
+    let interrupted = false;
+    vi.spyOn(BoxVaultClient.prototype, 'uploadFile').mockImplementation(async function (
+      this: BoxVaultClient,
+      input,
+    ) {
+      const target = failure === 'lost-pdf' ? 'application/pdf' : 'text/markdown';
+      if (!interrupted && input.contentType === target) {
+        interrupted = true;
+        if (failure === 'missing-markdown') throw new Error('Simulated transfer failure');
+        await original.call(this, input);
+        uploaded.push(input.filename);
+        throw new Error('Simulated lost response');
+      }
+      const result = await original.call(this, input);
+      uploaded.push(input.filename);
+      return result;
+    });
+    const early = await share(local.record.id);
+    expect(early).toMatchObject({ destination: failure === 'lost-pdf' ? 'failed' : 'partial' });
+    expect(
+      await client.request('vault/records?id=' + local.record.id + '&includePdf=1'),
+    ).toMatchObject({ text: local.markdown, pdfBase64: local.pdfBase64 });
+    await sync();
+    expect(db.prepare('SELECT COUNT(*) n FROM brief_files').get()?.n).toBe(1);
+    expect(await share(local.record.id)).toMatchObject({
+      destination: 'box',
+      pdfBase64: local.pdfBase64,
+    });
+    expect(await share(local.record.id)).toMatchObject({ destination: 'box' });
+    expect(uploaded).toHaveLength(2);
+    expect(uploaded[0]!.replace(/\.pdf$/, '.md')).toEqual(uploaded[1]);
+  },
+);
+it('stops a retry when a conflicting file is found in the visit folder', async () => {
+  const { preview, share } = await documents();
+  const local = await preview();
+  const current = BoxVaultClient.prototype.listRecords;
+  vi.spyOn(BoxVaultClient.prototype, 'listRecords').mockImplementation(async function (
+    this: BoxVaultClient,
+    id,
+  ) {
+    const files = await current.call(this, id);
+    if (id === '3') files.push({ name: local.record.filename, id: '11', type: 'file' });
+    return files;
+  });
+  const uploads = vi.spyOn(BoxVaultClient.prototype, 'uploadFile');
+  await share(local.record.id, 409);
+  expect(uploads).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { checkRecords } from './check-records.mjs';
 import { checkHistory } from './check-history.mjs';
 import { checkRights } from './check-rights.mjs';
 import { checkAccess } from './check-access.mjs';
@@ -270,6 +271,7 @@ async function flow({ base, store, clock, advanceClock }) {
       document.body.dataset.device = track?.label.toLowerCase().includes('fake')
         ? 'synthetic'
         : 'unexpected';
+      window.testMicTrack = track;
       document.body.dataset.chunk = 'waiting';
       this.addEventListener('dataavailable', (event) => {
         if (event.data.size > 0) document.body.dataset.chunk = 'ready';
@@ -317,7 +319,7 @@ async function flow({ base, store, clock, advanceClock }) {
     await click('Friend');
     const record = button('Hold to talk or tap to record');
     await record.click();
-    await visible(button('Stop & send'));
+    await visible(button('Stop & review'));
     await page.waitForFunction(() =>
       [...document.querySelectorAll('.signal i')].some((el) => el.style.transform.length > 0),
     );
@@ -325,18 +327,52 @@ async function flow({ base, store, clock, advanceClock }) {
     await click('Cancel');
     assert.equal(store.conversations.list({ profile_id: 'amara' }).length, 2);
     await record.click();
-    await visible(button('Stop & send'));
+    await visible(button('Stop & review'));
+    await page.evaluate(() => window.testMicTrack.dispatchEvent(new Event('mute')));
+    await visible(page.getByText(/Recording interrupted and discarded/));
+    assert.equal(await page.evaluate(() => window.testMicTrack.readyState), 'ended');
+    await visible(button('Quick check-in'));
+    assert.equal(await button('Send recording').count(), 0);
+    assert.equal(store.conversations.list({ profile_id: 'amara' }).length, 2);
+    await page.evaluate(() => {
+      const devices = navigator.mediaDevices;
+      const capture = devices.getUserMedia;
+      devices.getUserMedia = async () => {
+        devices.getUserMedia = capture;
+        throw new DOMException('Denied', 'NotAllowedError');
+      };
+    });
+    await record.click();
+    await visible(page.getByText(/Microphone unavailable/));
+    await visible(button('Quick check-in'));
+    assert.equal(await page.getByLabel('Your message').isEnabled(), true);
+    assert.equal(store.conversations.list({ profile_id: 'amara' }).length, 2);
+    await record.click();
+    await visible(button('Stop & review'));
     await page.waitForFunction(() => document.body.dataset.chunk === 'ready');
-    await click('Stop & send');
+    await click('Stop & review');
+    await visible(page.getByLabel('Your unsent recording'));
+    assert.equal(store.conversations.list({ profile_id: 'amara' }).length, 2);
+    await click('Discard');
+    assert.equal(store.conversations.list({ profile_id: 'amara' }).length, 2);
+    await record.click();
+    await visible(button('Stop & review'));
+    await page.waitForFunction(() => document.body.dataset.chunk === 'ready');
+    await click('Stop & review');
+    await visible(page.getByLabel('Your unsent recording'));
+    await click('Send recording');
     await visible(page.locator('.turn').nth(2));
     await record.hover();
     await page.mouse.down();
-    await visible(button('Stop & send'));
+    await visible(button('Stop & review'));
     await page.waitForFunction(
       () => document.querySelector('.orb')?.querySelector('.signal i')?.style.transform,
     );
     await page.waitForFunction(() => document.body.dataset.chunk === 'ready');
     await page.mouse.up();
+    await visible(page.getByLabel('Your unsent recording'));
+    assert.equal(store.conversations.list({ profile_id: 'amara' }).length, 3);
+    await click('Send recording');
     await visible(page.locator('.turn').nth(3));
     assert.equal(store.conversations.list({ profile_id: 'amara', input_mode: 'voice' }).length, 3);
     console.log('Passed sample, text, mute, replay, cancel, tap and hold-to-talk');
@@ -519,6 +555,7 @@ try {
     headless: true,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
+  await checkRecords(browser, directory);
   await checkHistory(browser, directory);
   await checkRights(browser, directory);
   await checkAccess(browser, directory);

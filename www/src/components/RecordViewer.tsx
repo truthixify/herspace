@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { useApi, errorMessage, shortDate, type State } from '../api';
+import { ReportReview, type Source } from './ReportReview';
+import { downloadBlob } from '../access/Export';
 import { Sheet } from './Sheet';
 
 export type VaultRecord = State['records'][number];
-export type Brief = { record: VaultRecord; markdown: string; pdfBase64: string };
+export type Brief = {
+  record: VaultRecord;
+  markdown: string;
+  pdfBase64: string;
+  destination: string;
+};
 export function Biomarkers({ record }: { record: VaultRecord }) {
   return (
     <ul className="markers">
@@ -34,91 +41,191 @@ function BriefText({ text }: { text: string }) {
   );
 }
 
+type Detail = { text: string; pdfBase64?: string | null; destination?: string; outdated?: boolean };
 export function RecordViewer({
   record,
   brief,
-  preview,
+  data,
   close,
+  refresh,
 }: {
   record: VaultRecord;
   brief?: Brief;
-  preview: boolean;
+  data: State;
   close: () => void;
+  refresh: () => Promise<void>;
 }) {
   const api = useApi();
-  const [text, setText] = useState(brief?.markdown);
-  const [error, setError] = useState('');
+  const [source, read] = useState<Source>();
+  const [document, store] = useState<Detail | undefined>(
+    brief
+      ? { text: brief.markdown, pdfBase64: brief.pdfBase64, destination: brief.destination }
+      : undefined,
+  );
+  const [error, report] = useState('');
+  const [version, load] = useState(0);
+  const [sending, send] = useState(false);
+  const [approve, ask] = useState(false);
   const isBrief = record.record_kind === 'visit_brief';
+  const enabled = data.consents.some((choice) => choice.purpose === 'box' && choice.enabled);
+  const preview = data.mode === 'preview';
+  const outdated = record.outdated || document?.outdated;
+  const destination = document?.destination ?? record.destination;
+  const delivered = destination === 'box';
+  const uncertain =
+    destination === 'partial' || destination === 'failed' || destination === 'sending';
   useEffect(() => {
-    if (brief) return;
+    if (brief && !version) return;
     let active = true;
-    api<{ text: string }>('vault/records?id=' + encodeURIComponent(record.id))
-      .then((result) => {
-        if (active) setText(result.text);
-      })
-      .catch((e) => {
-        if (active) setError(errorMessage(e));
-      });
+    report('');
+    store(undefined);
+    read(undefined);
+    const url = 'vault/records?id=' + encodeURIComponent(record.id);
+    const request = isBrief
+      ? api<Detail>(url + '&includePdf=1').then((d) => {
+          if (active) store(d);
+        })
+      : api<Source>(url).then((d) => {
+          if (active) {
+            read(d);
+            store(d);
+          }
+        });
+    request.catch((e) => {
+      if (active) report(errorMessage(e));
+    });
     return () => {
       active = false;
     };
-  }, [api, record.id, brief]);
+  }, [record.id, isBrief, brief, version, api]);
+  async function deliver() {
+    if (!enabled || !approve || sending || outdated) return;
+    report('');
+    send(true);
+    try {
+      const sent = await api<Brief>('vault/visit-brief', { saveToBox: true, previewId: record.id });
+      store({ text: sent.markdown, pdfBase64: sent.pdfBase64, destination: sent.destination });
+    } catch (e) {
+      report(
+        errorMessage(e) + ' Verify both files in Box. A retry checks the folder before continuing.',
+      );
+    } finally {
+      await refresh();
+      send(false);
+      ask(false);
+    }
+  }
   function download() {
-    if (!brief) return;
-    const bytes = Uint8Array.from(atob(brief.pdfBase64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    const link = document.createElement('a');
-    link.download = record.filename;
-    link.href = url;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!document?.pdfBase64) return;
+    const bytes = Uint8Array.from(atob(document.pdfBase64), (c) => c.charCodeAt(0));
+    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), record.filename);
   }
   return (
     <Sheet title={isBrief ? 'Visit brief' : 'Medical record'} onClose={close}>
       <div className="form-stack viewer">
-        {brief ? (
-          <div className="saved-brief">
-            <FileText size={21} />
-            <p role="status">
-              {preview
-                ? 'Preview saved locally. Box upload simulated.'
-                : 'PDF and Markdown uploaded to Box.'}
-              <span>/HerSpace/VisitBriefs/</span>
-            </p>
-          </div>
-        ) : (
-          <div className="flow">
-            <h3>{record.filename}</h3>
-            <p className="muted">{shortDate(record.recorded_date, true)}</p>
-          </div>
+        <div className="flow">
+          <h3>{record.filename}</h3>
+          <p className="muted">{shortDate(record.recorded_date, true)}</p>
+        </div>
+        {isBrief && document && (
+          <>
+            <div className="saved-brief">
+              <FileText size={21} />
+              <p role="status">
+                {delivered
+                  ? preview
+                    ? 'Preview saved locally. Box upload simulated.'
+                    : 'PDF and Markdown saved in Box.'
+                  : uncertain
+                    ? 'The pair is unconfirmed. Check for both files in Box.'
+                    : 'Private preview saved here. Nothing sent to Box.'}
+                {(delivered || uncertain) && <span>/HerSpace/VisitBriefs/</span>}
+              </p>
+            </div>
+            {outdated && (
+              <p className="access-note">
+                This brief is out of date. Prepare a new one in Vault before sharing.
+              </p>
+            )}
+            {document.pdfBase64 && !outdated && (
+              <button className="secondary" onClick={download}>
+                <Download size={18} />
+                Download one-page PDF
+              </button>
+            )}
+          </>
         )}
-        {brief && (
-          <button className="secondary" onClick={download}>
-            <Download size={18} />
-            Download one-page PDF
-          </button>
-        )}
-        {record.biomarkers_json.length > 0 && (
+        {!isBrief && record.biomarkers_json.length > 0 && (
           <>
             <Biomarkers record={record} />
             <p className="muted">
-              Check these values and flags against the original report with your clinician.
+              Check these reviewed values and flags against your original report with your
+              clinician.
             </p>
           </>
         )}
-        {error ? (
-          <p role="alert">{error}</p>
-        ) : text ? (
-          isBrief ? (
-            <BriefText text={text} />
+        {error && (
+          <p role="alert" className="access-error">
+            {error}
+          </p>
+        )}
+        {!document ? (
+          error ? (
+            <button className="secondary" onClick={() => load((v) => v + 1)}>
+              Try again
+            </button>
           ) : (
+            <p role="status">Opening document…</p>
+          )
+        ) : isBrief ? (
+          <>
+            <BriefText text={document.text} />
+            {!delivered &&
+              !outdated &&
+              document.pdfBase64 &&
+              (enabled ? (
+                <div className="form-stack">
+                  <h3>Save a copy in Box</h3>
+                  <p>
+                    Check the preview above. Both files include sensitive health details and stay in
+                    Box until you remove them. {preview ? 'This delivery is simulated.' : ''}
+                  </p>
+                  {approve ? (
+                    <>
+                      <p>Save this PDF and Markdown pair to /HerSpace/VisitBriefs/?</p>
+                      <button className="primary" disabled={sending} onClick={deliver}>
+                        {sending ? 'Checking files…' : 'Confirm Box delivery'}
+                      </button>
+                      <button className="text-btn" disabled={sending} onClick={() => ask(false)}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button className="secondary" onClick={() => ask(true)}>
+                      {uncertain || error ? 'Check and retry Box delivery' : 'Save to Box'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p>Box sharing is off. You can keep your brief here or download the PDF.</p>
+              ))}
+          </>
+        ) : (
+          <>
+            {source && !data.demo && (
+              <ReportReview
+                data={data}
+                source={source}
+                record={record}
+                reload={() => load((v) => v + 1)}
+                refresh={refresh}
+              />
+            )}
             <div className="flow">
               <h3>Extracted text</h3>
-              <p className="record-text">{text}</p>
+              <p className="record-text">{document.text}</p>
             </div>
-          )
-        ) : (
-          <p role="status">Opening document…</p>
+          </>
         )}
       </div>
     </Sheet>

@@ -79,9 +79,14 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const painLevel = Number(transcript.match(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/i)?.[1] ?? 0);
   checkTracking();
   const context = contextFor(store, profile, now, symptomTags(transcript));
+  const aboutRecords =
+    /record|lab|test |blood|ferritin|hemoglobin|tsh|iron|thyroid|brief|visit|appointment|report/i.test(
+      transcript,
+    );
   const recordCitations = context.records
     .filter(
       (r) =>
+        (consent.demonstration || aboutRecords) &&
         r.record_kind !== 'visit_brief' &&
         (consent.demonstration
           ? r.reviewStatus === 'reviewed'
@@ -132,6 +137,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   }
   checkTracking();
   const prompt = {
+    example: consent.demonstration,
     context: {
       ...context,
       care: context.suggestions.length ? context.care : [],
@@ -147,7 +153,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     safety: initial,
   };
   const response = initialUrgent
-    ? { text: initial.bannerBody!, activities: [] }
+    ? { text: initial.bannerBody!, activities: [], usedMemory: undefined, usedRecord: undefined }
     : consent.allows('model')
       ? prompt.context.records.length
         ? await consent.withDocument('document-model', () => model.reply(prompt))
@@ -179,7 +185,16 @@ export async function companionTurn(services: Services, profile: Profile, input:
       : null;
   checkTracking();
   const id = randomUUID();
-  const visibleRecords = urgent ? [] : recordCitations;
+  const usedMemory = urgent
+    ? []
+    : memoryCitations.filter((m) => m.id === response.usedMemory && consent.canRecall(m.id));
+  const visibleRecords = urgent
+    ? []
+    : recordCitations.filter(
+        (r) =>
+          r.id === response.usedRecord &&
+          (consent.demonstration || modelApproved(store, profile.id, r.id, consent)),
+      );
   transaction(services.db, () => {
     const turn = store.conversations.create({
       id,
@@ -190,7 +205,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
       reply_text: replyText,
       audio_available: speech ? 1 : 0,
       safety_level: safety.level,
-      cited_memory_ids_json: memoryCitations.map((m) => m.id),
+      cited_memory_ids_json: usedMemory.map((m) => m.id),
       cited_record_ids_json: visibleRecords.map((r) => r.id),
       suggested_activities_json: activities.map((a) => a.id),
       created_at: now.toISOString(),
@@ -211,7 +226,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     safetyLevel: safety.level,
     safety,
     suggestedActivities: activities,
-    memoryCitations,
+    memoryCitations: usedMemory,
     recordCitations: visibleRecords,
     memorySynced,
   };

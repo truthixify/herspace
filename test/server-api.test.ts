@@ -143,9 +143,12 @@ describe('HTTP service', () => {
 
   it('checks a final reply before synthesis, memory storage or displaying activities', async () => {
     await state();
-    const spy = vi
-      .spyOn(CompanionModel.prototype, 'reply')
-      .mockResolvedValueOnce({ text: 'I have sudden severe abdominal pain', activities: [] });
+    const spy = vi.spyOn(CompanionModel.prototype, 'reply').mockResolvedValueOnce({
+      text: 'I have sudden severe abdominal pain',
+      activities: [],
+      usedMemory: 'unconfirmed',
+      usedRecord: 'unconfirmed',
+    });
     const calls = repositories(db).traces.list({ provider: 'deepgram' }).length;
     try {
       expect(await request('companion/chat', { text: 'Can we write a note?' })).toMatchObject({

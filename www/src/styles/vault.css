@@ -235,3 +235,32 @@
   margin-top: 14px;
   border-top: 1px solid var(--border);
 }
+.viewer h3 {
+  overflow-wrap: anywhere;
+}
+.viewer .finding {
+  display: flex;
+  gap: 12px;
+  border: 1px solid var(--border);
+  padding: 14px;
+  border-radius: var(--radius-control);
+}
+.viewer .finding legend {
+  font-size: 16px;
+  padding-inline: 7px;
+}
+.viewer .finding blockquote {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--glass);
+  padding: 12px;
+  border-radius: 10px;
+  margin-top: 6px;
+}
+.viewer .finding small {
+  color: var(--ink-secondary);
+}
+.viewer .finding p {
+  font-size: 14px;
+}
