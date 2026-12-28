@@ -1,5 +1,6 @@
 import { createHash, createPublicKey } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
+import { deviceActivity } from '../domain/inbox.js';
 import { z } from 'zod';
 const uuid = z.uuid();
 const stamp = z.int().positive();
@@ -19,6 +20,7 @@ export const claims = z.discriminatedUnion('iss', [
     session: uuid,
     channel: z.enum(['web', 'native']),
     until: stamp,
+    activity: deviceActivity.optional(),
     elevation: z
       .strictObject({ purpose: z.enum(['export', 'remove']), operation: uuid })
       .optional(),
@@ -29,7 +31,7 @@ export const claims = z.discriminatedUnion('iss', [
 export type RequestClaims = z.infer<typeof claims>;
 export type Principal = Pick<
   Extract<RequestClaims, { iss: 'herspace:access' }>,
-  'device' | 'channel' | 'session' | 'until' | 'elevation'
+  'device' | 'channel' | 'session' | 'until' | 'elevation' | 'activity'
 >;
 export const delegationHeader = Buffer.from(
   JSON.stringify({ alg: 'Ed25519', typ: 'herspace-request+jwt' }),

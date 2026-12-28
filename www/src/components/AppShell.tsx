@@ -1,3 +1,5 @@
+import { Inbox, type FocusedUpdate } from './Inbox';
+import type { Destination } from '../../../src/domain/inbox';
 import { useRemoteUpdates } from '../hooks/useRemoteUpdates';
 import { boxPending } from '../access/boxReturn';
 import { CareClock } from '../careClock';
@@ -78,6 +80,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [activity, setActivity] = useState<Activity>();
   const [source, openHistory] = useState<HistoryItem | null | 'calendar'>();
   const [patterns, showPatterns] = useState(false);
+  const [pinned, showPinned] = useState<string>();
+  const [updates, showInbox] = useState<FocusedUpdate | true>();
+  const [accountEntry, selectAccount] = useState<Destination>();
+  const [opening, resetScreen] = useState(0);
   const [careClock] = useState(() => new CareClock());
   useLayoutEffect(
     () => careClock.observe(data?.activeCare?.timer),
@@ -166,6 +172,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const navigate = (next: Tab, selected?: Activity) => {
     openHistory(undefined);
     showPatterns(false);
+    showPinned(undefined);
     setActivity(selected);
     openVisit(undefined);
     openReport(undefined);
@@ -196,6 +203,79 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
       window.removeEventListener('herspace-resume', review);
     };
   }, [api, active]);
+  useEffect(() => {
+    if (!remote.target || active || !data || !api.owner || account || checking || browserSettings)
+      return;
+    const reveal = () => {
+      if (
+        phone.suspended ||
+        document.hidden ||
+        (!updates && document.querySelector('dialog[open]'))
+      )
+        return;
+      showInbox(remote.target);
+      remote.consume();
+    };
+    const observer = new MutationObserver(reveal);
+    observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ['open'] });
+    window.addEventListener('herspace-resume', reveal);
+    document.addEventListener('visibilitychange', reveal);
+    reveal();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('herspace-resume', reveal);
+      document.removeEventListener('visibilitychange', reveal);
+    };
+  }, [remote.target, data, api, updates, active, account, checking, browserSettings]);
+  function destination(next: Destination, entry?: HistoryItem) {
+    showInbox(undefined);
+    if (active || !api.owner || phone.suspended || document.hidden) return;
+    resetScreen((n) => n + 1);
+    content.current?.scrollTo({ top: 0 });
+    switch (next.kind) {
+      case 'log':
+      case 'conversation':
+        navigate('Today');
+        openHistory(entry);
+        break;
+      case 'pattern':
+        navigate('Today');
+        showPatterns(true);
+        showPinned(next.id);
+        break;
+      case 'calendar':
+        navigate('Today');
+        openHistory('calendar');
+        break;
+      case 'checkin':
+        navigate('Today');
+        selectDay(undefined);
+        setChecking(true);
+        break;
+      case 'episode':
+        navigate('Vault');
+        break;
+      case 'visit':
+        navigate('Vault');
+        openVisit(next.id);
+        break;
+      case 'report':
+      case 'brief':
+        navigate('Vault');
+        openReport(next.id);
+        break;
+      case 'care':
+        navigate('Care');
+        break;
+      case 'devices':
+      case 'export':
+      case 'removal':
+      case 'sharing':
+        selectAccount(next);
+        showAccount(true);
+        break;
+    }
+  }
   const care = (selected?: Activity) => navigate('Care', selected);
   async function choose(persona: string) {
     if (switching || persona === data?.profile.id) return;
@@ -311,6 +391,13 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <>
                   {tab === 'Today' && (
                     <TodayScreen
+                      key={opening}
+                      inbox={
+                        !active && api.owner && !__HERSPACE_DEV__
+                          ? () => showInbox(true)
+                          : undefined
+                      }
+                      pinned={pinned}
                       source={source}
                       patterns={patterns}
                       data={data}
@@ -382,7 +469,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                       reportId={reportId}
                       warn={warn}
                       visitId={visitId}
-                      key={data.profile.id}
+                      key={data.profile.id + ':' + opening}
                       data={data}
                       applyTracking={(next) => {
                         setData((current) =>
@@ -418,6 +505,18 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 />
               )}
             </main>
+            {updates && data && api.owner && !active && !account && (
+              <RetrySync.Provider value={sync}>
+                <Inbox
+                  key={updates === true ? 'list' : updates.marker}
+                  data={data}
+                  refresh={refresh}
+                  target={updates === true ? undefined : updates}
+                  route={destination}
+                  close={() => showInbox(undefined)}
+                />
+              </RetrySync.Provider>
+            )}
           </Writes.Provider>
           {browserSettings && remote.controls && (
             <Sheet title="Browser reminders" onClose={() => browserOpen(false)}>
@@ -580,6 +679,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
       {data && account && signOut && closeAccount && (
         <RetrySync.Provider value={sync}>
           <Account
+            initial={accountEntry}
             recovered={recovered}
             data={data}
             signOut={signOut}
@@ -590,6 +690,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             close={() => {
               verification?.clear();
               setRecovered(false);
+              selectAccount(undefined);
               showAccount(false);
             }}
           />

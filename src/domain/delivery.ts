@@ -1,8 +1,10 @@
+import { deviceActivity } from './inbox.js';
 import { z } from 'zod';
 
 const marker = z.union([z.uuid(), z.string().regex(/^[a-f0-9]{64}$/)]);
 export const deliveryQuery = z.strictObject({
   device: z.uuid(),
+  activity: deviceActivity.optional(),
   since: z.int().positive(),
   after: marker.optional(),
   confirm: marker.optional(),

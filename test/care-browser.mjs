@@ -86,7 +86,19 @@ test('a second device takes over explicitly, extends, stops and reports the resu
   await peer.button('Resume timer').waitFor();
   await owner.button('Continue on this device').waitFor();
   assert.equal(await page.getByRole('timer').count(), 0);
+  const before = await peer.page.getByRole('timer').innerText();
+  const extended = peer.page.waitForResponse(
+    (r) => r.url().endsWith('/api/relief/sessions') && r.request().method() === 'POST',
+  );
   await peer.click('Add one minute');
+  const response = await extended;
+  assert.equal(response.status(), 200);
+  assert.equal((await response.json()).timer.durationMs, 120000);
+  const [minutes, seconds] = before.split(':');
+  await peer.page
+    .getByRole('timer')
+    .filter({ hasText: String(Number(minutes) + 1).padStart(2, '0') + ':' + seconds })
+    .waitFor();
   await peer.page
     .getByRole('timer')
     .filter({ hasText: /01:|02:/ })

@@ -22,6 +22,15 @@ export function createDeliveryTables(db: DatabaseSync) {
    PRIMARY KEY(device,marker)
  ) STRICT;
  CREATE INDEX IF NOT EXISTS receipt_expiry ON delivery_receipts(expires);
+ CREATE TRIGGER IF NOT EXISTS newly_paired_delivery AFTER INSERT ON managed_devices BEGIN
+   UPDATE delivery_devices SET due=0,lease=NULL,until=0 WHERE status='enabled' AND
+    device IN (SELECT id FROM managed_devices WHERE environment=NEW.environment AND revoked IS NULL);
+ END;
+ CREATE TRIGGER IF NOT EXISTS notify_revoked_delivery AFTER UPDATE OF revoked ON managed_devices
+ WHEN NEW.revoked IS NOT NULL AND OLD.revoked IS NULL BEGIN
+   UPDATE delivery_devices SET due=0,lease=NULL,until=0 WHERE status='enabled' AND
+    device IN (SELECT id FROM managed_devices WHERE environment=NEW.environment AND revoked IS NULL);
+ END;
  CREATE TRIGGER IF NOT EXISTS stop_device_delivery AFTER UPDATE OF revoked,digest ON managed_devices
  WHEN NEW.revoked IS NOT NULL OR NEW.digest IS NULL BEGIN
    DELETE FROM delivery_devices WHERE device=NEW.id;

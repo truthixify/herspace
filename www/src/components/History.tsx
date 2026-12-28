@@ -204,6 +204,7 @@ interface Options {
   initialEntry?: HistoryItem;
   initialCalendar?: boolean;
   initialPatterns?: boolean;
+  pinned?: string;
   add: (date: string) => void;
   period: (date: string) => void;
   data: State;
@@ -216,6 +217,7 @@ interface Options {
 export function History({
   initialEntry,
   initialPatterns = false,
+  pinned,
   initialCalendar = false,
   data,
   close,
@@ -527,6 +529,7 @@ export function History({
                 <p role="status">Review is paused during an urgent alert.</p>
               ) : (
                 <Patterns
+                  pinned={pinned}
                   data={data}
                   range={range}
                   filter={setRange}

@@ -1,7 +1,8 @@
 import { indexResponse } from './index-library.mjs';
 import { briefResponse } from './brief-library.mjs';
 import { createHash } from 'node:crypto';
-import { readFileSync, appendFileSync, watchFile, unwatchFile, existsSync } from 'node:fs';
+import { readFileSync, appendFileSync, existsSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 const path = process.env.HERSPACE_DB_PATH;
 const local = globalThis.fetch;
 globalThis.fetch = async (input, options) => {
@@ -54,26 +55,8 @@ globalThis.fetch = async (input, options) => {
   const reply = config?.ranges?.[headers.get('range')] ?? config;
   if (reply?.hold) {
     const proceed = path + '.proceed';
-    if (!existsSync(proceed))
-      await new Promise((resolve, reject) => {
-        const done = () => {
-          unwatchFile(proceed, check);
-          options.signal?.removeEventListener('abort', abort);
-        };
-        const check = () => {
-          if (existsSync(proceed)) {
-            done();
-            resolve();
-          }
-        };
-        const abort = () => {
-          done();
-          reject(new Error('Test transfer cancelled'));
-        };
-        options.signal?.addEventListener('abort', abort, { once: true });
-        watchFile(proceed, { interval: 20 }, check);
-        check();
-      });
+    // The signal can arrive between a file watcher's first stat and its first callback.
+    while (!existsSync(proceed)) await delay(20, undefined, { signal: options.signal });
   }
   if (rule.replies?.testIndex && url.pathname.startsWith('/v1/gateway/pinecone/'))
     return indexResponse(path, rule.replies.testIndex, url, options);

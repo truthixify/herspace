@@ -13,7 +13,12 @@ import type { RoutingSettings } from './settings.js';
 import { accepted, DeviceAccess, unavailable, type Access } from './authorization.js';
 import { signRequest } from './sign.js';
 
+import { latestActivity } from './activity.js';
+
 const routes = new Set([
+  'GET /api/inbox',
+  'POST /api/inbox/resolve',
+  'PUT /api/inbox/preferences',
   'GET /api/state',
   'GET /api/events',
   'GET /api/consents',
@@ -48,6 +53,7 @@ const routes = new Set([
   'POST /api/removals',
 ]);
 const variable = [
+  /^POST \/api\/inbox\/[a-f0-9-]{36}\/action$/,
   /^PATCH \/api\/conversations\/[a-f0-9-]{36}\/transcript$/,
   /^POST \/api\/conversations\/[a-f0-9-]{36}\/(?:reply|review)$/,
   /^PATCH \/api\/appointments\/[a-f0-9-]{36}$/,
@@ -377,6 +383,8 @@ export class PersonalRoutes {
       );
       grant.check();
       const principal = { ...grant.principal };
+      if (url.pathname === '/api/inbox' || url.pathname.startsWith('/api/inbox/'))
+        principal.activity = latestActivity(this.accounts.ledger.db, grant.device.environment);
       const exporting = method === 'POST' && url.pathname === '/api/exports';
       const memory = method === 'POST' && url.pathname === '/api/removals';
       const entry = method === 'DELETE' && url.pathname.startsWith('/api/history/');

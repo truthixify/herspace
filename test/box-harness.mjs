@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { watchFile, unwatchFile, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { privateServices } from './route-harness.mjs';
 import { withPartners, qualify } from './partner-harness.mjs';
 
@@ -84,18 +85,9 @@ export async function boxAccount(t, access) {
   const path = a.service.env.HERSPACE_DB_PATH;
   const db = new DatabaseSync(path, { readOnly: true });
   t.after(() => db.close());
-  function untilRequest(match) {
-    const file = path + '.requests';
-    return new Promise((resolve) => {
-      const check = () => {
-        if (p.requests().some(match)) {
-          unwatchFile(file, check);
-          resolve();
-        }
-      };
-      watchFile(file, { interval: 20 }, check);
-      check();
-    });
+  async function untilRequest(match) {
+    const signal = AbortSignal.timeout(5000);
+    while (!p.requests().some(match)) await delay(20, undefined, { signal });
   }
   return {
     s,

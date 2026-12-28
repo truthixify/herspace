@@ -1,3 +1,4 @@
+import { latestActivity } from './activity.js';
 import { deliveryPage } from '../domain/delivery.js';
 import { readServiceJson } from '../connectors/response.js';
 import { dispatch, verifyDestination } from './routing.js';
@@ -85,7 +86,12 @@ export async function manageDelivery(
         path: '/internal/delivery',
         headers: { 'content-type': 'application/json' },
         body: Buffer.from(
-          JSON.stringify({ device: id, since: current.since, confirm: entry.marker }),
+          JSON.stringify({
+            device: id,
+            since: current.since,
+            activity: latestActivity(db, device.environment),
+            confirm: entry.marker,
+          }),
         ),
       },
       'control',

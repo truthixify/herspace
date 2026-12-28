@@ -7,6 +7,13 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import type { Tab } from '../api';
 import { appLink, nativeDevice, phone } from './runtime';
 
+let reminder: string | undefined;
+export function takeReminder() {
+  if (phone.suspended || document.hidden) return;
+  const marker = reminder;
+  reminder = undefined;
+  return marker;
+}
 let queued: Tab | undefined;
 let showTab: ((tab: Tab) => void) | undefined;
 let goBack: (() => boolean) | undefined;
@@ -50,12 +57,17 @@ export function launchPhone() {
   phone.protectedTarget = async () => (await protectedFile()).binding();
   phone.onForget = async (preserve) => {
     queued = undefined;
+    reminder = undefined;
     const draftFile = await protectedFile();
     await Promise.all([stopDelivery(), preserve ? draftFile.seal() : draftFile.clear()]);
   };
-  void LocalNotifications.addListener('localNotificationActionPerformed', () =>
-    openLink('herspace://app/today'),
-  );
+  void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+    const stamp: unknown = notification.extra?.stamp;
+    if (!__HERSPACE_DEV__ && typeof stamp === 'string' && /^[a-f0-9-]{36}$/.test(stamp)) {
+      reminder = stamp;
+      window.dispatchEvent(new Event('herspace-reminder'));
+    } else openLink('herspace://app/today');
+  });
   void nativeDevice.addListener('zoneChanged', () =>
     window.dispatchEvent(new Event('herspace-zone')),
   );

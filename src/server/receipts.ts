@@ -56,7 +56,7 @@ export function oncePerEvent<T>(
   operation: string,
   data: unknown,
   capture: Capture | undefined,
-  write: () => { id: string; value: T; existing?: boolean },
+  write: () => { id: string; value: T; existing?: boolean; receiptRevision?: number },
   recover: (id: string) => T | undefined,
 ) {
   return transaction(db, () => {
@@ -98,7 +98,7 @@ export function oncePerEvent<T>(
         },
       };
     }
-    const { id, value, existing } = write();
+    const { id, value, existing, receiptRevision } = write();
     const receivedAt = now.toISOString();
     if (!existing && capture && ['log', 'period', 'start', 'setup'].includes(operation)) {
       db.prepare(
@@ -114,11 +114,13 @@ export function oncePerEvent<T>(
         id,
       );
     }
-    const revision = Number(
-      db
-        .prepare('SELECT revision FROM entry_sources WHERE profile_id=? AND source_id=?')
-        .get(profile.id, id)?.revision ?? 1,
-    );
+    const revision =
+      receiptRevision ??
+      Number(
+        db
+          .prepare('SELECT revision FROM entry_sources WHERE profile_id=? AND source_id=?')
+          .get(profile.id, id)?.revision ?? 1,
+      );
     if (key)
       db.prepare('INSERT INTO write_receipts VALUES(?,?,?,?,?,?,?,0)').run(
         profile.id,

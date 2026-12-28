@@ -1,3 +1,4 @@
+import { reminderFilter } from '../storage/inbox.js';
 import { actionableUntil } from '../storage/occurrences.js';
 import { reviewOf } from '../storage/turns.js';
 import { assistanceFor } from '../storage/assistance.js';
@@ -152,10 +153,12 @@ export function liveReminders(
   >,
 ) {
   const scope = { profile_id: profile.id };
+  const allowed = reminderFilter(store.profiles.connection(), profile.id);
   return store.reminders
     .list({ ...scope, status: 'delivered' })
     .filter(
       (r) =>
+        allowed(r) &&
         !context.safetyNotice &&
         context.remindersEnabled &&
         now.getTime() < actionableUntil(store.profiles.connection(), profile.id, r.id, r.due_at) &&

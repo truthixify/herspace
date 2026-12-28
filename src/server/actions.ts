@@ -284,11 +284,13 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   };
 }
 
-export function acknowledge(scope: Scope, id: string, body: unknown, capture?: Capture) {
+export function applyAcknowledgement(
+  scope: Scope,
+  id: string,
+  snoozeMinutes: number | undefined,
+  capture?: Capture,
+) {
   const { store, profile, now } = scope;
-  const { snoozeMinutes } = z
-    .strictObject({ snoozeMinutes: z.int().min(1).max(1440).optional() })
-    .parse(body);
   const saved = store.reminders.get(id);
   const requestedAt =
     Date.parse(capture?.occurredAt ?? now.toISOString()) + (snoozeMinutes ?? 0) * 60000;
@@ -297,43 +299,48 @@ export function acknowledge(scope: Scope, id: string, body: unknown, capture?: C
     saved ?? candidates(now, store, profile, horizon(now)).find((entry) => entry.id === id);
   if (!reminder || reminder.profile_id !== profile.id)
     throw new HTTPError(404, 'Reminder unavailable.');
+
+  if (
+    reminder.status === 'delivered' &&
+    now.getTime() >= actionableUntil(scope.db, profile.id, reminder.id, reminder.due_at)
+  )
+    throw new HTTPError(409, 'That reminder has expired. Refresh your schedule.');
+  if (snoozeMinutes && requestedAt <= now.getTime())
+    throw new HTTPError(409, 'That snooze time has passed. Choose a new time.');
+  if (
+    snoozeMinutes &&
+    id.startsWith(profile.id + visitPrefix) &&
+    !liveVisit(scope.db, profile.id, id, outsideQuiet(profile, intended))
+  )
+    throw new HTTPError(409, 'Choose a reminder before the visit or dismiss it.');
+  if (!saved) store.reminders.create(reminder);
+  if (reminder.status === 'acknowledged' && snoozeMinutes)
+    throw new HTTPError(409, 'This reminder is no longer active.');
+  return {
+    id,
+    value: store.reminders.update(
+      id,
+      snoozeMinutes
+        ? {
+            status: 'snoozed',
+            due_at: intended,
+            delivered_at: null,
+          }
+        : { status: 'acknowledged' },
+    ),
+  };
+}
+export function acknowledge(scope: Scope, id: string, body: unknown, capture?: Capture) {
+  const { snoozeMinutes } = z
+    .strictObject({ snoozeMinutes: z.int().min(1).max(1440).optional() })
+    .parse(body);
   const { value } = oncePerEvent(
     scope,
     'reminder',
     { id, snoozeMinutes },
     capture,
-    () => {
-      if (
-        reminder.status === 'delivered' &&
-        now.getTime() >= actionableUntil(scope.db, profile.id, reminder.id, reminder.due_at)
-      )
-        throw new HTTPError(409, 'That reminder has expired. Refresh your schedule.');
-      if (snoozeMinutes && requestedAt <= now.getTime())
-        throw new HTTPError(409, 'That snooze time has passed. Choose a new time.');
-      if (
-        snoozeMinutes &&
-        id.startsWith(profile.id + visitPrefix) &&
-        !liveVisit(scope.db, profile.id, id, outsideQuiet(profile, intended))
-      )
-        throw new HTTPError(409, 'Choose a reminder before the visit or dismiss it.');
-      if (!saved) store.reminders.create(reminder);
-      if (reminder.status === 'acknowledged' && snoozeMinutes)
-        throw new HTTPError(409, 'This reminder is no longer active.');
-      return {
-        id,
-        value: store.reminders.update(
-          id,
-          snoozeMinutes
-            ? {
-                status: 'snoozed',
-                due_at: intended,
-                delivered_at: null,
-              }
-            : { status: 'acknowledged' },
-        ),
-      };
-    },
-    (source) => store.reminders.get(source),
+    () => applyAcknowledgement(scope, id, snoozeMinutes, capture),
+    (source) => scope.store.reminders.get(source),
   );
   return value;
 }

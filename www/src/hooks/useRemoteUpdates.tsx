@@ -1,5 +1,6 @@
 import { useEffect, useCallback, useRef, useState } from 'react';
 import { z } from 'zod';
+import { takeReminder } from '../native/lifecycle';
 import { useApi } from '../api';
 import { phone, nativeDevice, type RemoteEvent } from '../native/runtime';
 import {
@@ -25,6 +26,7 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
   const [state, setState] = useState<Options>();
   const [message, say] = useState('');
   const [opening, opened] = useState('');
+  const [target, focus] = useState<{ marker: string; revision?: number }>();
   const [busy, wait] = useState(false);
   const running = useRef(false);
   const mounted = useRef(false);
@@ -129,18 +131,29 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
         if (!mounted.current) return;
         await refresh();
         if (mounted.current && update.event === 'opened') {
-          opened(
-            result?.current
-              ? 'Your latest updates are in Today.'
-              : 'This alert has changed or expired. Check Today for current updates.',
-          );
+          if (result?.current && result.marker && result.revision) {
+            opened('');
+            focus({ marker: result.marker, revision: result.revision });
+          } else {
+            focus(undefined);
+            opened('This alert has changed or expired. Check Today for current updates.');
+          }
         }
       } catch {
         if (mounted.current && update.event === 'opened') opened('Reconnect to check this update.');
       }
     };
+    const local = () => {
+      const marker = takeReminder();
+      if (marker && mounted.current) {
+        opened('');
+        focus({ marker });
+        void refresh();
+      }
+    };
     const resume = () => {
       if (phone.suspended || document.hidden) return;
+      local();
       void check();
       if (queued) {
         const update = queued;
@@ -150,12 +163,14 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
     };
     const unsubscribe = receiveUpdates((update) => void receive(update));
     resume();
+    window.addEventListener('herspace-reminder', local);
     window.addEventListener('online', resume);
     window.addEventListener('herspace-resume', resume);
     document.addEventListener('visibilitychange', resume);
     return () => {
       mounted.current = false;
       unsubscribe?.();
+      window.removeEventListener('herspace-reminder', local);
       window.removeEventListener('online', resume);
       window.removeEventListener('herspace-resume', resume);
       document.removeEventListener('visibilitychange', resume);
@@ -203,5 +218,12 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
       )}
     </>
   );
-  return { controls, enabled, opening, dismiss: () => opened('') };
+  return {
+    controls,
+    enabled,
+    opening,
+    target,
+    consume: () => focus(undefined),
+    dismiss: () => opened(''),
+  };
 }

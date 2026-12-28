@@ -248,7 +248,7 @@ test('an older extraction gains an original only after another explicit selectio
   const old = new DatabaseSync(a.service.env.HERSPACE_DB_PATH);
   try {
     old.exec(
-      'DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE conversation_evidence;DROP TABLE cleanup_bindings;DROP TRIGGER retract_choice;DROP TABLE conversation_choices;DROP TRIGGER retire_reply;DROP TABLE turn_reviews;DROP TABLE device_occurrences;DROP TABLE schedule_occurrences;DROP TRIGGER discard_box_sections; DROP TABLE box_sections; DROP TABLE report_documents; PRAGMA user_version=18;',
+      'DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE conversation_evidence;DROP TABLE cleanup_bindings;DROP TRIGGER retract_choice;DROP TABLE conversation_choices;DROP TRIGGER retire_reply;DROP TABLE turn_reviews;DROP TABLE device_occurrences;DROP TABLE schedule_occurrences;DROP TABLE inbox_actions;DROP TABLE inbox_items;DROP TABLE inbox_preferences;DROP TRIGGER discard_box_sections; DROP TABLE box_sections; DROP TABLE report_documents; PRAGMA user_version=18;',
     );
   } finally {
     old.close();

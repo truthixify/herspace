@@ -21,6 +21,9 @@ const command = z.discriminatedUnion('action', [
   }),
 ]);
 const clearTables = [
+  'inbox_actions',
+  'inbox_items',
+  'inbox_preferences',
   'device_occurrences',
   'schedule_occurrences',
   'turn_reviews',

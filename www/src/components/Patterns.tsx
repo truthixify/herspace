@@ -12,6 +12,7 @@ type Card = Summary['items'][number];
 type Source = Card['sources'][number];
 export type WindowFilter = { from?: string; to?: string; periodId?: string };
 interface Props {
+  pinned?: string;
   data: State;
   range: WindowFilter;
   filter: (range: WindowFilter) => void;
@@ -87,7 +88,7 @@ function checked(view: Summary, data: State) {
   return true;
 }
 
-export function Patterns({ data, range, filter, open, list, add, refresh }: Props) {
+export function Patterns({ pinned, data, range, filter, open, list, add, refresh }: Props) {
   const api = useApi();
   const params = new URLSearchParams(range).toString();
   const suffix = params ? '?' + params : '';
@@ -106,7 +107,7 @@ export function Patterns({ data, range, filter, open, list, add, refresh }: Prop
   const [message, say] = useState('');
   const [pending, wait] = useState(false);
   const [dismissed, showDismissed] = useState(false);
-  const [openId, expand] = useState('');
+  const [openId, expand] = useState(pinned ?? '');
   const [limit, showMore] = useState(20);
   const attempt = useRef<{ key: string; clientEventId: string; occurredAt: string } | undefined>(
     undefined,
@@ -213,7 +214,11 @@ export function Patterns({ data, range, filter, open, list, add, refresh }: Prop
       wait(false);
     }
   }
-  const items = dismissed ? view?.dismissed : view?.items;
+  const items = dismissed
+    ? view?.dismissed
+    : pinned
+      ? view?.items.slice().sort((a, b) => Number(b.id === pinned) - Number(a.id === pinned))
+      : view?.items;
   return (
     <section className="form-stack patterns" aria-labelledby="patterns-title">
       <div className="flow">

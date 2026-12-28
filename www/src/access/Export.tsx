@@ -94,7 +94,7 @@ export function CopiesList({ data }: { data: State }) {
   );
 }
 
-export function Export() {
+export function Export({ initial }: { initial?: string }) {
   const api = useApi();
   const action = useVerification()?.action;
   const [format, change] = useState<ExportFormat>(
@@ -108,6 +108,29 @@ export function Export() {
   const [busy, pause] = useState(false);
   const [error, report] = useState('');
   const [ticket, ready] = useState<Ticket>();
+  useEffect(() => {
+    if (!initial) return;
+    const controller = new AbortController();
+    pause(true);
+    api<Ticket>('exports/' + encodeURIComponent(initial), undefined, 'GET', {}, controller.signal)
+      .then((value) => {
+        if (controller.signal.aborted) return;
+        if (
+          value.id !== initial ||
+          value.status !== 'ready' ||
+          Date.parse(value.expiresAt) <= Date.now()
+        )
+          throw new Error('That download is no longer available. Verify to start again.');
+        ready(value);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) report(errorMessage(e));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) pause(false);
+      });
+    return () => controller.abort();
+  }, [api, initial]);
   const [message, say] = useState('');
   function next() {
     reset(crypto.randomUUID());

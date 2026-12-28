@@ -1,3 +1,4 @@
+import { requiresAttention } from '../www/src/native/attention.js';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -133,6 +134,7 @@ it('preserves event order, original zones and dates across process death and two
   };
   await queue.sync(intermittent);
   expect(queue.read().status).toBe('offline');
+  expect(requiresAttention(queue.read())).toBe(false);
   queue.close();
   await app.restart();
   const next = await new DraftFile(store).open(owner);
@@ -197,6 +199,7 @@ it('stops in order on a closed episode, persists the conflict, and never retarge
   });
   await queue.sync(sink);
   expect(queue.read().status).toBe('review');
+  expect(requiresAttention(queue.read())).toBe(true);
   expect(queue.read().book.items[0]).toEqual({ ...kick, review: true });
   const next = await new DraftFile(store).open(owner);
   const send = vi.fn(sink.send);
@@ -207,6 +210,7 @@ it('stops in order on a closed episode, persists the conflict, and never retarge
   await next.sync({ ...sink, send });
   expect(send).toHaveBeenCalledTimes(1);
   expect(next.read().book.items).toEqual([]);
+  expect(requiresAttention(next.read())).toBe(false);
   expect(await client.request('history?kind=movement')).toMatchObject({ items: [] });
 });
 
@@ -245,6 +249,7 @@ it('keeps the alert and the last durable copy on a storage failure, bad receipt 
   device.full = true;
   await expect(queue.append(original)).rejects.toThrow(/storage/);
   expect(queue.read()).toMatchObject({ status: 'storage', book: { alert: true, items: [] } });
+  expect(requiresAttention(queue.read())).toBe(true);
   expect(device.value).toBe(prior);
   device.full = false;
   await queue.append(original);
@@ -255,6 +260,7 @@ it('keeps the alert and the last durable copy on a storage failure, bad receipt 
   };
   await queue.sync(service);
   expect(queue.read().status).toBe('unverified');
+  expect(requiresAttention(queue.read())).toBe(true);
   expect(service.accepted).not.toHaveBeenCalled();
   expect(queue.read().book.items).toHaveLength(1);
   device.full = true;
@@ -265,6 +271,7 @@ it('keeps the alert and the last durable copy on a storage failure, bad receipt 
   for (let i = 1; i < 100; i++) await queue.append({ ...original, clientEventId: randomUUID() });
   await expect(queue.append(step(randomUUID()))).rejects.toThrow(/100/);
   expect(queue.read().book.items).toHaveLength(100);
+  expect(requiresAttention(queue.read())).toBe(true);
 });
 
 it('blocks any change in owner or destination, including a late acknowledgement after revocation', async () => {

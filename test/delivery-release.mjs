@@ -11,6 +11,18 @@ import {
   success,
 } from './delivery-harness.mjs';
 
+async function onlyReminderUpdates(a) {
+  const preference = success(
+    await a.web.captured(
+      'inbox/preferences',
+      { category: 'access', revision: 0, enabled: false },
+      randomUUID(),
+      'PUT',
+    ),
+  );
+  assert.equal(preference.preferences.access.enabled, false);
+}
+
 test('enrollment is installation-scoped, sealed outside owner storage and protected from stale updates', async (t) => {
   const { a, s, phones, db } = await pushHarness(t);
   const { ios, browser } = phones;
@@ -67,6 +79,7 @@ test('enrollment is installation-scoped, sealed outside owner storage and protec
 test('web creates a new future event with no phone connection. Only unregistered revisions dispatch and a delayed tap recovers current state', async (t) => {
   const { a, phones, schedule, drain, actions, receipt, state, db, s } = await pushHarness(t);
   const { ios, browser, android: pixel } = phones;
+  await onlyReminderUpdates(a);
   const first = apple(),
     second = apple();
   success(await ios.enable(first));
@@ -139,6 +152,7 @@ test('web creates a new future event with no phone connection. Only unregistered
 test('revoke and rotate while preparing, suppress old registrations and recover from explicit rejection or uncertain transmission', async (t) => {
   const { a, phones, schedule, drain, actions, receipt, state, db } = await pushHarness(t);
   const { ios, browser, android: pixel } = phones;
+  await onlyReminderUpdates(a);
   const old = apple(),
     newToken = apple(),
     retired = android(),

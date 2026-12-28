@@ -50,6 +50,7 @@ export function EstimateBasis({ cycle }: { cycle: Cycle }) {
   );
 }
 const names: Record<FutureReminder['kind'], string> = {
+  care_timer: 'Care interval',
   hydration: 'Water break',
   gentle_checkin: 'Check-in',
   appointment_prep: 'Visit preparation',

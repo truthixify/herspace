@@ -17,6 +17,7 @@ import {
   Plus,
   Timer,
   CalendarDays,
+  Inbox,
   Leaf,
 } from 'lucide-react';
 import { errorMessage, shortDate, type State, type Activity, type Safety } from '../api';
@@ -27,6 +28,8 @@ import { Sprig } from '../components/Botanical';
 interface Props {
   source?: HistoryItem | null | 'calendar';
   patterns: boolean;
+  inbox?: () => void;
+  pinned?: string;
   data: State;
   connected: boolean;
   warn: (s: Safety) => void;
@@ -43,6 +46,8 @@ interface Props {
 export function TodayScreen({
   source,
   patterns,
+  pinned,
+  inbox,
   data,
   connected,
   warn,
@@ -192,16 +197,24 @@ export function TodayScreen({
               {!connected ? 'Reconnecting · ' : ''}Last sync {timeLabel(data.syncedAt)}
             </small>
           </div>
-          <button
-            className="text-btn history-link"
-            onClick={() => {
-              selectPatterns(false);
-              setDialog('history');
-            }}
-          >
-            <CalendarDays size={17} />
-            History <ChevronRight size={15} />
-          </button>
+          <div className="today-links">
+            {inbox && (
+              <button type="button" className="text-btn history-link" onClick={inbox}>
+                <Inbox size={17} />
+                Inbox
+              </button>
+            )}
+            <button
+              className="text-btn history-link"
+              onClick={() => {
+                selectPatterns(false);
+                setDialog('history');
+              }}
+            >
+              <CalendarDays size={17} />
+              History {!inbox && <ChevronRight size={15} />}
+            </button>
+          </div>
         </div>
       )}
       {dialog === 'history' && (
@@ -209,6 +222,7 @@ export function TodayScreen({
           initialCalendar={initialSource === 'calendar'}
           initialEntry={initialSource === 'calendar' ? undefined : initialSource}
           initialPatterns={initialPatterns}
+          pinned={initialPatterns ? pinned : undefined}
           add={(day) => {
             if (draft) {
               checkIn();

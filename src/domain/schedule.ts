@@ -1,3 +1,6 @@
+import { careEnd, preference } from '../storage/inbox.js';
+import { openNotice } from '../storage/notices.js';
+import { outsideQuiet } from './wall-time.js';
 import { randomUUID } from 'node:crypto';
 import { reconcileOccurrences, registerPending } from '../storage/occurrences.js';
 import { visitPrefix, liveVisit } from '../storage/appointments.js';
@@ -13,7 +16,8 @@ import type { FutureReminder, ReminderSchedule } from './reminder-plan.js';
 const item = z.object({
   id: z.string(),
   revision: z.int().positive(),
-  kind: schemas.reminders.shape.kind,
+  kind: z.union([schemas.reminders.shape.kind, z.literal('care_timer')]),
+  device: z.string().optional(),
   dueAt: z.iso.datetime(),
   status: z.enum(['scheduled', 'snoozed']),
   display: z.string(),
@@ -96,6 +100,37 @@ export function scheduleFor(
       });
       byId.delete(entry.id);
     }
+    const timer = careEnd(db, profile.id);
+    if (
+      timer &&
+      timer.dueAt > generatedAt &&
+      timer.dueAt <= through &&
+      outsideQuiet(profile, timer.dueAt) === timer.dueAt &&
+      !openNotice(db, profile.id) &&
+      preference(db, profile.id, 'care').enabled
+    ) {
+      const before = byId.get(timer.key);
+      const same =
+        before?.marker &&
+        before.kind === 'care_timer' &&
+        before.device === timer.device &&
+        before.dueAt === timer.dueAt &&
+        before.sourceRevision === timer.revision;
+      if (!same) changed = true;
+      items.push({
+        id: timer.key,
+        kind: 'care_timer',
+        device: timer.device,
+        dueAt: timer.dueAt,
+        status: 'scheduled',
+        display: 'You have a reminder.',
+        revision: same ? before.revision : nextRevision,
+        marker: same ? before.marker! : randomUUID(),
+        sourceRevision: timer.revision,
+      });
+      byId.delete(timer.key);
+      items.sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id));
+    }
     if (byId.size) changed = true;
     const cancelled = new Set([...(previous?.cancelledIds ?? []), ...byId.keys()]);
     for (const i of items) cancelled.delete(i.id);
@@ -129,6 +164,15 @@ export function scheduleFor(
   return result.snapshot;
 }
 
+export function devicePlan(plan: ReminderSchedule, device?: string): ReminderSchedule {
+  return {
+    ...plan,
+    items: plan.items
+      .filter((i) => !i.device || i.device === device)
+      .map(({ device: _, ...item }) => item),
+    cancelledIds: plan.cancelledIds.filter((id) => !id.includes(':timer:')),
+  };
+}
 export function recordDevicePlan(
   db: DatabaseSync,
   profileId: string,
@@ -142,7 +186,7 @@ export function recordDevicePlan(
     const latest = lastSchedule(db, profileId);
     if (!latest || latest.revision !== revision) return false;
     const expected = new Set(
-      pendingReminders(latest, now.getTime())
+      pendingReminders(devicePlan(latest, device), now.getTime())
         .slice(0, deviceCapacity)
         .map((i) => i.marker),
     );

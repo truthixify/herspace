@@ -1,3 +1,4 @@
+import { openInbox, setPreference, actOnAlert, resolveAlert } from './inbox.js';
 import { personalDelivery } from '../personal/delivery.js';
 import { coverageFor, deviceCapacity } from '../domain/reminder-plan.js';
 import { patterns, decidePattern } from './patterns.js';
@@ -7,7 +8,7 @@ import { ExportLedger, exportContents } from '../access/exports.js';
 import { delegationField, sha } from '../personal/delegation.js';
 import { nativeOrigin } from '../access/native.js';
 import { setUpProfile, setupFor } from './setup.js';
-import { scheduleFor, recordDevicePlan } from '../domain/schedule.js';
+import { devicePlan, scheduleFor, recordDevicePlan } from '../domain/schedule.js';
 import { history, changeHistory, historyEntry } from './history.js';
 import { appointmentBrief } from '../vault/appointment-brief.js';
 import { briefSources } from '../vault/selection.js';
@@ -176,7 +177,7 @@ export function createApp(options: Options) {
     return delivered;
   }
   function state(profile: Parameters<typeof dashboard>[1], now: Date, device?: string) {
-    const reminderSchedule = scheduleFor(store, profile, now, events);
+    const reminderSchedule = devicePlan(scheduleFor(store, profile, now, events), device);
     const current = dashboard(store, profile, now, device);
     const conversations = current.conversations.map((c) => {
       const ref = c.lookup?.source;
@@ -258,7 +259,10 @@ export function createApp(options: Options) {
         throw new HTTPError(403, 'Delivery unavailable.');
       res.setHeader('x-herspace-response', sha(proof));
       const prepared = tick('owner');
-      return sendJson(res, personalDelivery(store, clock(), query, prepared.length));
+      return sendJson(
+        res,
+        personalDelivery(store, clock(), query, prepared.length, gate.environment),
+      );
     }
     if (rights && gate?.control && key === 'POST /internal/rights' && req.url === path) {
       await gate.control(req);
@@ -507,6 +511,44 @@ export function createApp(options: Options) {
       schedule(id);
       return response;
     };
+    if (path === '/api/inbox' || path.startsWith('/api/inbox/')) {
+      const audience = {
+        device: authority?.device.id ?? '',
+        environment: gate?.environment ?? id,
+        activity: authority?.activity,
+      };
+      if (!authority && !globalThis.__HERSPACE_DEV__)
+        throw new HTTPError(403, 'Sign in to open updates.');
+      if (key === 'PUT /api/inbox/preferences')
+        return sendJson(
+          res,
+          await write((ctx, data, capture) => {
+            authority?.check();
+            return setPreference({ ...ctx, now: clock() }, data, capture);
+          }),
+        );
+      const upcoming = () => {
+        authority?.check();
+        tick(id);
+        authority?.check();
+        return { ...scope, now: clock(), profile: store.profiles.get(id)! };
+      };
+      if (key === 'GET /api/inbox')
+        return sendJson(res, openInbox(upcoming(), audience, searchParams));
+      if (key === 'POST /api/inbox/resolve') {
+        const data = await readJson();
+        return sendJson(res, resolveAlert(upcoming(), audience, data));
+      }
+      const alertId = path.match(/^\/api\/inbox\/([a-f0-9-]{36})\/action$/)?.[1];
+      if (req.method === 'POST' && alertId)
+        return sendJson(
+          res,
+          await write((_ctx, data, capture) =>
+            actOnAlert(upcoming(), audience, alertId, data, capture),
+          ),
+        );
+      throw new HTTPError(404, 'Unknown update.');
+    }
     if (key === 'POST /api/safety/read') {
       const input = z.strictObject({ id: z.uuid() }).parse(await readJson());
       authority?.check();
@@ -537,7 +579,15 @@ export function createApp(options: Options) {
         revision,
         permission,
         deviceDelivery: 'unknown',
-        ...(registered ? { coverage: coverageFor(current, at.getTime(), registered) } : {}),
+        ...(registered
+          ? {
+              coverage: coverageFor(
+                devicePlan(current, authority.device.id),
+                at.getTime(),
+                registered,
+              ),
+            }
+          : {}),
       });
     }
     if (key === 'GET /api/vault/brief-sources')

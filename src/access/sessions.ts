@@ -43,6 +43,7 @@ const device = z.object({
 });
 export type Device = z.infer<typeof device>;
 export type RequestAuthority = {
+  activity?: import('../personal/delegation.js').Principal['activity'];
   environment: string;
   device: Pick<Device, 'id'>;
   elevation?: import('../personal/delegation.js').Principal['elevation'];

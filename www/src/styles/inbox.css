@@ -1,0 +1,93 @@
+.today-progress:has(.today-links button + button) {
+  column-gap: 10px;
+}
+.today-links {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+}
+.today-progress .today-links .history-link {
+  gap: 6px;
+  padding-inline: 0;
+}
+.inbox-status:empty {
+  display: none;
+}
+.inbox-rest,
+.inbox-attention {
+  background: var(--accent-sage-soft);
+  border-radius: var(--radius-control);
+  text-align: center;
+  padding: 20px 12px;
+}
+.inbox-rest svg {
+  margin: 0 auto 8px;
+  color: var(--accent-sage);
+}
+.inbox-rest p,
+.inbox-entry small {
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+.inbox-entry {
+  border-top: 1px solid var(--border-strong);
+  padding-block: 14px 0;
+  overflow-wrap: anywhere;
+}
+.inbox-entry h3 {
+  margin-block: 4px;
+}
+.inbox-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.inbox-actions .text-btn {
+  padding-inline: 0;
+  min-height: 44px;
+}
+.inbox-options {
+  border-block: 1px solid var(--border);
+  padding-block: 4px;
+}
+.inbox-options summary,
+.inbox-options label {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  gap: 8px;
+  cursor: pointer;
+}
+.inbox-options summary {
+  font-weight: 600;
+  list-style: none;
+}
+.inbox-options summary::-webkit-details-marker {
+  display: none;
+}
+.inbox-options summary svg:last-child {
+  margin-left: auto;
+}
+.inbox-options[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.inbox-options label {
+  font-size: 15px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+}
+.inbox-options input[type='checkbox'] {
+  width: 24px;
+  height: 44px;
+  flex-shrink: 0;
+  accent-color: var(--accent-sage);
+}
+.inbox-options p {
+  margin-block: 6px 12px;
+}

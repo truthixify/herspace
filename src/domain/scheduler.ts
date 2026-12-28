@@ -1,3 +1,4 @@
+import { reminderFilter } from '../storage/inbox.js';
 import { liveVisit, visitPrefix } from '../storage/appointments.js';
 import { observationText } from './check-in.js';
 import { openNotice } from '../storage/notices.js';
@@ -209,9 +210,10 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
       else items.delete(row.id);
     } else items.delete(row.id);
   }
-  return [...items.values()].sort(
-    (a, b) => a.due_at.localeCompare(b.due_at) || a.id.localeCompare(b.id),
-  );
+  const allowed = reminderFilter(store.profiles.connection(), profile.id);
+  return [...items.values()]
+    .filter(allowed)
+    .sort((a, b) => a.due_at.localeCompare(b.due_at) || a.id.localeCompare(b.id));
 }
 
 function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): Candidate[] {

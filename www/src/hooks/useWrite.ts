@@ -20,6 +20,34 @@ function confirmedVisit(value: unknown, capture: Capture, path: string, revision
     (revision === undefined ? path === 'appointments' : path === 'appointments/' + a.id)
   );
 }
+function confirmedUpdate(value: unknown, capture: Capture, path: string, payload: object) {
+  const receipt = z.object({ receipt: receiptSchema }).safeParse(value);
+  if (!receipt.success || receipt.data.receipt.clientEventId !== capture.clientEventId)
+    return false;
+  const result = receipt.data.receipt;
+  if (path === 'inbox/preferences') {
+    const source = z
+      .object({ category: z.string(), revision: z.int(), enabled: z.boolean() })
+      .safeParse(payload);
+    return (
+      source.success &&
+      result.entryId === 'preferences:' + source.data.category &&
+      result.revision === source.data.revision + 1
+    );
+  }
+  const request = z.object({ revision: z.int(), action: z.string() }).safeParse(payload);
+  const answer = z
+    .object({ revision: z.int(), action: z.string(), actedAt: z.iso.datetime() })
+    .safeParse(value);
+  return (
+    request.success &&
+    answer.success &&
+    result.entryId === path.split('/')[1] &&
+    result.revision === request.data.revision &&
+    result.revision === answer.data.revision &&
+    request.data.action === answer.data.action
+  );
+}
 export const Writes = createContext<Map<string, Capture> | null>(null);
 
 export function useWrite(data: State) {
@@ -42,13 +70,14 @@ export function useWrite(data: State) {
       const result = await api<T>(
         path,
         { ...payload, ...capture },
-        revision === undefined ? 'POST' : 'PATCH',
+        path === 'inbox/preferences' ? 'PUT' : revision === undefined ? 'POST' : 'PATCH',
         {
           ...(revision === undefined ? {} : { 'If-Match': '"' + revision + '"' }),
           'Idempotency-Key': capture.clientEventId,
         },
       );
       if (
+        (path.startsWith('inbox/') && !confirmedUpdate(result, capture, path, payload)) ||
         (path.startsWith('appointments') && !confirmedVisit(result, capture, path, revision)) ||
         (path === 'relief/sessions' && !confirmedCare(result, capture, payload)) ||
         (path === 'periods' && !confirmedPeriod(result, capture, payload)) ||
@@ -62,7 +91,9 @@ export function useWrite(data: State) {
       if (
         error instanceof ApiFailure &&
         ([400, 403, 413, 415, 422].includes(error.status) ||
-          ((path === 'relief/sessions' || path.startsWith('appointments')) &&
+          ((path === 'relief/sessions' ||
+            path.startsWith('appointments') ||
+            path.startsWith('inbox/')) &&
             [409, 412].includes(error.status)))
       )
         outstanding.delete(key);

@@ -48,6 +48,8 @@ In a personal account, open **Review message** in Friend or History to check the
 
 The reminder bell shows how far this device’s [local schedule](docs/mobile.md#phone-reminders-and-taps) reaches and how many requests still need a slot. An accepted request does not guarantee an alert will appear. Reopen the app after travel or a change on another device to reconcile the schedule.
 
+In a paired account, **Today → Inbox** shows current updates even if you decline system notifications. Review a source, snooze a reminder or dismiss an update. Change categories in **Update preferences**. A notification opens a review only after the device and the current occurrence have been checked. An entry that needs help syncing stays on the phone that saved it.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

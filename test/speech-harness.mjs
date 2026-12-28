@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { watchFile, unwatchFile, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { encodeSelection } from '../www/src/voice/clip.ts';
 import { privateServices } from './route-harness.mjs';
@@ -23,26 +24,10 @@ export const packet = {
 export function holdControl(a, partner) {
   const path = a.service.env.HERSPACE_DB_PATH;
   const proceed = () => writeFileSync(path + '.proceed', '', { mode: 0o600 });
-  const wait = (key, previous = 0, signal = AbortSignal.timeout(5000)) =>
-    new Promise((resolve, reject) => {
-      const file = path + '.requests';
-      function done() {
-        signal.removeEventListener('abort', abort);
-        unwatchFile(file, check);
-      }
-      function abort() {
-        done();
-        reject(new Error('Expected service request missing.'));
-      }
-      function check() {
-        if (partner.requests().filter((r) => r.path === key).length <= previous) return;
-        done();
-        resolve();
-      }
-      signal.addEventListener('abort', abort, { once: true });
-      watchFile(file, { interval: 20 }, check);
-      check();
-    });
+  const wait = async (key, previous = 0, signal = AbortSignal.timeout(5000)) => {
+    while (partner.requests().filter((r) => r.path === key).length <= previous)
+      await delay(20, undefined, { signal });
+  };
   return { proceed, wait };
 }
 

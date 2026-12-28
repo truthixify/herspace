@@ -1,3 +1,4 @@
+import { latestActivity } from '../managed/activity.js';
 import { randomUUID } from 'node:crypto';
 import { readServiceJson } from '../connectors/response.js';
 import { deliveryPage, type DeliveryItem } from '../domain/delivery.js';
@@ -105,7 +106,14 @@ export class Dispatcher {
       await verifyDestination(config, owner, signal, db);
       async function read(options: { after?: string; confirm?: string }) {
         current();
-        const data = Buffer.from(JSON.stringify({ device: id, since, ...options }));
+        const data = Buffer.from(
+          JSON.stringify({
+            device: id,
+            since,
+            activity: latestActivity(db, device.environment),
+            ...options,
+          }),
+        );
         const reply = await dispatch(
           config,
           owner,

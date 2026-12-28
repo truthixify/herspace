@@ -51,6 +51,7 @@ const menu = [
 ] as const;
 type Panel = (typeof menu)[number][0] | 'memory' | 'lock' | 'connection';
 interface Props {
+  initial?: import('../../../src/domain/inbox').Destination;
   closeAccount: CloseAccount;
   recovered?: boolean;
   reload: () => Promise<void>;
@@ -61,6 +62,7 @@ interface Props {
   draft: boolean;
 }
 export function Account({
+  initial,
   data,
   recovered,
   close,
@@ -70,7 +72,15 @@ export function Account({
   closeAccount,
   reload,
 }: Props) {
-  const [panel, open] = useState<Panel>();
+  const [panel, open] = useState<Panel | undefined>(
+    initial?.kind === 'export'
+      ? 'export'
+      : initial?.kind === 'sharing'
+        ? 'sharing'
+        : initial?.kind === 'removal'
+          ? 'status'
+          : undefined,
+  );
   const pending = usePending()?.book.items.length;
   const api = useApi();
   const [devices, list] = useState<Device[]>();
@@ -286,13 +296,16 @@ export function Account({
           ) : panel === 'copies' ? (
             <CopiesList data={data} />
           ) : panel === 'export' ? (
-            <Export />
+            <Export initial={initial?.kind === 'export' ? initial.id : undefined} />
           ) : panel === 'entry' ? (
             <EntryList reload={reload} done={done} />
           ) : panel === 'support' ? (
             <Support reference={api.reference()} />
           ) : panel === 'status' ? (
-            <ReceiptChecker done={done} />
+            <ReceiptChecker
+              initial={initial?.kind === 'removal' ? { reference: initial.id } : undefined}
+              done={done}
+            />
           ) : (
             <Removal
               draft={draft}

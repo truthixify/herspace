@@ -3,7 +3,8 @@ import type { Reminder } from '../storage/repositories.js';
 export type FutureReminder = {
   id: string;
   revision: number;
-  kind: Reminder['kind'];
+  kind: Reminder['kind'] | 'care_timer';
+  device?: string;
   dueAt: string;
   status: 'scheduled' | 'snoozed';
   display: string;
