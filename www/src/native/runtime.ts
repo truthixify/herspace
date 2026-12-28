@@ -30,6 +30,7 @@ interface NativeDevice {
   drafts(): Promise<{ value?: string }>;
   saveDrafts(options: { value?: string }): Promise<void>;
   open(): Promise<Installation>;
+  voiceReady(options: { before: boolean }): Promise<{ allowed: boolean }>;
   tactile(): Promise<{ enabled: boolean }>;
   addListener(
     event: 'zoneChanged' | 'interrupted' | 'privacyChanged',

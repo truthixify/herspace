@@ -227,6 +227,34 @@ final class CompanionTests: XCTestCase {
         leave()
     }
 
+    func testHandsFreeReview() {
+        pair()
+        tap("Friend")
+        tap("Test microphone")
+        tap("Start hands-free")
+        XCTAssertTrue(app.buttons["Stop & review"].waitForExistence(timeout: 5))
+        tap("Pause hands-free")
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Send recording"].exists)
+        tap("Resume hands-free")
+        XCTAssertFalse(app.buttons["Stop & review"].exists)
+        tap("Discard")
+        tap("Record next turn")
+        tap("Stop & review")
+        XCTAssertTrue(app.buttons["Edit recording"].waitForExistence(timeout: 5))
+        tap("End hands-free")
+        XCTAssertFalse(app.buttons["Discard"].exists)
+        XCTAssertTrue(app.buttons["Start hands-free"].waitForExistence(timeout: 5))
+        tap("Start hands-free")
+        XCTAssertTrue(app.buttons["Stop & review"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["Start hands-free"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Stop & review"].exists)
+        XCTAssertFalse(app.buttons["Discard"].exists)
+        leave()
+    }
+
     func testRecording() {
         pair()
         tap("Friend")

@@ -264,3 +264,90 @@
 .silent-actions .text-btn {
   font-size: 13px;
 }
+
+.voice-panel {
+  padding-top: 10px;
+  min-width: 0;
+}
+.voice-panel .voice-controls {
+  padding-top: 0;
+  flex-wrap: wrap;
+}
+.voice-panel .voice-controls button {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.voice-panel .voice-controls .record {
+  min-height: 56px;
+}
+.voice-panel .voice-controls button.secondary,
+.voice-panel .voice-controls button.primary {
+  min-width: min(108px, 100%);
+}
+.voice-panel .voice-tools,
+.start-hands,
+.listening {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 10px;
+}
+.start-hands small,
+.hands small {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.voice-panel .text-btn {
+  font-size: 14px;
+  min-height: 44px;
+}
+.voice-panel .hands,
+.listening {
+  padding-bottom: 8px;
+}
+.voice-panel .hands > span,
+.listening {
+  font-size: 14px;
+  color: var(--accent-sage);
+  font-weight: 600;
+}
+.voice-panel .hands .text-btn:last-child {
+  color: var(--action-text);
+}
+.listening [role='timer'] {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.voice-review,
+.voice-panel .voice-controls {
+  min-width: 0;
+}
+.voice-review audio {
+  max-width: 100%;
+  min-width: 0;
+}
+.voice-review .voice-tools {
+  justify-content: start;
+  column-gap: 14px;
+}
+.voice-review .clip-editor {
+  display: grid;
+  gap: 12px;
+}
+.clip-editor label {
+  min-width: 90px;
+  flex: 1;
+}
+.clip-editor input {
+  min-width: 0;
+  max-width: 100%;
+}
+.compose:has(.voice-panel) {
+  min-height: 0;
+  max-height: max(168px, min(63dvh, 514px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}

@@ -8,7 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.getcapacitor.JSObject
@@ -26,7 +33,10 @@ class HerSpaceDevice : Plugin() {
     private val guard by lazy { PrivacyGuard(activity as MainActivity) { notifyListeners("privacyChanged", JSObject()) } }
 
     override fun handleOnPause() = guard.cover()
-    override fun handleOnStop() = guard.suspendApp()
+    override fun handleOnStop() {
+        guard.suspendApp()
+        interrupt()
+    }
     override fun handleOnResume() = guard.resume()
 
     @PluginMethod
@@ -69,19 +79,55 @@ class HerSpaceDevice : Plugin() {
         }
     }
 
+    private val audio by lazy { context.getSystemService(AudioManager::class.java) }
+    private val main = Handler(Looper.getMainLooper())
+    private val interrupt = { notifyListeners("interrupted", JSObject()) }
+    private fun callInProgress() = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_RINGTONE
+
+    private var devices = emptySet<Int>()
+    private fun routing() = audio.getDevices(AudioManager.GET_DEVICES_ALL).map { it.id }.toSet()
+
+    private val routes = object : AudioDeviceCallback() {
+        private fun update() {
+            val current = routing()
+            if (devices != current) interrupt()
+            devices = current
+        }
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = update()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = update()
+    }
+    private var unsubscribe: (() -> Unit)? = null
+
+    @PluginMethod
+    fun voiceReady(call: PluginCall) = activity.runOnUiThread {
+        val before = call.getBoolean("before") == true
+        val canRequest = before && audio.mode != AudioManager.MODE_IN_COMMUNICATION
+        val granted = !before && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val allowed = (canRequest || granted) && guard.readable && !audio.isMicrophoneMute && !callInProgress()
+        call.resolve(JSObject().put("allowed", allowed))
+    }
+
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED -> notifyListeners("zoneChanged", JSObject())
-                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> notifyListeners("interrupted", JSObject())
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY, Intent.ACTION_SCREEN_OFF -> interrupt()
             }
         }
     }
 
     override fun load() {
+        devices = routing()
+        audio.registerAudioDeviceCallback(routes, main)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val calls = AudioManager.OnModeChangedListener { if (callInProgress()) interrupt() }
+            audio.addOnModeChangedListener(context.mainExecutor, calls)
+            unsubscribe = { audio.removeOnModeChangedListener(calls) }
+        }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         }
         ContextCompat.registerReceiver(context, changes, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -89,6 +135,8 @@ class HerSpaceDevice : Plugin() {
 
     override fun handleOnDestroy() {
         guard.cancel()
+        audio.unregisterAudioDeviceCallback(routes)
+        unsubscribe?.invoke()
         context.unregisterReceiver(changes)
     }
 

@@ -1,9 +1,9 @@
-import { recordingType } from '../domain/audio-format.js';
+import { audioLimit, recordingType } from '../domain/audio-format.js';
 import { previewSilence } from '../domain/preview-audio.js';
 import { z } from 'zod';
 import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
 
-export const audioLimit = 10 * 1024 * 1024;
+export { audioLimit };
 export class VoiceInputError extends Error {}
 
 const transcription = z.object({

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { harness, secret } from './identity-harness.mjs';
 
-export async function browserService(t, service, standalone = false) {
+export async function browserService(t, service, standalone = false, isolatedAudio = false) {
   service ??= await harness(t);
   const { server, config, root } = service;
   const host = new URL(config.HERSPACE_ACCESS_ORIGIN).hostname;
@@ -124,6 +124,9 @@ export async function browserService(t, service, standalone = false) {
     channel: 'chrome',
     args: [
       '--no-proxy-server',
+      ...(isolatedAudio
+        ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+        : []),
       '--host-resolver-rules=MAP ' +
         host +
         ' ' +

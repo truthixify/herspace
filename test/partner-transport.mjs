@@ -37,6 +37,12 @@ globalThis.fetch = async (input, options) => {
               .digest('hex'),
           }
         : {}),
+      ...(headers.get('content-type')?.startsWith('audio/') && options.body instanceof Uint8Array
+        ? {
+            bytes: options.body.byteLength,
+            digest: createHash('sha256').update(options.body).digest('hex'),
+          }
+        : {}),
       path: url.pathname,
       query: url.search,
       body: options.body && typeof options.body === 'string' ? JSON.parse(options.body) : undefined,

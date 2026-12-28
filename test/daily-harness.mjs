@@ -9,8 +9,9 @@ export async function daily(
   setup = { goal: 'cycle' },
   viewport = { width: 375, height: 812 },
   prepare,
+  { isolatedAudio = false } = {},
 ) {
-  const s = await browserService(t, await privateServices(t));
+  const s = await browserService(t, await privateServices(t), false, isolatedAudio);
   const a = await s.account();
   const result = await a.web.captured(
     'profile/setup',

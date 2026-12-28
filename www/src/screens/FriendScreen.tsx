@@ -11,7 +11,6 @@ import {
   BookOpen,
   ChevronRight,
   FileText,
-  Mic,
   Play,
   Square,
   Timer,
@@ -30,6 +29,7 @@ import {
   type Safety,
   type Turn,
 } from '../api';
+import { VoicePanel } from '../voice/VoicePanel';
 import { useVoice } from '../hooks/useVoice';
 
 import { HelpButton } from '../components/Sheet';
@@ -82,63 +82,6 @@ function Sources({
   );
 }
 
-function VoiceReview({
-  file,
-  send,
-  discard,
-  preview,
-}: {
-  file: Blob;
-  send?: () => void;
-  discard: () => void;
-  preview: boolean;
-}) {
-  const audio = useRef<HTMLAudioElement>(null);
-  useEffect(() => {
-    const url = URL.createObjectURL(file);
-    const node = audio.current!;
-    node.src = url;
-    return () => {
-      node.pause();
-      node.removeAttribute('src');
-      URL.revokeObjectURL(url);
-    };
-  }, [file]);
-  return (
-    <div className="voice-review">
-      <strong role="status">Review recording · Unsent</strong>
-      <audio
-        aria-label="Your unsent recording"
-        controls
-        controlsList="nodownload noplaybackrate"
-        ref={audio}
-      />
-      <p>
-        {!send
-          ? 'Microphone check · ' +
-            (file.type === 'audio/mp4'
-              ? 'M4A / MP4'
-              : file.type === 'audio/webm'
-                ? 'WebM'
-                : file.type) +
-            ' · Stays on this phone. Nothing was transcribed or sent.'
-          : __HERSPACE_DEV__ && preview
-            ? 'This test uses a fixed transcript and silent reply. The sample does not assess your words.'
-            : 'Sending shares this audio with Deepgram for transcription.'}
-      </p>
-      <div className="voice-controls">
-        <button className="secondary" onClick={discard}>
-          Discard
-        </button>
-        {send && (
-          <button className="primary" onClick={send}>
-            Send recording
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
 export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Props) {
   const api = useApi();
   const [text, setText] = useState('');
@@ -170,25 +113,20 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   const prompt = data.pregnancy
     ? 'What can I ask at my next visit?'
     : 'What helped my cramps last time?';
-  const [clip, setClip] = useState<Blob>();
-  const voice = useVoice(setClip, (reason) => {
+  const voice = useVoice(canRecord && !alert, (reason) => {
     setUnassessed(!!reason && !reason.includes('Replay'));
     setError(reason);
   });
   const speaking = voice.phase === 'speaking';
   const listening = voice.phase === 'listening';
-  const recording = listening || voice.phase === 'asking';
-  const occupied = recording || !!clip;
+  const recording = listening || voice.phase === 'asking' || voice.phase === 'finishing';
+  const occupied = recording || !!voice.clip;
   const last = data.conversations.at(-1);
   const empty = !last && !pending && !alert;
   const blocked = useRef(false);
   useEffect(() => {
     blocked.current = !!alert;
-    if (alert || !canRecord) {
-      setClip(undefined);
-      voice.stopPlayback();
-      voice.cancel();
-    }
+    if (alert || !canRecord) setLatest(undefined);
   }, [!!alert, canRecord]);
 
   useEffect(() => {
@@ -221,8 +159,14 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     }
   }
 
-  async function send(body: string | Blob) {
-    if (pending || document.hidden || (typeof body !== 'string' && !voiceAvailable)) return;
+  async function send(body: string | Blob, signal?: AbortSignal) {
+    if (
+      signal?.aborted ||
+      pending ||
+      document.hidden ||
+      (typeof body !== 'string' && !voiceAvailable)
+    )
+      return;
     const message = typeof body === 'string' ? body.trim() : preview ? sample : 'Voice message';
     if (!message) return;
     const local = evaluateClinicalSafety({
@@ -240,6 +184,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     setPending({ message, previous: last?.id });
     setError('');
     voice.stopPlayback();
+    const mayPlay = voice.ticket();
     if (voiceEnabled && local.level !== 'urgent') voice.prepareAudio();
     try {
       let turn: Turn;
@@ -251,7 +196,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         const extension = body.type.split(';')[0]?.split('/')[1] ?? 'webm';
         form.set('audio', body, 'message.' + extension);
         if (__HERSPACE_DEV__ && preview) form.set('previewTranscript', sample);
-        turn = await api<Turn>('companion/voice', form);
+        turn = await api<Turn>('companion/voice', form, 'POST', {}, signal);
       }
       if (
         !turn.transcript?.trim() ||
@@ -290,11 +235,12 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         !blocked.current &&
         turn.audioBase64 &&
         voiceEnabled &&
-        !document.hidden
+        mayPlay()
       )
         void voice.play(turn);
       await refresh();
     } catch (e) {
+      if (signal?.aborted) return;
       if (e instanceof ApiFailure && e.urgentAction) warn(urgentAssessment(e.urgentAction));
       setUnassessed(typeof body !== 'string' && !(e instanceof ApiFailure && e.urgentAction));
       setError(errorMessage(e));
@@ -306,7 +252,8 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     e.preventDefault();
     void send(text);
   }
-  const playback = latest?.audioBase64 && voiceAvailable && voiceEnabled;
+  const playback =
+    latest?.audioBase64 && voiceAvailable && voiceEnabled && voice.session !== 'paused';
   const busy = !!pending || savingVoice;
   return (
     <div className={'friend-screen' + (empty ? ' introduction' : '')}>
@@ -501,49 +448,16 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             <span>Sample transcript &amp; silent audio</span>
           </div>
         )}
-        {canRecord && clip && !alert ? (
-          <VoiceReview
-            file={clip}
+        {canRecord && (
+          <VoicePanel
+            voice={voice}
+            alert={!!alert}
+            blocked={() => setError('Read the urgent guidance before recording.')}
             preview={preview}
-            discard={() => setClip(undefined)}
-            send={
-              !voiceAvailable
-                ? undefined
-                : () => {
-                    setClip(undefined);
-                    void send(clip);
-                  }
-            }
+            send={voiceAvailable ? send : undefined}
+            write={() => input.current?.focus()}
+            busy={busy}
           />
-        ) : (
-          canRecord && (
-            <div className="voice-controls">
-              <button
-                type="button"
-                className="primary record"
-                {...(alert
-                  ? { onClick: () => setError('Read the urgent guidance before recording.') }
-                  : voice.controls)}
-                data-recording={recording}
-                disabled={busy}
-                onContextMenu={(e) => e.preventDefault()}
-              >
-                {recording ? <Square size={18} /> : <Mic size={20} />}
-                <span aria-live="polite">
-                  {listening
-                    ? 'Stop & review'
-                    : recording
-                      ? 'Waiting for mic…'
-                      : 'Hold to talk or tap to record'}
-                </span>
-              </button>
-              {recording && (
-                <button type="button" className="text-btn" onClick={voice.cancel}>
-                  Cancel
-                </button>
-              )}
-            </div>
-          )
         )}
         <form onSubmit={submit} className="composer">
           <input

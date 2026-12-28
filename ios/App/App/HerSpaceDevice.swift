@@ -2,6 +2,7 @@ import AVFAudio
 import Capacitor
 import Security
 import UIKit
+import WebKit
 
 struct ProtectedSession {
     var account = "session"
@@ -49,6 +50,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "HerSpaceDevice"
     public let jsName = "HerSpaceDevice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "voiceReady", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "privacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "uncover", returnType: CAPPluginReturnPromise),
@@ -75,6 +77,8 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         center.addObserver(self, selector: #selector(resumeApp), name: UIScene.didActivateNotification, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemTimeZoneDidChange, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: UIApplication.significantTimeChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(stopInput), name: AVAudioSession.mediaServicesWereLostNotification, object: nil)
+        center.addObserver(self, selector: #selector(stopInput), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
         center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.routeChangeNotification, object: nil)
     }
@@ -90,16 +94,49 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         } else {
             guard let value = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: value),
-                  reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+                  reason == .oldDeviceUnavailable || reason == .newDeviceAvailable ||
+                  reason == .noSuitableRouteForCategory || reason == .override else { return }
         }
-        notifyListeners("interrupted", data: [:])
+        stopInput()
+    }
+
+    @objc private func stopInput() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let web = self.bridge?.webView, web.microphoneCaptureState != .none {
+                web.setMicrophoneCaptureState(.none, completionHandler: nil)
+            }
+            self.notifyListeners("interrupted", data: [:])
+        }
+    }
+
+    @objc func voiceReady(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let permitted: Bool
+            if #available(iOS 17, *) {
+                permitted = AVAudioApplication.shared.recordPermission == .granted
+            } else {
+                permitted = AVAudioSession.sharedInstance().recordPermission == .granted
+            }
+            let active = self.guardScreen.readable && UIApplication.shared.applicationState == .active
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-SyntheticMicrophone") {
+                // The isolated Web Audio source has no microphone permission of its own.
+                return call.resolve(["allowed": active])
+            }
+            #endif
+            call.resolve(["allowed": active && (permitted || call.getBool("before") == true)])
+        }
     }
 
     @objc private func cover() {
         guardScreen.cover(bridge?.webView?.window)
     }
 
-    @objc private func suspendApp() { guardScreen.suspend() }
+    @objc private func suspendApp() {
+        guardScreen.suspend()
+        stopInput()
+    }
     @objc private func resumeApp() { guardScreen.resume() }
 
     @objc func privacy(_ call: CAPPluginCall) {
