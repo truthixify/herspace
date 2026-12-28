@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 475" role="img" aria-labelledby="title explanation">
+  <title id="title">How HerSpace handles a check-in</title>
+  <desc id="explanation">A paired phone sends a check-in to an owner’s private Fly.io Sprite. It stores the entry in SQLite and calculates reminders. Each optional connection requires permission before sending information.</desc>
+  <style>
+    svg {color-scheme: light dark;--paper:#fffdf9;--ink:#1f1a17;--clay:#9f4932;--sage:#3f6250;--tint:#e7ede4;--well:#f7e8dd}
+    @media(prefers-color-scheme:dark){svg{--paper:#1f1a17;--ink:#f5efe8;--clay:#f1997a;--sage:#78a88e;--tint:#1c2a22;--well:#33221d}}
+    text {text-anchor:middle;fill:var(--ink);font: 19px system-ui,sans-serif}
+    .title {font: 25px Georgia,serif}
+    .box {fill:var(--paper);stroke:var(--sage);stroke-width:1.2}
+    .clay {stroke:var(--clay);stroke-width:1.5;fill:none}
+    .action {fill:var(--clay);font-size:17px;font-weight:500}
+    .edge {stroke:var(--sage);stroke-width:1.4;stroke-dasharray:5 4;fill:none}
+  </style>
+  <rect class="box" x="144" y="4" width="272" height="74" rx="16"/>
+  <text x="280" y="35" class="title">Your phone</text><text x="280" y="60">Check before sending</text>
+  <path class="clay" d="M280 84v55m-6-49 6-6 6 6m-12 43 6 6 6-6"/>
+  <rect x="58" y="145" width="444" height="88" rx="16" fill="var(--tint)" stroke="var(--sage)" stroke-width="1.5"/>
+  <text x="280" y="181" class="title">Your private Fly.io Sprite</text>
+  <text x="280" y="210">SQLite history and wake schedules</text>
+  <path class="edge" d="M280 234v46M280 348v34H57v28M280 382v28m0-28h223v28m-337-28v28m228-28v28"/>
+  <rect x="58" y="281" width="444" height="67" rx="16" fill="var(--well)" stroke="var(--clay)"/>
+  <text x="280" y="309" class="title">Optional connectors</text>
+  <text x="280" y="333" class="action">Each needs your permission</text>
+  <rect class="box" x="3" y="410" width="102" height="58" rx="12"/>
+  <rect class="box" x="112" y="410" width="109" height="58" rx="12"/>
+  <rect class="box" x="228" y="410" width="104" height="58" rx="12"/>
+  <rect class="box" x="339" y="410" width="104" height="58" rx="12"/>
+  <rect class="box" x="450" y="410" width="107" height="58" rx="12"/>
+  <text x="54" y="446">Box</text><text x="166" y="446">Deepgram</text><text x="280" y="446">Pinecone</text><text x="391" y="446">AI model</text><text x="503" y="446">WorkOS</text>
+</svg>

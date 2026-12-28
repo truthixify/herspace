@@ -26,7 +26,7 @@ import { FriendScreen } from '../screens/FriendScreen';
 import { CareScreen } from '../screens/CareScreen';
 import { VaultScreen } from '../screens/VaultScreen';
 import { useSafetyNotice } from '../hooks/useSafetyNotice';
-import { readSetting, saveSetting } from '../storage';
+import { useTheme } from '../hooks/useTheme';
 import { CheckIn } from './CheckIn';
 import { HelpButton } from './Sheet';
 import { Urgent } from './Urgent';
@@ -47,7 +47,7 @@ export function AppShell() {
   );
   const [tab, setTab] = useState<Tab>('Today');
   const [activity, setActivity] = useState<Activity>();
-  const [dark, setDark] = useState(() => readSetting('herspace-theme') === 'dark');
+  const { dark, setDark } = useTheme();
   const [inspecting, setInspecting] = useState(false);
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState(false);
@@ -98,16 +98,6 @@ export function AppShell() {
       setSimulating(false);
     }
   }
-  useEffect(() => {
-    const theme = dark ? 'dark' : 'light';
-    document.documentElement.dataset.theme = theme;
-    saveSetting('herspace-theme', theme);
-    for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
-      meta.setAttribute(
-        'content',
-        getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
-      );
-  }, [dark]);
   useEffect(() => {
     document.title = 'HerSpace · ' + tab;
     content.current?.scrollTo({ top: 0 });

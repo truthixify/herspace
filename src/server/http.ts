@@ -1,3 +1,4 @@
+import { serveDownload } from './downloads.js';
 import { SharingError } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -161,7 +162,10 @@ export async function serveWeb(
   path: string,
   response: ServerResponse,
   head: boolean,
+  releases = resolve('artifacts/latest'),
 ) {
+  if (path.startsWith('/download/') && path !== '/download/')
+    return serveDownload(releases, path, response, head);
   const file = extname(path) ? resolve(root, '.' + path) : resolve(root, 'index.html');
   const contentType = mime[extname(file)];
   if (!file.startsWith(resolve(root) + sep) || !contentType)
@@ -172,9 +176,12 @@ export async function serveWeb(
   response.writeHead(200, {
     'Content-Type': contentType,
     'Content-Length': bytes.length,
-    'Cache-Control': path.startsWith('/assets/')
-      ? 'public, max-age=31536000, immutable'
-      : 'no-cache',
+    'Cache-Control':
+      path === '/app' || path.startsWith('/app/')
+        ? 'private, no-store'
+        : path.startsWith('/assets/')
+          ? 'public, max-age=31536000, immutable'
+          : 'no-cache',
   });
   response.end(head ? undefined : bytes);
 }

@@ -42,7 +42,8 @@ export async function checkSafety(browser, directory, { base, store, clock }, de
         });
     });
   try {
-    await page.goto(base);
+    await page.goto(base + '/app');
+    await click('Explore a sample');
     await click('Vault');
     await page.getByLabel('Preview profile').selectOption('nadia');
     await page.getByText('Week 18', { exact: true }).waitFor();

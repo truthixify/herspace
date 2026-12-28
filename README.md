@@ -18,6 +18,10 @@ make setup && make dev
 
 Open the local URL printed by Vite. It starts at [127.0.0.1:5173](http://127.0.0.1:5173) and picks the next available port if needed. The development launcher runs Vite and the Node API on loopback. It passes an allowlist of settings to its child processes and selects preview connectors. The default database is `./data/herspace.db`. Restarting the service preserves your entries.
 
+Visit `/` for the interactive fictional phone, `/how-it-works` for the [data flow](docs/images/herspace-architecture.svg), `/privacy` for sharing choices and `/download` for availability. The website never fetches your dashboard. The local download page checks a release manifest and withholds unavailable builds. A browser shortcut opens `/app`.
+
+Choose **Open web app** and **Explore a sample** to enter the editable development example at `/app`.
+
 - **Today** opens on Amara’s second cycle day in a fresh preview. Choose **Quick check-in** to record symptoms or tap the ring to log a period. The bell opts into generic browser reminders while the app is open.
 - **Friend** accepts a typed message or a recording. Try “What helped my cramps last time?” or **Try sample voice**. Preview speech uses a sample transcript and a silent WAV. Live speech requires Deepgram, microphone permission, and HTTPS or localhost.
 - **Care** ranks activities using your phase or trimester, symptoms, and previous feedback. Start a timer, return to it from Care, then enter your pain score and whether it helped.
@@ -66,12 +70,12 @@ A web check-in remains in memory when you close the sheet. Resume and retry it b
 
 ## Verification
 
-| Command                                          | Checks                                                                                                                                                                                                                 |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make ci`                                        | Prettier, strict server and client type checks, offline Vitest suites, and the production build                                                                                                                        |
-| `make test TEST=test/server-api.test.ts`         | One focused integration suite                                                                                                                                                                                          |
-| `node scripts/check-browser.mjs`                 | After a build, use installed Google Chrome for both themes at 375×812 and 1440×900, synthetic microphone input, timers, urgent responses, reminders, PDFs, keyboard navigation, accessibility scans, and layout checks |
-| `node scripts/check-browser.mjs --update-images` | Repeat the browser checks and refresh the documentation captures from isolated preview databases                                                                                                                       |
+| Command                                          | Checks                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make ci`                                        | Prettier, strict server and client type checks, offline Vitest suites, and the production build                                                                                                                                                                                   |
+| `make test TEST=test/server-api.test.ts`         | One focused integration suite                                                                                                                                                                                                                                                     |
+| `node scripts/check-browser.mjs`                 | After a build, check public pages, the download manifest and the companion in installed Google Chrome for both themes at 375×812 and 1440×900, synthetic microphone input, timers, urgent responses, reminders, PDFs, keyboard navigation, accessibility scans, and layout checks |
+| `node scripts/check-browser.mjs --update-images` | Repeat the browser checks and refresh the documentation captures from isolated preview databases                                                                                                                                                                                  |
 
 The browser checks use Playwright Core and axe-core. Automated checks cover common accessibility issues. Manual assistive technology testing remains important. [Newsreader](https://fontsource.org/fonts/newsreader) and [Inter](https://fontsource.org/fonts/inter) are bundled locally with their licenses.
 

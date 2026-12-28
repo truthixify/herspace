@@ -2,7 +2,7 @@
 
 **Product goal.** A woman can start a private check-in on her own phone, learn what has helped her before and take a concise, accurate history to her next appointment. She controls what she records, what she shares and when reminders stop.
 
-**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The browser companion and Node service run with preview data. The local build serves the companion at the root and uses same-origin requests. The [access service](access.md) exercises enrollment and recovery with fictional identities on loopback. Managed signup, the public site, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
+**How to read this document.** These are the requirements for release. The [README](../README.md) describes the current build. The browser companion and Node service run with preview data. The local build separates the public site at `/` from the companion at `/app`. The browser uses same-origin requests. The [access service](access.md) exercises enrollment and recovery with fictional identities on loopback. Managed signup, signed mobile releases and live provider verification still need delivery. A working preview is evidence only for the paths it exercises.
 
 [First use](#1-product-experience) · [Access](#2-architecture-and-access) · [Providers](#3-runtime-and-provider-contracts) · [Clinical safety](#44-clinical-safety) · [API](#5-http-api-contract) · [Web](#6-website-and-companion) · [Mobile](#7-native-mobile-apps) · [Release checks](#8-release-evidence)
 
@@ -293,6 +293,8 @@ Use React, Vite, Tailwind and Framer Motion in `www/` with locally served fonts,
 - **`/how-it-works`** traces one check-in from phone to private Sprite to each optional provider. Supply a text equivalent of the architecture diagram, a clear explanation of sleep and sync, and clinical boundaries.
 - **`/privacy`** explains data recipients, consent, identity, availability, retention and deletion, device protection, Box scope, export and how to get help. Say which controls are available today. Do not imply that removing API keys from the Sprite keeps data from reaching providers.
 - **`/download`** identifies the current version, platforms, supported OS versions, update process and verified channels. Serve a signed APK at `GET /download/herspace.apk` with the correct media type, attachment filename, size and matching SHA-256. If absent, return `404` and hide the install action. Show a verified TestFlight invitation during beta and store links when actually available. Keep Xcode installation in developer documentation. Label a browser home-screen shortcut separately.
+
+The [data flow diagram](images/herspace-architecture.svg) illustrates the proposed personal service. Public routes never read session, health or event endpoints. Use `GET /download/manifest.json` for a filtered list of verified channels. Missing Android and TestFlight channels are null. The service checks the manifest for the app ID, version, source revision, signature and installation attestations and compares the APK bytes against the recorded size and SHA-256. Only a current, explicitly tested invitation can point to TestFlight. Keep the release directory under trusted operator control.
 
 ### 6.2 Companion navigation
 

@@ -1,3 +1,4 @@
+import { checkSite } from './check-site.mjs';
 import { checkSafety } from './check-safety.mjs';
 import { auditScreen, checkKeyboard, installAccessibilityChecks } from './check-accessibility.mjs';
 import assert from 'node:assert/strict';
@@ -124,7 +125,8 @@ async function matrix({ base, clock }, viewport, theme, label) {
     assert.deepEqual(errors, []);
   };
   try {
-    await page.goto(base);
+    await page.goto(base + '/app');
+    await click('Explore a sample');
     await visible(page.getByText('Day 2', { exact: true }));
     if (theme === 'dark') {
       await click('Use evening dark theme');
@@ -284,7 +286,8 @@ async function flow({ base, store, clock, advanceClock }) {
     };
   });
   try {
-    await page.goto(base);
+    await page.goto(base + '/app');
+    await click('Explore a sample');
     await visible(page.locator('.cycle-ring'));
     await click('Talk to HerSpace');
     await click('Try sample voice');
@@ -513,6 +516,7 @@ try {
     headless: true,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
+  await withPreview('site', ({ base }) => checkSite(browser, directory, base));
   for (const denied of [false, true])
     await withPreview('safety-' + denied, (preview) =>
       checkSafety(browser, directory, preview, denied),
