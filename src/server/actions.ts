@@ -1,3 +1,6 @@
+import { transaction } from '../storage/db.js';
+import { trackingFor, sourceMatches } from '../storage/episodes.js';
+import { updatePreviewTracking, verifyEpisode } from './pregnancies.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -32,20 +35,29 @@ const patchSchema = schemas.profile
   .extend({ display_name: z.string().trim().min(1).max(64) })
   .partial()
   .strict();
-export function changeProfile({ profile, store, now, access }: Scope, body: unknown) {
+export function changeProfile(scope: Scope, body: unknown) {
+  const { profile, store, now, access, db, consent, events } = scope;
   const patch = patchSchema.parse(body);
   const updated = { ...profile, ...patch, updated_at: now.toISOString() };
   const { date } = localTime(now, updated.timezone);
   if (updated.last_period_start && updated.last_period_start > date)
     throw new HTTPError(400, 'Check the period start date.');
   if (patch.lmp_date && patch.due_date === undefined) updated.due_date = null;
-  if (updated.mode === 'pregnancy') {
+  const change =
+    patch.mode !== undefined || patch.lmp_date !== undefined || patch.due_date !== undefined;
+  if (change && !consent.demonstration)
+    throw new HTTPError(409, 'Use pregnancy tracking to change these settings.');
+  if (change && updated.mode === 'pregnancy') {
     if (!updated.lmp_date && !updated.due_date) updated.lmp_date = updated.last_period_start;
     const pregnancy = calculatePregnancy(updated, date);
     if (!pregnancy || pregnancy.gestationalDays > 300)
       throw new HTTPError(400, 'Enter a current last period or due date.');
   }
-  store.profiles.update(profile.id, updated);
+  transaction(db, () => {
+    if (change) updatePreviewTracking(scope, updated);
+    store.profiles.update(profile.id, updated);
+  });
+  if (change) events.emit({ type: 'tracking_changed', profileId: profile.id });
   if (updated.mode !== profile.mode) void access.audit('mode.switched', now).catch(() => undefined);
   return updated;
 }
@@ -109,10 +121,11 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   const capturedDay = localTime(new Date(created_at), capture?.timeZone ?? profile.timezone).date;
   const log_date = data.log_date ?? capturedDay;
   if (log_date > capturedDay) throw new HTTPError(400, 'Check the log date.');
+  const tracking = trackingFor(store, profile, localTime(now, profile.timezone).date);
   const safety = evaluateClinicalSafety({
     mode: profile.mode,
     text: data.free_text,
-    currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+    currentOrRecentPregnancy: tracking.currentOrRecentPregnancy || data.currentOrRecentPregnancy,
     minimumLevel: data.minimumLevel,
     symptoms: data.symptoms,
     painLevel: data.pain_level,
@@ -123,10 +136,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     data,
     capture,
     () => {
-      if (data.fetal_kicks != null && profile.mode !== 'pregnancy')
-        throw new HTTPError(400, 'Movement tracking requires Pregnancy Mode.');
-      if (capture?.episodeId)
-        throw new HTTPError(409, 'This tracking episode has changed. Review the entry.');
+      verifyEpisode(scope, capture, data.fetal_kicks != null);
       const id = randomUUID();
       const entry = store.logs.create({
         id,
@@ -162,6 +172,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
         });
       if (safety.level !== 'urgent') {
         if (
+          tracking.remindersEnabled &&
           (entry.pain_level ?? 0) >= 6 &&
           log_date === capturedDay &&
           Date.parse(created_at) + 7200000 > now.getTime()
@@ -209,13 +220,15 @@ const sessionSchema = z.discriminatedUnion('action', [
 export async function reliefSession(scope: Scope, body: unknown, capture?: Capture) {
   const { store, profile, now } = scope;
   const data = sessionSchema.parse(body);
-  const { care, pregnancy, cycle } = contextFor(store, profile, now);
+  const tracking = contextFor(store, profile, now);
+  const { care, pregnancy, cycle } = tracking;
   const { value: session, receipt } = oncePerEvent(
     scope,
     data.action,
     data,
     capture,
     () => {
+      verifyEpisode(scope, capture);
       if (data.action === 'start') {
         const activity = care.find((a) => a.id === data.activity_id);
         if (!activity)
@@ -227,7 +240,7 @@ export async function reliefSession(scope: Scope, body: unknown, capture?: Captu
           activity_title: activity.title,
           phase_or_trimester: pregnancy
             ? 'Trimester ' + pregnancy.trimester
-            : (cycle?.phase ?? 'cycle'),
+            : (cycle?.phase ?? tracking.status),
           started_at: capture?.occurredAt ?? now.toISOString(),
           completed_at: null,
           pain_before: data.pain_before,
@@ -240,6 +253,8 @@ export async function reliefSession(scope: Scope, body: unknown, capture?: Captu
       const session = store.sessions.get(data.id);
       if (!session || session.profile_id !== profile.id)
         throw new HTTPError(404, 'Session unavailable.');
+      if (!sourceMatches(store, profile.id, session.id, tracking, true))
+        throw new HTTPError(409, 'Tracking has changed since this session started.');
       if (session.completed_at) throw new HTTPError(409, 'This session is already complete.');
       if (!care.some((a) => a.id === session.activity_id))
         throw new HTTPError(400, 'The activity is no longer available in this mode.');

@@ -38,7 +38,15 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
     ? `Day ${pregnancy.remainderDays} · Trimester ${pregnancy.trimester}`
     : cycle
       ? phase[0]!.toUpperCase() + phase.slice(1) + ' phase'
-      : 'Add your dates';
+      : data.trackingStatus === 'paused'
+        ? 'Updates paused'
+        : data.trackingStatus === 'beyond-range'
+          ? 'Review dates'
+          : data.trackingStatus === 'recovery'
+            ? 'Recovery'
+            : data.trackingStatus === 'quiet'
+              ? 'Your space'
+              : 'Add your dates';
   const size = pregnancy?.milestone.size;
   const hint =
     pregnancy && size
@@ -46,7 +54,9 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
         ? 'Size of ' + size.toLowerCase()
         : size
       : !cycle
-        ? 'Log your period'
+        ? data.trackingStatus === 'cycle'
+          ? 'Log your period'
+          : 'Tracking preferences'
         : cycle.daysOverdue
           ? `${cycle.daysOverdue}d past estimate`
           : cycle.daysUntilNextPeriod === 0

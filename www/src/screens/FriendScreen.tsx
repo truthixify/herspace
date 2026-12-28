@@ -151,6 +151,7 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
     if (!message) return;
     const local = evaluateClinicalSafety({
       mode: data.profile.mode,
+      currentOrRecentPregnancy: data.currentOrRecentPregnancy,
       text: typeof body === 'string' ? message : undefined,
     });
     warn(local);
@@ -179,12 +180,20 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
         local,
         higherSafety(
           turn.safety,
-          evaluateClinicalSafety({ mode: data.profile.mode, text: turn.transcript }),
+          evaluateClinicalSafety({
+            mode: data.profile.mode,
+            currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+            text: turn.transcript,
+          }),
         ),
       );
       const safety = higherSafety(
         checked,
-        evaluateClinicalSafety({ mode: data.profile.mode, text: turn.replyText }),
+        evaluateClinicalSafety({
+          mode: data.profile.mode,
+          currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+          text: turn.replyText,
+        }),
       );
       warn(safety);
       if (!mounted.current) return;

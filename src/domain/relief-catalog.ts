@@ -249,7 +249,9 @@ export const reliefCatalog: Activity[] = [
   },
 ];
 
-type Context = ({ mode: 'cycle'; phase?: Phase } | { mode: 'pregnancy'; trimester: Trimester }) & {
+type Context = (
+  { mode: 'cycle'; phase?: Phase } | { mode: 'pregnancy'; trimester: Trimester | null }
+) & {
   symptoms: string[];
   sessions: ReliefSession[];
 };
@@ -275,7 +277,10 @@ export function recommendReliefActivities(context: Context) {
   return reliefCatalog
     .filter((activity) =>
       context.mode === 'pregnancy'
-        ? activity.pregnancySafe && activity.trimestersAllowed.includes(context.trimester)
+        ? activity.pregnancySafe &&
+          (context.trimester
+            ? activity.trimestersAllowed.includes(context.trimester)
+            : activity.trimestersAllowed.length === 3 && activity.targetPhases.length > 0)
         : activity.targetPhases.length > 0,
     )
     .map((activity) => ({ activity, score: score(activity) }))

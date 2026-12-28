@@ -80,7 +80,10 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, 
       </div>
       {alert ?? (
         <div className="ring-stage">
-          <CycleRing data={data} open={() => setDialog('dates')} />
+          <CycleRing
+            data={data}
+            open={() => (data.trackingPrompt ? vault() : setDialog('dates'))}
+          />
         </div>
       )}
       <div className="action-pair">
@@ -134,6 +137,7 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, 
             <CalendarDays className="nudge-symbol" size={23} />
             <span>
               {pregnancy?.milestone.comfort ??
+                data.trackingPrompt ??
                 cycle?.guidance ??
                 'Add your period dates to see your cycle.'}
             </span>

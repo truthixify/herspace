@@ -1,3 +1,5 @@
+import { startPregnancy, modifyPregnancy } from './pregnancies.js';
+import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
 import { capturedWrite } from './receipts.js';
 import { drainMemory } from '../agent/jobs.js';
@@ -144,8 +146,13 @@ export function createApp(options: Options) {
       ) => T,
     ) => {
       const { data, capture } = capturedWrite(req, await readJson(), now);
-      return action(scope, data, capture);
+      return action({ ...scope, profile: store.profiles.get(id)! }, data, capture);
     };
+    const episodeId = path.match(/^\/api\/pregnancies\/([^/]+)$/)?.[1];
+    if (req.method === 'PATCH' && episodeId) {
+      const updated = modifyPregnancy(scope, episodeId, await readJson(), req.headers['if-match']);
+      return sendJson(res, state(updated, now));
+    }
     const purpose = path.match(/^\/api\/consents\/([^/]+)$/)?.[1];
     if (req.method === 'PUT' && purpose) {
       const body = z
@@ -161,8 +168,13 @@ export function createApp(options: Options) {
       case 'GET /api/state':
         return sendJson(res, state(profile, now));
       case 'PATCH /api/profile': {
-        const updated = changeProfile(scope, await readJson());
+        const body = await readJson();
+        const updated = changeProfile({ ...scope, profile: store.profiles.get(id)! }, body);
         return sendJson(res, state(updated, now));
+      }
+      case 'POST /api/pregnancies': {
+        const { value, receipt } = await write(startPregnancy);
+        return sendJson(res, { ...state(value, now), receipt });
       }
       case 'POST /api/periods':
         return sendJson(res, await write(savePeriod));
@@ -202,13 +214,15 @@ export function createApp(options: Options) {
           context.todayLog?.symptoms_json.join(' ').replaceAll('_', ' ') ||
           'pain relief that helped';
         const matches =
-          consent.allows('memory') && (!context.todayLog || consent.canRecall(context.todayLog.id))
+          context.suggestions.length &&
+          consent.allows('memory') &&
+          (!context.todayLog || consent.canRecall(context.todayLog.id))
             ? await memory
                 .recallMemories({ profileId: id, queryText, filterKind: 'relief_outcome' })
                 .catch(() => [])
             : [];
         const preferred = matches
-          .filter((m) => m.score > 0)
+          .filter((m) => m.score > 0 && sourceMatches(store, id, m.id, context, true))
           .flatMap((m) => context.recentSessions.filter((s) => s.id === m.id && s.helped === 1));
         const eligible = context.care.find(
           (a) =>

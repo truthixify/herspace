@@ -70,13 +70,15 @@ export function useRealtimeEvents(
             }
           }
         }
-        if (data.type === 'safety_alert') setReminder(undefined);
+        if (data.type === 'safety_alert' || data.type === 'tracking_changed')
+          setReminder(undefined);
         void refresh();
       };
       const events: CareEvent['type'][] = [
         'reminder_due',
         'log_saved',
         'consents_changed',
+        'tracking_changed',
         'conversation_saved',
         'safety_alert',
         'brief_ready',

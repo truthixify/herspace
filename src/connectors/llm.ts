@@ -61,7 +61,7 @@ function compose(choice: Choice, { context, memories, text }: Prompt) {
     ? `You’re at week ${pregnancy.gestationalWeeks}, day ${pregnancy.remainderDays}, with an estimated due date of ${pregnancy.estimatedDueDate}. ${pregnancy.milestone.comfort}`
     : profile.mode === 'cycle' && cycle
       ? `You’re on day ${cycle.cycleDay} of an estimated ${cycle.cycleLength}-day cycle. ${cycle.daysOverdue ? cycle.guidance : 'Your next period is estimated for ' + cycle.nextPeriodDate + '.'}`
-      : 'Let’s add your dates in Vault so I can work that out.';
+      : (context.trackingPrompt ?? 'Let’s add your dates in Vault so I can work that out.');
   const previous = memories.find((m) => m.kind === 'relief_outcome' && m.score > 0);
   const session = context.recentSessions.find((s) => s.id === previous?.id && s.helped === 1);
   const familiar = session && context.care.find((a) => a.id === session.activity_id);

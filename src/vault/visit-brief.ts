@@ -1,8 +1,7 @@
+import { trackingFor, cycleFor, sourceMatches } from '../storage/episodes.js';
 import { randomUUID } from 'node:crypto';
 import type { BoxVaultClient } from '../connectors/box.js';
 import type { Profile, Store } from '../storage/repositories.js';
-import { calculateCycle } from '../domain/cycle.js';
-import { calculatePregnancy } from '../domain/pregnancy.js';
 import { addDays, localTime } from '../domain/dates.js';
 import { formatBiomarker } from './pdf-extractor.js';
 import { renderPdf } from './pdf.js';
@@ -21,16 +20,17 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
   const scope = { profile_id: profile.id };
   const start = addDays(today, -59);
   const recent = (date: string) => date >= start && date <= today;
+  const tracking = trackingFor(store, profile, today);
   const logs = store.logs
     .list(scope)
-    .filter((l) => recent(l.log_date))
+    .filter((l) => recent(l.log_date) && sourceMatches(store, profile.id, l.id, tracking))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const periods = store.periods
     .list(scope)
     .filter((p) => p.start_date <= today)
     .sort((a, b) => b.start_date.localeCompare(a.start_date));
-  const cycle = calculateCycle(profile, periods, today);
-  const pregnancy = calculatePregnancy(profile, today);
+  const cycle = cycleFor(store, profile, today, tracking);
+  const pregnancy = tracking.pregnancy;
   const kicks = logs.flatMap((l) => (l.fetal_kicks === null ? [] : [l.fetal_kicks]));
   const mode = profile.mode === 'pregnancy' ? 'Pregnancy' : 'Cycle';
   const summary =
@@ -38,7 +38,11 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
       ? [
           pregnancy
             ? `Week ${pregnancy.gestationalWeeks}, day ${pregnancy.remainderDays}  /  Trimester ${pregnancy.trimester}  /  Due ${pregnancy.estimatedDueDate}`
-            : 'Pregnancy dates not recorded',
+            : tracking.status === 'paused'
+              ? 'Updates paused'
+              : tracking.status === 'beyond-range'
+                ? 'Review the estimated dates with your care team.'
+                : 'Pregnancy dates not recorded',
           kicks.length
             ? `Recorded movements: ${kicks.reduce((a, b) => a + b, 0)} across ${kicks.length} ${kicks.length === 1 ? 'check-in' : 'check-ins'}. No clinical threshold inferred.`
             : 'No movement counts recorded.',

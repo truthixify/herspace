@@ -192,9 +192,9 @@ export function calculatePregnancy(profile: Pick<Profile, 'lmp_date' | 'due_date
   if (!estimatedDueDate) return null;
   const gestationalDays = 280 - daysBetween(today, estimatedDueDate);
   if (gestationalDays < 0) return null;
-  const gestationalWeeks = Math.max(1, Math.min(42, Math.floor(gestationalDays / 7)));
+  const gestationalWeeks = Math.min(42, Math.floor(gestationalDays / 7));
   const trimester: Trimester = gestationalWeeks < 14 ? 1 : gestationalWeeks < 28 ? 2 : 3;
-  const [size, bodyChanges, question] = milestones[gestationalWeeks - 1]!;
+  const [size, bodyChanges, question] = milestones[Math.max(0, gestationalWeeks - 1)]!;
   return {
     gestationalDays,
     gestationalWeeks,

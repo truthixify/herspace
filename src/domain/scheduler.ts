@@ -1,10 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../storage/db.js';
 import { repositories, type Profile, type Reminder, type Store } from '../storage/repositories.js';
-import { calculateCycle } from './cycle.js';
+import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
 import { addDays, localTime } from './dates.js';
 import type { EventBus } from './events.js';
-import { calculatePregnancy } from './pregnancy.js';
 import { evaluateClinicalSafety } from './safety.js';
 
 export function isQuiet(profile: Profile, time: string) {
@@ -60,10 +59,16 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
   const scope = { profile_id: profile.id };
   const timestamp = now.toISOString();
   const quiet = isQuiet(profile, time);
+  const tracking = trackingFor(store, profile, date);
+  if (!tracking.remindersEnabled) return [];
+  const episodeKey = tracking.episode
+    ? tracking.episode.id + ':' + tracking.episode.revision + ':'
+    : '';
 
   for (const log of store.logs.list(scope)) {
     if ((log.pain_level ?? 0) < 6 || log.log_date < addDays(date, -1) || log.log_date > date)
       continue;
+    if (!sourceMatches(store, profile.id, log.id, tracking, true)) continue;
     const metadata = db
       .prepare('SELECT received_at,time_zone FROM entry_sources WHERE source_id=? AND profile_id=?')
       .get(log.id, profile.id);
@@ -75,6 +80,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
       continue;
     const safety = evaluateClinicalSafety({
       mode: profile.mode,
+      currentOrRecentPregnancy: tracking.currentOrRecentPregnancy,
       painLevel: log.pain_level,
       symptoms: log.symptoms_json,
       text: log.free_text,
@@ -87,8 +93,8 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
   }
 
   if (quiet) return [];
-  if (profile.mode === 'cycle') {
-    const cycle = calculateCycle(profile, store.periods.list(scope), date);
+  if (tracking.status === 'cycle') {
+    const cycle = cycleFor(store, profile, date, tracking);
     if (cycle && cycle.daysUntilNextPeriod <= 2 && !cycle.daysOverdue) {
       schedule(
         store,
@@ -101,23 +107,23 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
       );
     }
   } else {
-    const pregnancy = calculatePregnancy(profile, date);
+    const pregnancy = tracking.pregnancy;
     if (pregnancy) {
       schedule(
         store,
         profile.id,
-        `${pregnancy.estimatedDueDate}:${pregnancy.gestationalWeeks}`,
+        episodeKey + `${pregnancy.estimatedDueDate}:${pregnancy.gestationalWeeks}`,
         'appointment_prep',
         `Welcome to week ${pregnancy.gestationalWeeks}`,
         pregnancy.milestone.question,
         timestamp,
       );
     }
-    if (time >= '09:00')
+    if (tracking.prenatalEnabled && time >= '09:00')
       schedule(
         store,
         profile.id,
-        date,
+        episodeKey + date,
         'prenatal_vitamin',
         'A moment for your routine',
         'Check your prenatal plan with the instructions from your care team.',
@@ -128,7 +134,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
     schedule(
       store,
       profile.id,
-      date,
+      episodeKey + date,
       'hydration',
       'A little water break',
       'How about a few sips while you pause?',
@@ -138,7 +144,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
     schedule(
       store,
       profile.id,
-      date,
+      episodeKey + date,
       'gentle_checkin',
       'Time to wind down',
       'Would a few quiet minutes feel good?',

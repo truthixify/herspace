@@ -59,15 +59,15 @@ async function setup() {
 }
 it('recovers a dropped response across restart and counts an intentional second movement separately', async () => {
   const { app, phone, path } = await setup();
-  await phone.request(
-    'profile',
-    { mode: 'pregnancy', due_date: '2027-05-28', timezone: 'UTC' },
-    200,
-    'PATCH',
-  );
+  await phone.request('profile', { timezone: 'UTC' }, 200, 'PATCH');
+  const { episodeId } = z
+    .object({ episodeId: z.uuid() })
+    .parse(
+      await post(phone, event('start-tracking', { dueDate: '2027-05-28' }), 200, 'pregnancies'),
+    );
   const other = await app.client().pair('Other', 'iris', true);
-  await post(phone, event('symptoms-today', { symptoms: ['headache'], mood: 'calm' }));
-  const body = event('intentional-kick-1', { fetal_kicks: 1 });
+  await post(phone, event('symptoms-today', { episodeId, symptoms: ['headache'], mood: 'calm' }));
+  const body = event('intentional-kick-1', { episodeId, fetal_kicks: 1 });
   const lost = await phone.raw('logs', body, 'POST', headers(body.clientEventId));
   expect(lost.status).toBe(200);
   await lost.body!.cancel();

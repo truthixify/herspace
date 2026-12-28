@@ -159,6 +159,17 @@ Keep cycle history and each pregnancy distinct. A supplied due date takes preced
 | Beyond the last supported week                             | After week 42, suspend the week display and dated prompts. Offer a neutral check of dates or preferences. Never display week 42 indefinitely or infer an outcome.                                                   |
 | Return to cycle tracking or start another pregnancy        | Ask before reactivating reminders. Use relevant cycle evidence and separate episode IDs. Never reassign queued events or prior movement counts to a new episode.                                                    |
 
+**Tracking contract.** Start with `POST /api/pregnancies` and the event envelope in §5.3. Optional fields are `dueDate`, `lmpDate`, `reminders` and `prenatal`. Each change uses `PATCH /api/pregnancies/:id` with the quoted current revision in `If-Match`. Use one `action` per request.
+
+| Action                             | Input and effect                                                                                                                                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dates`                            | Replace both optional dates. Omitted dates are cleared.                                                                                                                                            |
+| `pause` · `resume` · `preferences` | Pause takes no reason. Resume and preferences take optional `reminders` and `prenatal` switches, both off by default.                                                                              |
+| `end`                              | Optionally include `outcome` (birth, loss or other), `endDate`, `support` (quiet, recovery or postpartum) and `reminders`. A closure timestamp records the action only.                            |
+| `support` · `cycle`                | Choose support after an end or explicitly return to predictions. Each accepts a separate reminder choice. Only periods on or after the recorded end or explicit return count toward new estimates. |
+
+The response includes `trackingStatus`, `trackingPrompt`, `episode`, `episodeId` for new events, `currentOrRecentPregnancy`, `care` and `scheduleRevision`. After day 300, `trackingStatus` becomes `beyond-range` and the weekly estimate is absent. Keep relevant safety checks through the first anniversary of an end. If no date is given, use the stop action as a conservative starting point for safety checks alone. A new check-in or care event with a different episode returns `409`. A confirmed replay stays with its original episode.
+
 On a pause, change or end, cancel local notifications immediately on the acting phone. Propagate cancellation to connected devices and reconcile disconnected devices on next contact. Keep lock-screen content generic because disconnected devices may still have an older schedule. In recovery, offer optional check-ins, questions for a clinician and easy access to urgent help. Never recycle a pregnancy-only suggestion after the episode changes.
 
 ### 4.4 Clinical safety

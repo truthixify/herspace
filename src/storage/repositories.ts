@@ -175,6 +175,7 @@ function repository<T extends { id: string }>(
       .map(decode);
   }
   return {
+    connection: () => db,
     get,
     list,
     create(input: T) {

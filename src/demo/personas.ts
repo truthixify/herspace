@@ -1,3 +1,4 @@
+import { insertEpisode } from '../storage/episodes.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { addDays, localTime } from '../domain/dates.js';
 import { transaction } from '../storage/db.js';
@@ -32,6 +33,7 @@ export function ensureProfile(db: DatabaseSync, id: Owner, now: Date) {
   };
   return transaction(db, () => {
     store.profiles.create(profile);
+    if (pregnancy) insertEpisode(db, profile, created_at, true, true);
     if (id === 'owner') return profile;
     for (let i = 3; i >= 0; i--) {
       const start_date = addDays(profile.last_period_start!, -28 * i);

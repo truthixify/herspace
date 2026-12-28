@@ -74,7 +74,10 @@ interface Props {
 export function ActivityTimer({ activity, data, refresh, close }: Props) {
   const write = useWrite(data);
   const [session, setSession] = useState(() =>
-    data.recentSessions.find((s) => !s.completed_at && s.activity_id === activity.id),
+    data.recentSessions.find(
+      (s) =>
+        data.currentSessionIds.includes(s.id) && !s.completed_at && s.activity_id === activity.id,
+    ),
   );
   const [pain, setPain] = useState(session?.pain_before ?? data.todayLog?.pain_level ?? 0);
   const [result, setResult] = useState<Result>();

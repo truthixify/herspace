@@ -30,7 +30,10 @@ export function CareScreen({ data, selected, refresh }: Props) {
       ? data.cycle.phase + ' phase'
       : 'For you';
   const latest = data.recentSessions.find(
-    (s) => s.completed_at && data.care.some((a) => a.id === s.activity_id),
+    (s) =>
+      data.currentSessionIds.includes(s.id) &&
+      s.completed_at &&
+      data.care.some((a) => a.id === s.activity_id),
   );
   const current = activity && data.care.find((a) => a.id === activity.id);
   const feedback = data.recentSessions.map((s) => s.id + ':' + s.completed_at).join(',');
@@ -50,7 +53,14 @@ export function CareScreen({ data, selected, refresh }: Props) {
     return () => {
       active = false;
     };
-  }, [data.profile.mode, data.todayLog?.id, feedback]);
+  }, [
+    data.profile.mode,
+    data.episode?.id,
+    data.episode?.revision,
+    data.trackingStatus,
+    data.todayLog?.id,
+    feedback,
+  ]);
   const activities = ranked.filter((a) => data.care.some((allowed) => allowed.id === a.id));
   return (
     <div className="screen care-screen">
@@ -77,12 +87,15 @@ export function CareScreen({ data, selected, refresh }: Props) {
         </div>
       )}
       <section>
-        <h2>Suggested for today</h2>
+        <h2>{data.suggestions.length ? 'Suggested for today' : 'Choose an activity'}</h2>
         <div className="activities" aria-busy={ranking}>
           {activities.map((item, i) => {
             const Icon = icons[item.category];
             const active = data.recentSessions.some(
-              (s) => s.activity_id === item.id && !s.completed_at,
+              (s) =>
+                data.currentSessionIds.includes(s.id) &&
+                s.activity_id === item.id &&
+                !s.completed_at,
             );
             return (
               <motion.button

@@ -1,5 +1,4 @@
-import { calculateCycle } from '../domain/cycle.js';
-import { calculatePregnancy } from '../domain/pregnancy.js';
+import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
 import { localTime } from '../domain/dates.js';
 import { recommendReliefActivities } from '../domain/relief-catalog.js';
 import type { Profile, Store } from '../storage/repositories.js';
@@ -12,10 +11,12 @@ export function contextFor(
 ) {
   const { date, time } = localTime(now, profile.timezone);
   const scope = { profile_id: profile.id };
-  const cycle = calculateCycle(profile, store.periods.list(scope), date);
-  const pregnancy = profile.mode === 'pregnancy' ? calculatePregnancy(profile, date) : null;
+  const tracking = trackingFor(store, profile, date);
+  const cycle = cycleFor(store, profile, date, tracking);
+  const pregnancy = tracking.pregnancy;
   const logs = store.logs
     .list({ ...scope, log_date: date })
+    .filter((log) => sourceMatches(store, profile.id, log.id, tracking))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
   const todayLog =
     logs.find(
@@ -30,12 +31,15 @@ export function contextFor(
     logs[0] ??
     null;
   const recentSessions = store.sessions.list(scope);
+  const currentSessions = recentSessions.filter((s) =>
+    sourceMatches(store, profile.id, s.id, tracking, true),
+  );
   const symptoms = [...extraSymptoms, ...(todayLog?.symptoms_json ?? [])];
   const care = recommendReliefActivities({
-    ...(profile.mode === 'pregnancy'
-      ? { mode: 'pregnancy' as const, trimester: pregnancy?.trimester ?? 1 }
+    ...(tracking.currentOrRecentPregnancy || tracking.status !== 'cycle'
+      ? { mode: 'pregnancy' as const, trimester: pregnancy?.trimester ?? null }
       : { mode: 'cycle' as const, phase: cycle?.phase }),
-    sessions: recentSessions,
+    sessions: currentSessions,
     symptoms,
   });
   const records = store.records
@@ -64,26 +68,56 @@ export function contextFor(
     date,
     time,
     cycle,
-    pregnancy,
+    ...tracking,
+    trackingStatus: tracking.status,
+    trackingPrompt:
+      tracking.status === 'beyond-range'
+        ? 'Review your dates or choose how you’d like to track.'
+        : tracking.status === 'undated'
+          ? 'Add dates whenever you’re ready.'
+          : tracking.status === 'paused'
+            ? 'Updates are paused.'
+            : tracking.status === 'quiet'
+              ? 'Take the time you need.'
+              : tracking.status === 'recovery'
+                ? 'You can check in at your own pace.'
+                : null,
     todayLog,
     kicksToday: logs.reduce((n, log) => n + (log.fetal_kicks ?? 0), 0),
+    currentSessionIds: currentSessions.slice(0, 20).map((s) => s.id),
     recentSessions: recentSessions.slice(0, 20),
     records,
     care,
-    suggestions: care.slice(0, 3),
+    suggestions: ['paused', 'quiet', 'beyond-range'].includes(tracking.status)
+      ? []
+      : care.slice(0, 3),
   };
 }
 export type CompanionContext = ReturnType<typeof contextFor>;
 
 export function dashboard(store: Store, profile: Profile, now: Date) {
   const scope = { profile_id: profile.id };
+  const context = contextFor(store, profile, now);
   const reminders = store.reminders
     .list({ ...scope, status: 'delivered' })
-    .filter((r) =>
-      profile.mode === 'pregnancy'
-        ? r.kind !== 'period_upcoming'
-        : r.kind !== 'prenatal_vitamin' && r.kind !== 'appointment_prep',
+    .filter(
+      (r) =>
+        context.remindersEnabled &&
+        (r.kind === 'appointment_prep'
+          ? !!context.pregnancy
+          : r.kind === 'prenatal_vitamin'
+            ? context.prenatalEnabled
+            : r.kind === 'period_upcoming'
+              ? !!context.cycle
+              : true),
     );
-  const conversations = store.conversations.list(scope, 24).reverse();
-  return { ...contextFor(store, profile, now), reminders, conversations };
+  const conversations = store.conversations
+    .list(scope, 24)
+    .reverse()
+    .map((c) =>
+      sourceMatches(store, profile.id, c.id, context, true)
+        ? c
+        : { ...c, suggested_activities_json: [], cited_memory_ids_json: [] },
+    );
+  return { ...context, reminders, conversations };
 }

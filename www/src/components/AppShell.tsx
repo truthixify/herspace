@@ -227,7 +227,12 @@ export function AppShell() {
                   )}
                   {tab === 'Care' && !active && (
                     <CareScreen
-                      key={data.profile.id}
+                      key={[
+                        data.profile.id,
+                        data.episode?.id,
+                        data.episode?.revision,
+                        data.trackingStatus,
+                      ].join('-')}
                       data={data}
                       selected={activity}
                       refresh={refresh}

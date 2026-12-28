@@ -92,7 +92,7 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
       symptoms: entry.symptoms,
       painLevel: entry.pain_level,
       text: submit ? entry.free_text : undefined,
-      currentOrRecentPregnancy: entry.currentOrRecentPregnancy,
+      currentOrRecentPregnancy: data.currentOrRecentPregnancy || entry.currentOrRecentPregnancy,
     });
   function update(event: FormEvent<HTMLFormElement>) {
     const entry = fields(event.currentTarget);
@@ -229,8 +229,11 @@ export function CheckIn({ data, close, refresh, warn, warning, open, changed }: 
                           saved
                             ? saved.symptoms.includes(value)
                             : data.todayLog?.symptoms_json.includes(value) &&
-                              evaluateClinicalSafety({ mode: data.profile.mode, symptoms: [value] })
-                                .level !== 'urgent'
+                              evaluateClinicalSafety({
+                                mode: data.profile.mode,
+                                currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+                                symptoms: [value],
+                              }).level !== 'urgent'
                         }
                       />
                       <span>{s}</span>

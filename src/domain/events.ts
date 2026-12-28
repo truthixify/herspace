@@ -5,6 +5,7 @@ import type { Safety } from './safety.js';
 export type CareEvent = { profileId: string } & (
   | { type: 'reminder_due'; reminder: Reminder }
   | { type: 'consents_changed' }
+  | { type: 'tracking_changed' }
   | { type: 'log_saved'; id: string }
   | { type: 'vault_synced'; count: number }
   | { type: 'brief_ready'; id: string }

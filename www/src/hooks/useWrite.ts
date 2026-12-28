@@ -14,6 +14,9 @@ export function useWrite(data: State) {
       occurredAt: new Date().toISOString(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       origin: 'web' as const,
+      ...((path === 'logs' || path === 'relief/sessions') && data.episodeId
+        ? { episodeId: data.episodeId }
+        : {}),
     };
     outstanding.set(key, capture);
     try {
