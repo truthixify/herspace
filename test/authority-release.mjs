@@ -43,7 +43,7 @@ test('owner installation pins distinct public authorities, assignment and term b
     empty: true,
     private: true,
     ready: true,
-    schema: 16,
+    schema: 17,
   });
   const health = await fetch(base + '/api/health');
   assert.deepEqual(await health.json(), { ok: true, mode: 'live' });

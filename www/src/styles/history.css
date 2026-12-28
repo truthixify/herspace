@@ -128,3 +128,51 @@
   border-radius: 50%;
   background: currentColor;
 }
+
+.history-pane .history-views {
+  grid-template-columns: 0.82fr 1.18fr 1fr;
+}
+.history-views button {
+  min-height: 44px;
+}
+.pattern h4 {
+  font: 500 21px/1.2 var(--font-serif);
+}
+.pattern {
+  background: var(--glass);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+.pattern .section-head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pattern .text-btn,
+.patterns summary {
+  min-height: 44px;
+}
+.pattern-filter summary {
+  cursor: pointer;
+  font-weight: 560;
+  padding: 10px 0;
+  color: var(--action-text);
+}
+.pattern-filter input {
+  min-width: 0;
+}
+.pattern-source {
+  padding: 12px 0;
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.pattern-source span {
+  display: block;
+  font-size: 14px;
+  color: var(--ink-secondary);
+}
+@media (max-width: 390px) {
+  .history-views button svg {
+    display: none;
+  }
+}

@@ -17,6 +17,7 @@ const routes = new Set([
   'GET /api/events',
   'GET /api/consents',
   'GET /api/history',
+  'GET /api/patterns',
   'GET /api/relief/catalog',
   'GET /api/sprite/inspect',
   'GET /api/vault/records',
@@ -38,6 +39,7 @@ const routes = new Set([
   'POST /api/removals',
 ]);
 const variable = [
+  /^PATCH \/api\/patterns\/[a-f0-9]{64}$/,
   /^GET \/api\/operations\/[a-f0-9-]{36}$/,
   /^(?:PATCH|GET|DELETE) \/api\/history\/[a-z-]+\/[^/]+$/,
   /^PATCH \/api\/pregnancies\/[a-f0-9-]+$/,

@@ -67,6 +67,10 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
       ...row,
       timer: careRecord(db, 'owner', String(row.id)),
     })),
+    pattern_preferences: rows('pattern_choices').map(
+      ({ event_id, review_id, ...choice }) => choice,
+    ),
+    pattern_sources: rows('pattern_sources'),
     conversations: rows('conversations'),
     reports: rows('medical_records'),
     extractions: rows('report_extractions'),

@@ -1,3 +1,4 @@
+import { invalidatePatterns } from '../storage/patterns.js';
 import { suspendCare } from '../storage/care.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -77,6 +78,7 @@ export function pregnancyDates(
 
 function invalidate({ db, profile, now }: Context) {
   suspendCare(db, profile.id, now);
+  invalidatePatterns(db, profile.id);
   db.prepare(
     "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND status!='acknowledged'",
   ).run(profile.id);

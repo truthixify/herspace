@@ -65,3 +65,18 @@ export function observationLabel(
     (value.pain_level == null ? 'Check-in' : 'Pain ' + value.pain_level + '/10')
   );
 }
+
+export const symptomOptions = [
+  'Cramps',
+  'Cravings',
+  'Lower back pain',
+  'Bloating',
+  'Headache',
+  'Fatigue',
+  'Nausea',
+  'Tender breasts',
+  'Brain fog',
+  'Insomnia',
+  'Heartburn',
+  'Swelling',
+];

@@ -1,3 +1,4 @@
+import { invalidatePatterns } from './patterns.js';
 import { suspendCare } from './care.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -43,6 +44,7 @@ export function requireReading(
 ) {
   if (safety.level !== 'urgent') return;
   suspendCare(db, profile, now);
+  invalidatePatterns(db, profile);
   const previous = openNotice(db, profile);
   const action = strongerGuidance(previous?.action ?? 'general', safety.guidance ?? 'general');
   db.prepare(

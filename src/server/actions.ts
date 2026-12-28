@@ -1,3 +1,4 @@
+import { invalidatePatterns } from '../storage/patterns.js';
 import {
   declinedAnswers,
   checkAnswers,
@@ -126,6 +127,7 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
         });
       if (!context.consent.demonstration)
         requireReading(context.db, profile.id, safety, context.now);
+      invalidatePatterns(context.db, profile.id);
       reconcilePeriodReminders(store, profile.id, now);
       return { id: period.id, value: period };
     },
@@ -183,6 +185,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     data,
     capture,
     () => {
+      invalidatePatterns(scope.db, profile.id);
       const original = resolving.success ? originalMovement(scope, capture) : null;
       if (!original) verifyEpisode(scope, capture, data.fetal_kicks != null);
       const id = randomUUID();

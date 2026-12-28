@@ -1,3 +1,4 @@
+import { invalidatePatterns } from '../storage/patterns.js';
 import { openNotice } from '../storage/notices.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DatabaseSync } from 'node:sqlite';
@@ -420,6 +421,7 @@ export class ConsentLedger {
             "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at) VALUES('owner',?,?,?,?,?)",
           )
           .run(target, policy.version, Number(allow), policy.destination, at);
+        if (!allow && target === 'memory') invalidatePatterns(this.db, 'owner');
         if (!allow) this.gate?.withdrawn?.(target, Number(write.lastInsertRowid), at);
       };
       if (granted && purpose === 'box' && this.gate?.providers?.box?.account) {

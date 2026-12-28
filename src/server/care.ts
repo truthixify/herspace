@@ -1,3 +1,4 @@
+import { invalidatePatterns } from '../storage/patterns.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { contextFor } from '../agent/context.js';
@@ -193,6 +194,7 @@ export async function reliefSession(
         .run(state, elapsed, duration, device, at, actionId, owner, data.id, row.revision);
       if (write.changes !== 1)
         throw new HTTPError(412, 'Review the latest timer before continuing.');
+      if (state === 'completed' || state === 'cancelled') invalidatePatterns(db, owner);
       if (state === 'completed') {
         if (!scope.consent.demonstration) requireReading(db, owner, safety, now);
         if (safety.level !== 'urgent') enqueueMemory(scope, data.id, capture?.occurredAt ?? at);

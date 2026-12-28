@@ -16,13 +16,14 @@ const icons = {
   Nourishment: CupSoda,
 };
 interface Props {
+  reviewPatterns: () => void;
   clock: CareClock;
   data: State;
   selected?: Activity;
   warn: (safety: Safety) => void;
   refresh: () => Promise<void>;
 }
-export function CareScreen({ data, selected, refresh, warn, clock }: Props) {
+export function CareScreen({ reviewPatterns, data, selected, refresh, warn, clock }: Props) {
   const api = useApi();
   const [activity, setActivity] = useState(selected);
   const [review, showReview] = useState(false);
@@ -127,6 +128,12 @@ export function CareScreen({ data, selected, refresh, warn, clock }: Props) {
           </div>
         </div>
       )}
+      {data.recentSessions.some((s) => s.completed_at && data.currentSessionIds.includes(s.id)) &&
+        !['quiet', 'paused', 'beyond-range'].includes(data.trackingStatus) && (
+          <button className="text-btn" onClick={reviewPatterns}>
+            Review my patterns <ChevronRight size={17} />
+          </button>
+        )}
       <section>
         <h2>{data.suggestions.length ? 'Suggested for today' : 'Choose an activity'}</h2>
         <div className="activities" aria-busy={ranking}>

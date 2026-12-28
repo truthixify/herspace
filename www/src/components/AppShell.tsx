@@ -71,6 +71,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   );
   const [tab, setTab] = useState<Tab>('Today');
   const [activity, setActivity] = useState<Activity>();
+  const [patterns, showPatterns] = useState(false);
   const [careClock] = useState(() => new CareClock());
   useLayoutEffect(
     () => careClock.observe(data?.activeCare?.timer),
@@ -146,6 +147,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     content.current?.scrollTo({ top: 0 });
   }, [tab, data?.profile.id, active]);
   const navigate = (next: Tab, selected?: Activity) => {
+    showPatterns(false);
     setActivity(selected);
     setTab(next);
   };
@@ -263,6 +265,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <>
                   {tab === 'Today' && (
                     <TodayScreen
+                      patterns={patterns}
                       data={data}
                       warn={warn}
                       warning={active}
@@ -306,6 +309,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                       ].join('-')}
                       data={data}
                       warn={warn}
+                      reviewPatterns={() => {
+                        navigate('Today');
+                        showPatterns(true);
+                      }}
                       clock={careClock}
                       selected={activity}
                       refresh={refresh}

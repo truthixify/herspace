@@ -1,3 +1,4 @@
+import { createPatternChoices } from './patterns.js';
 import { createTimers } from './care.js';
 import { createNotices } from './notices.js';
 import { createPreparation } from './preparation.js';
@@ -231,6 +232,7 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
           'ALTER TABLE pregnancies ADD COLUMN content_locale TEXT CHECK(content_locale IS NULL OR length(content_locale)=5)',
         );
       if (version < 16) createTimers(db);
+      if (version < 17) createPatternChoices(db);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

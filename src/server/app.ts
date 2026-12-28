@@ -1,3 +1,4 @@
+import { patterns, decidePattern } from './patterns.js';
 import { openNotice, readNotice } from '../storage/notices.js';
 import { OwnerRights } from '../personal/rights.js';
 import { ExportLedger, exportContents } from '../access/exports.js';
@@ -425,6 +426,25 @@ export function createApp(options: Options) {
         throw new HTTPError(409, 'Refresh the reminder schedule before applying it.');
       return sendJson(res, { revision, permission, deviceDelivery: 'unknown' });
     }
+    if (key === 'GET /api/patterns')
+      return sendJson(res, patterns(scope, searchParams, gate?.environment ?? id));
+    const patternId = path.match(/^\/api\/patterns\/([a-f0-9]{64})$/)?.[1];
+    if (patternId && req.method === 'PATCH')
+      return sendJson(
+        res,
+        await write((ctx, data, capture) => {
+          authority?.check();
+          return decidePattern(
+            { ...ctx, now: clock() },
+            gate?.environment ?? id,
+            searchParams,
+            patternId,
+            data,
+            capture,
+            req.headers['if-match'],
+          );
+        }),
+      );
     if (key === 'GET /api/history')
       return sendJson(res, history(scope, searchParams, gate?.environment));
     const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);

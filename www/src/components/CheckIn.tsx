@@ -1,4 +1,8 @@
-import { checkAnswers, observationText } from '../../../src/domain/check-in';
+import {
+  symptomOptions as options,
+  checkAnswers,
+  observationText,
+} from '../../../src/domain/check-in';
 import { DeclinedAnswers, declinedFields } from './DeclinedAnswers';
 import { processing } from '../logReceipt';
 import { localTime } from '../../../src/domain/dates';
@@ -11,20 +15,7 @@ import { errorMessage, type State, type Safety } from '../api';
 import { Sheet } from './Sheet';
 
 const moods = ['Calm', 'Happy', 'Sensitive', 'Anxious', 'Low', 'Exhausted'];
-const options = [
-  'Cramps',
-  'Cravings',
-  'Lower back pain',
-  'Bloating',
-  'Headache',
-  'Fatigue',
-  'Nausea',
-  'Tender breasts',
-  'Brain fog',
-  'Insomnia',
-  'Heartburn',
-  'Swelling',
-];
+
 export function PainScale({
   value,
   onChange,

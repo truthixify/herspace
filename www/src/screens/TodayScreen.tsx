@@ -24,6 +24,7 @@ import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
 
 interface Props {
+  patterns: boolean;
   data: State;
   connected: boolean;
   warn: (s: Safety) => void;
@@ -37,6 +38,7 @@ interface Props {
   vault: () => void;
 }
 export function TodayScreen({
+  patterns,
   data,
   connected,
   warn,
@@ -52,7 +54,10 @@ export function TodayScreen({
   const write = useWrite(data);
   const [periodDay, selectPeriod] = useState<string>();
   const localDate = localTime(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone).date;
-  const [dialog, setDialog] = useState<'dates' | 'history'>();
+  const [dialog, setDialog] = useState<'dates' | 'history' | undefined>(
+    patterns ? 'history' : undefined,
+  );
+  const [initialPatterns, selectPatterns] = useState(patterns);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { profile, cycle, pregnancy } = data;
@@ -180,7 +185,13 @@ export function TodayScreen({
               {!connected ? 'Reconnecting · ' : ''}Last sync {timeLabel(data.syncedAt)}
             </small>
           </div>
-          <button className="text-btn history-link" onClick={() => setDialog('history')}>
+          <button
+            className="text-btn history-link"
+            onClick={() => {
+              selectPatterns(false);
+              setDialog('history');
+            }}
+          >
             <CalendarDays size={17} />
             History <ChevronRight size={15} />
           </button>
@@ -188,6 +199,7 @@ export function TodayScreen({
       )}
       {dialog === 'history' && (
         <History
+          initialPatterns={initialPatterns}
           add={(day) => {
             if (draft) {
               checkIn();

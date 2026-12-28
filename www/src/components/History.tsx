@@ -1,3 +1,4 @@
+import { Patterns, type WindowFilter } from './Patterns';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   ArrowLeft,
@@ -198,6 +199,7 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
   );
 }
 interface Options {
+  initialPatterns?: boolean;
   add: (date: string) => void;
   period: (date: string) => void;
   data: State;
@@ -207,9 +209,21 @@ interface Options {
   warn: (s: Safety) => void;
   warning?: string;
 }
-export function History({ data, close, vault, refresh, warn, warning, add, period }: Options) {
+export function History({
+  initialPatterns = false,
+  data,
+  close,
+  vault,
+  refresh,
+  warn,
+  warning,
+  add,
+  period,
+}: Options) {
   const api = useApi();
   const [calendar, toggle] = useState(false);
+  const [review, patterns] = useState(initialPatterns);
+  const [range, setRange] = useState<WindowFilter>({});
   const [kind, filter] = useState('');
   const [episode, scope] = useState('');
   const [day, select] = useState('');
@@ -246,7 +260,7 @@ export function History({ data, close, vault, refresh, warn, warning, add, perio
     pane.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
   }, [item, receipt, editing, removing, cursor]);
   useEffect(() => {
-    if (item || receipt) return;
+    if (item || receipt || review) return;
     let current = true;
     const query = new URLSearchParams({ limit: '20' });
     if (kind) query.set('kind', kind);
@@ -268,7 +282,7 @@ export function History({ data, close, vault, refresh, warn, warning, add, perio
     return () => {
       current = false;
     };
-  }, [api, kind, episode, day, cursor, version, item, receipt, data.syncedAt]);
+  }, [api, kind, episode, day, cursor, version, item, receipt, review, data.syncedAt]);
   const openVault = () => {
     close();
     vault();
@@ -339,7 +353,7 @@ export function History({ data, close, vault, refresh, warn, warning, add, perio
                 }}
               >
                 <ArrowLeft size={16} />
-                All entries
+                {review ? 'Back to patterns' : 'All entries'}
               </button>
               <div>
                 <p className="eyebrow">
@@ -393,136 +407,171 @@ export function History({ data, close, vault, refresh, warn, warning, add, perio
           )
         ) : (
           <>
-            <div className="segments" aria-label="History view">
+            <div className="segments history-views" aria-label="History view">
               <button
                 onClick={() => {
+                  patterns(false);
                   toggle(false);
                   select('');
                   move('');
                 }}
-                aria-pressed={!calendar}
+                aria-pressed={!calendar && !review}
               >
                 <List />
                 List
               </button>
-              <button onClick={() => toggle(true)} aria-pressed={calendar}>
+              <button
+                onClick={() => {
+                  patterns(false);
+                  toggle(true);
+                }}
+                aria-pressed={calendar && !review}
+              >
                 <CalendarDays />
                 Calendar
               </button>
-            </div>
-            <label>
-              Entry type
-              <select
-                value={kind}
-                onChange={(e) => {
-                  clear();
-                  filter(e.target.value);
-                }}
-              >
-                <option value="">All entries</option>
-                {Object.entries(entryLabels).map(([kind, title]) => (
-                  <option key={kind} value={kind}>
-                    {title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {episodes.length > 0 && (
-              <label>
-                Timeline
-                <select
-                  value={episode}
-                  onChange={(e) => {
-                    clear();
-                    scope(e.target.value);
-                  }}
-                >
-                  <option value="">All timelines</option>
-                  <option value="cycle">Outside pregnancy tracking</option>
-                  {episodes.map((row, i) => (
-                    <option value={row.id} key={row.id}>
-                      Pregnancy {episodes.length - i} · {shortDate(row.startedAt, true)} ·{' '}
-                      {row.status}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {calendar && (
-              <Calendar
-                data={data}
-                current={episode === '' || episode === (data.episodeId ?? 'cycle')}
-                add={add}
-                period={period}
-                today={data.date}
-                selected={day}
-                days={days}
-                pick={(date) => {
-                  select(date);
-                  move('');
-                }}
-              />
-            )}
-            {day && (
-              <button
-                className="text-btn"
-                onClick={() => {
-                  select('');
-                  move('');
-                }}
-              >
-                Clear {shortDate(day, true)} filter
+              <button aria-pressed={review} onClick={() => patterns(true)}>
+                Patterns
               </button>
-            )}
-            {error ? (
-              <>
-                <p role="alert">{error}</p>
-                <button className="secondary" onClick={back}>
-                  Reload history
-                </button>
-              </>
-            ) : !page ? (
-              <p role="status">Reading your history…</p>
-            ) : page.items.length === 0 ? (
-              <p role="status">No entries for this view.</p>
+            </div>
+            {review ? (
+              warning ? (
+                <p role="status">Review is paused during an urgent alert.</p>
+              ) : (
+                <Patterns
+                  data={data}
+                  range={range}
+                  filter={setRange}
+                  refresh={refresh}
+                  open={choose}
+                  list={() => {
+                    patterns(false);
+                    toggle(false);
+                    clear();
+                  }}
+                  add={() => {
+                    close();
+                    add(data.date);
+                  }}
+                />
+              )
             ) : (
               <>
-                <div className="rights-menu">
-                  {page.items.map((row) => (
-                    <button
-                      key={row.id}
-                      onClick={() => {
-                        choose(row);
-                        say('');
+                <label>
+                  Entry type
+                  <select
+                    value={kind}
+                    onChange={(e) => {
+                      clear();
+                      filter(e.target.value);
+                    }}
+                  >
+                    <option value="">All entries</option>
+                    {Object.entries(entryLabels).map(([kind, title]) => (
+                      <option key={kind} value={kind}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {episodes.length > 0 && (
+                  <label>
+                    Timeline
+                    <select
+                      value={episode}
+                      onChange={(e) => {
+                        clear();
+                        scope(e.target.value);
                       }}
                     >
-                      <span>
-                        {entryLabels[row.kind]} · {shortDate(row.localDate, true)}
-                        <small>
-                          {row.evidence === 'document' ? 'Document' : 'Reported'} ·{' '}
-                          {row.kind === 'movement' && 'fetal_kicks' in row.value
-                            ? row.value.fetal_kicks + ' logged'
-                            : entryLabel(row).slice(0, 72)}
-                          {row.revision > 1 ? ' · Updated' : ''}
-                        </small>
-                      </span>
-                      <ChevronRight size={17} />
-                    </button>
-                  ))}
-                </div>
-                {page.nextCursor && (
-                  <button className="secondary" onClick={() => move(page.nextCursor!)}>
-                    Older entries
+                      <option value="">All timelines</option>
+                      <option value="cycle">Outside pregnancy tracking</option>
+                      {episodes.map((row, i) => (
+                        <option value={row.id} key={row.id}>
+                          Pregnancy {episodes.length - i} · {shortDate(row.startedAt, true)} ·{' '}
+                          {row.status}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {calendar && (
+                  <Calendar
+                    data={data}
+                    current={episode === '' || episode === (data.episodeId ?? 'cycle')}
+                    add={add}
+                    period={period}
+                    today={data.date}
+                    selected={day}
+                    days={days}
+                    pick={(date) => {
+                      select(date);
+                      move('');
+                    }}
+                  />
+                )}
+                {day && (
+                  <button
+                    className="text-btn"
+                    onClick={() => {
+                      select('');
+                      move('');
+                    }}
+                  >
+                    Clear {shortDate(day, true)} filter
                   </button>
                 )}
+                {error ? (
+                  <>
+                    <p role="alert">{error}</p>
+                    <button className="secondary" onClick={back}>
+                      Reload history
+                    </button>
+                  </>
+                ) : !page ? (
+                  <p role="status">Reading your history…</p>
+                ) : page.items.length === 0 ? (
+                  <p role="status">No entries for this view.</p>
+                ) : (
+                  <>
+                    <div className="rights-menu">
+                      {page.items.map((row) => (
+                        <button
+                          key={row.id}
+                          onClick={() => {
+                            choose(row);
+                            say('');
+                          }}
+                        >
+                          <span>
+                            {entryLabels[row.kind]} · {shortDate(row.localDate, true)}
+                            <small>
+                              {row.evidence === 'document' ? 'Document' : 'Reported'} ·{' '}
+                              {row.kind === 'movement' && 'fetal_kicks' in row.value
+                                ? row.value.fetal_kicks + ' logged'
+                                : entryLabel(row).slice(0, 72)}
+                              {row.revision > 1 ? ' · Updated' : ''}
+                            </small>
+                          </span>
+                          <ChevronRight size={17} />
+                        </button>
+                      ))}
+                    </div>
+                    {page.nextCursor && (
+                      <button className="secondary" onClick={() => move(page.nextCursor!)}>
+                        Older entries
+                      </button>
+                    )}
+                  </>
+                )}
+                {cursor && (
+                  <button className="text-btn" onClick={() => move('')}>
+                    Newest entries
+                  </button>
+                )}
+                <Effect data={data} vault={openVault} />
               </>
             )}
-            {cursor && (
-              <button className="text-btn" onClick={() => move('')}>
-                Newest entries
-              </button>
-            )}
-            <Effect data={data} vault={openVault} />
           </>
         )}
       </div>

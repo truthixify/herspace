@@ -1,3 +1,4 @@
+import { invalidatePatterns } from './patterns.js';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -112,6 +113,7 @@ export function retireRevision(
 ) {
   const { source_id: id, profile_id: owner, revision } = source;
   const at = now.toISOString();
+  invalidatePatterns(db, owner, id);
   const indexed = db
     .prepare(
       `SELECT 1 FROM memory_sources WHERE profile_id=? AND source_id=? UNION ALL

@@ -84,6 +84,10 @@ final class CompanionTests: XCTestCase {
         tap("Back to Care")
         XCTAssertTrue(app.staticTexts["No rating"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["Review session"].exists)
+        tap("Review my patterns")
+        XCTAssertTrue(app.staticTexts["Your patterns"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["No comparable answers yet."].firstMatch.waitForExistence(timeout: 6))
+        tap("Close")
         leave()
     }
 
