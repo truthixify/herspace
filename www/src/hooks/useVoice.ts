@@ -1,3 +1,6 @@
+import { recorderFormat, recordingType } from '../../../src/domain/audio-format';
+import { phone } from '../native/runtime';
+import { delivery } from '../native/phoneEffects';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Turn } from '../api';
 
@@ -29,8 +32,7 @@ export function useVoice(
   const press = useRef<number | null>(null);
 
   useEffect(() => {
-    const hidden = () => {
-      if (!document.hidden) return;
+    const interrupt = () => {
       if (microphone.current) {
         finish(true);
         report('Recording interrupted and discarded.');
@@ -38,11 +40,21 @@ export function useVoice(
       review(undefined);
       stopPlayback();
     };
+    const hidden = () => {
+      if (document.hidden) interrupt();
+    };
+    const pause = () => {
+      if (!microphone.current || microphone.current.recorder) interrupt();
+    };
+    window.addEventListener('herspace-pause', pause);
     document.addEventListener('visibilitychange', hidden);
-    window.addEventListener('pagehide', hidden);
+    window.addEventListener('herspace-interruption', interrupt);
+    window.addEventListener('pagehide', interrupt);
     return () => {
       document.removeEventListener('visibilitychange', hidden);
-      window.removeEventListener('pagehide', hidden);
+      window.removeEventListener('herspace-pause', pause);
+      window.removeEventListener('pagehide', interrupt);
+      window.removeEventListener('herspace-interruption', interrupt);
       if (microphone.current) release(microphone.current);
       microphone.current = null;
       playback.current?.pause();
@@ -103,6 +115,7 @@ export function useVoice(
   function finish(cancel = false) {
     const active = microphone.current;
     if (!active) return;
+    if (active.recorder?.state === 'recording') delivery.cue('stop');
     active.requested = !cancel;
     if (cancel || !active.recorder) microphone.current = null;
     release(active);
@@ -140,9 +153,14 @@ export function useVoice(
         active.source.connect(node);
         setAnalyser(node);
       }
-      const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(
-        (type) => MediaRecorder.isTypeSupported(type),
+      const mimeType = recorderFormat(phone.platform, (type) =>
+        MediaRecorder.isTypeSupported(type),
       );
+      if (!mimeType) {
+        finish(true);
+        report('No supported recording format is available. Type a message instead.');
+        return;
+      }
       const recorder = (active.recorder = new MediaRecorder(
         active.stream,
         mimeType ? { mimeType } : {},
@@ -176,14 +194,16 @@ export function useVoice(
         release(active);
         setPhase('idle');
         setAnalyser(undefined);
+        const type = recordingType(recorder.mimeType || chunks[0]?.type || mimeType);
         if (!active.requested || document.hidden) report('Recording interrupted and discarded.');
-        else if (length)
-          review(new Blob(chunks, { type: recorder.mimeType.split(';')[0] || 'audio/webm' }));
+        else if (!type) report('This recording format is unavailable. Type a message instead.');
+        else if (length) review(new Blob(chunks, { type }));
         else report('I couldn’t hear anything. Try holding the microphone longer.');
       };
       recorder.start(500);
       active.timeout = window.setTimeout(() => finish(), 120000);
       setPhase('listening');
+      delivery.cue('start');
     } catch {
       if (microphone.current === active) {
         finish(true);

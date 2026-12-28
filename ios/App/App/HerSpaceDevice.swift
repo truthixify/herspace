@@ -1,3 +1,4 @@
+import AVFAudio
 import Capacitor
 import Security
 import UIKit
@@ -52,6 +53,30 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "paint", returnType: CAPPluginReturnPromise)
     ]
     private let session = ProtectedSession()
+
+    public override func load() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemTimeZoneDidChange, object: nil)
+        center.addObserver(self, selector: #selector(clockChanged), name: UIApplication.significantTimeChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.interruptionNotification, object: nil)
+        center.addObserver(self, selector: #selector(audioChange), name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc private func clockChanged(_ note: Notification) {
+        notifyListeners("zoneChanged", data: [:])
+    }
+
+    @objc private func audioChange(_ note: Notification) {
+        if note.name == AVAudioSession.interruptionNotification {
+            guard let kind = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  kind == AVAudioSession.InterruptionType.began.rawValue else { return }
+        } else {
+            guard let value = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: value),
+                  reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+        }
+        notifyListeners("interrupted", data: [:])
+    }
 
     @objc func open(_ call: CAPPluginCall) {
         do {

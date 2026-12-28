@@ -1,3 +1,4 @@
+import { delivery } from '../native/phoneEffects';
 import { useWrite } from '../hooks/useWrite';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
@@ -24,6 +25,9 @@ function Countdown({ activity, remaining }: { activity: Activity; remaining: num
     : activity.category === 'Breathing'
       ? 'Breathe naturally'
       : 'Time left';
+  useEffect(() => {
+    if (paced && !reduced) delivery.cue('breath');
+  }, [instruction, paced, reduced]);
   const scale = paced
     ? count < 4
       ? 0.83 + (0.17 * (count + 1)) / 4

@@ -25,7 +25,6 @@ function storage() {
     store: vi.fn(async ({ session }: { session?: string }) => {
       saved = session;
     }),
-    paint: vi.fn(async () => {}),
   };
 }
 

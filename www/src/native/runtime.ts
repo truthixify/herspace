@@ -6,6 +6,11 @@ type Grant = Device & { token: string; origin: string };
 type Installation = { debug: boolean; origin: string; session?: string };
 interface NativeDevice {
   open(): Promise<Installation>;
+  tactile(): Promise<{ enabled: boolean }>;
+  addListener(
+    event: 'zoneChanged' | 'interrupted',
+    listener: () => void,
+  ): Promise<{ remove: () => Promise<void> }>;
   store(options: { session?: string }): Promise<void>;
   paint(options: { dark: boolean }): Promise<void>;
 }
@@ -81,9 +86,10 @@ export class PhoneTransport {
   private ready?: Promise<void>;
   private endpoint = '';
   private version = 0;
+  onForget?: () => Promise<void>;
   constructor(
     readonly platform: Platform,
-    private readonly bridge: NativeDevice,
+    private readonly bridge: Pick<NativeDevice, 'open' | 'store'>,
   ) {}
   get installed() {
     return this.platform !== 'web';
@@ -125,7 +131,7 @@ export class PhoneTransport {
     this.version++;
     this.grant = undefined;
     this.sample = undefined;
-    await this.bridge.store({});
+    await Promise.all([this.bridge.store({}), this.onForget?.()]);
   }
   async send(path: string, init: RequestInit, owner?: Device) {
     if (!this.installed) return fetch('/api/' + path, init);

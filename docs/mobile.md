@@ -4,7 +4,7 @@ The Swift and Kotlin projects bundle the React companion as `xyz.herspace.app`. 
 
 ## Build a local copy
 
-Use Node 24+, npm and Make. The root lockfile pins Capacitor CLI, core, Android and iOS at 9.2.1 with App and Splash Screen at 9.0.3. System bars use Capacitor core and Android window insets. Install the [supported toolchains](https://capacitorjs.com/docs/updating/9-0) for the target platform.
+Use Node 24+, npm and Make. The root lockfile pins Capacitor CLI, core, Android and iOS at 9.2.1 with App, Splash Screen and Preferences at 9.0.3, Local Notifications at 9.0.1 and Haptics at 9.0.0. System bars use Capacitor core and Android window insets. Install the [supported toolchains](https://capacitorjs.com/docs/updating/9-0) for the target platform.
 
 - Android requires JDK 21, SDK 37 and build tools 37. Set `ANDROID_HOME` and `JAVA_HOME`. The minimum Android API is 26. Use an up-to-date Android System WebView.
 - iOS uses Xcode 27 or newer, Swift Package Manager and a minimum deployment target of iOS 16. Local simulator checks also ran on Xcode 26.2. Use the supported toolchain for release testing.
@@ -39,6 +39,16 @@ xcrun simctl launch "$IOS_SIMULATOR_ID" xyz.herspace.app
 ```
 
 On a dedicated signed-out simulator, `make ios-simulator-test` pairs the fictional June account, opens Today, terminates and relaunches the app, checks restoration and signs out. Run with the preview service active.
+
+## Phone reminders and taps
+
+Open the bell on a paired device. Choose **Allow phone reminders** to request OS notification permission. A notification contains only “HerSpace” and “You have a reminder.” [Local notifications](https://capacitorjs.com/docs/apis/local-notifications) cover the earliest 60 known upcoming items. Opening the app, a schedule change, a clock change or reconnecting replaces outdated requests. Select a different time zone explicitly when travelling. Android uses ordinary inexact scheduling so it can delay delivery. New events created while disconnected require the next connection. There is no remote push service.
+
+The bell also controls [haptics](https://capacitorjs.com/docs/apis/haptics). Taps are off by default and suppressed with reduced motion. Urgent guidance interrupts routine taps and pauses reminder scheduling. [Preferences](https://capacitorjs.com/docs/apis/preferences) stores the non-sensitive options. Sign-out clears the options and cancels outstanding notifications.
+
+## Recording
+
+On the local phone preview, select **Friend → Test microphone**. Use a test sound only. Tap to record and stop, or hold and release. Review using the audio player and discard the clip. The check never uploads a recording and cannot assess symptoms. Sending to Deepgram requires separately verified provider terms and consent. Leave the app or interrupt recording to discard it. The text field and urgent help remain available after denial. The simulator UI test uses generated silence as the microphone input and the platform media recorder to produce MP4 audio. Physical audio routes, notification timing and vibration still require device verification.
 
 ## Device boundary
 

@@ -1,3 +1,4 @@
+import { delivery } from '../native/phoneEffects';
 import { phone } from '../native/runtime';
 import { createContext, useContext } from 'react';
 import { useApi, ApiFailure, type State } from '../api';
@@ -26,6 +27,7 @@ export function useWrite(data: State) {
         'Idempotency-Key': capture.clientEventId,
       });
       outstanding.delete(key);
+      delivery.cue('save');
       return result;
     } catch (error) {
       if (error instanceof ApiFailure && [400, 403, 413, 415, 422].includes(error.status))

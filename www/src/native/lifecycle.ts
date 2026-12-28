@@ -1,3 +1,5 @@
+import { stopDelivery } from './phoneEffects';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
@@ -41,6 +43,19 @@ export function paintPhone(dark: boolean) {
 
 export function launchPhone() {
   if (!phone.installed) return;
+  phone.onForget = async () => {
+    queued = undefined;
+    await stopDelivery();
+  };
+  void LocalNotifications.addListener('localNotificationActionPerformed', () =>
+    openLink('herspace://app/today'),
+  );
+  void nativeDevice.addListener('zoneChanged', () =>
+    window.dispatchEvent(new Event('herspace-zone')),
+  );
+  void nativeDevice.addListener('interrupted', () =>
+    window.dispatchEvent(new Event('herspace-interruption')),
+  );
   document.documentElement.dataset.platform = phone.platform;
   history.replaceState(null, '', '/app');
   paintPhone(document.documentElement.dataset.theme === 'dark');
@@ -57,6 +72,7 @@ export function launchPhone() {
       }
       if (!goBack?.()) void App.minimizeApp();
     });
+  void App.addListener('pause', () => window.dispatchEvent(new Event('herspace-pause')));
   void App.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) return;
     window.dispatchEvent(new Event('herspace-resume'));

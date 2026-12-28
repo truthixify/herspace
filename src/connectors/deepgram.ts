@@ -1,3 +1,4 @@
+import { recordingType } from '../domain/audio-format.js';
 import { previewSilence } from '../domain/preview-audio.js';
 import { z } from 'zod';
 import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
@@ -34,13 +35,8 @@ export class DeepgramVoiceClient {
   }) {
     if (!bytes.length || bytes.length >= audioLimit)
       throw new VoiceInputError('Choose a nonempty recording under 10 MiB.');
-    const type = mimeType.toLowerCase().split(';')[0]!.trim();
-    if (
-      !['audio/webm', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/mpeg'].includes(
-        type,
-      )
-    )
-      throw new VoiceInputError('Unsupported audio format.');
+    const type = recordingType(mimeType);
+    if (!type) throw new VoiceInputError('Unsupported audio format.');
     const response = requireSuccess(
       'deepgram',
       await this.gateway.request({

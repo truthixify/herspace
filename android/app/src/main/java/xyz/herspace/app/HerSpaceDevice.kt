@@ -1,6 +1,13 @@
 package xyz.herspace.app
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
+import android.media.AudioManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -10,6 +17,34 @@ import com.getcapacitor.annotation.CapacitorPlugin
 @CapacitorPlugin(name = "HerSpaceDevice")
 class HerSpaceDevice : Plugin() {
     private val session by lazy { ProtectedStore(context, "session") }
+
+    private val changes = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED -> notifyListeners("zoneChanged", JSObject())
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> notifyListeners("interrupted", JSObject())
+            }
+        }
+    }
+
+    override fun load() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        }
+        ContextCompat.registerReceiver(context, changes, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun handleOnDestroy() {
+        context.unregisterReceiver(changes)
+    }
+
+    @PluginMethod
+    fun tactile(call: PluginCall) {
+        val enabled = Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0)
+        call.resolve(JSObject().put("enabled", enabled == 1))
+    }
 
     @PluginMethod
     fun open(call: PluginCall) {

@@ -1,3 +1,4 @@
+import { phone } from '../native/runtime';
 import { readSetting } from '../storage';
 import { useEffect, useState, useRef } from 'react';
 import { useApi, type CareEvent, type Reminder } from '../api';
@@ -8,6 +9,7 @@ function notificationKey(profileId: string) {
 }
 function enabled(profileId: string) {
   return (
+    !phone.installed &&
     'Notification' in window &&
     Notification.permission === 'granted' &&
     readSetting(notificationKey(profileId)) === 'on'

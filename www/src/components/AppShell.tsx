@@ -1,3 +1,5 @@
+import { PhoneControls } from '../native/PhoneControls';
+import { phone } from '../native/runtime';
 import { phoneNavigation } from '../native/lifecycle';
 import type { CloseAccount } from '../access/RemovalReceipt';
 import { Account } from '../access/Account';
@@ -169,7 +171,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             </span>
             <div className="flex items-center">
               <HelpButton />
-              {data && 'Notification' in window && (
+              {data && api.owner && phone.installed && (
+                <PhoneControls data={data} paused={!!active} refresh={refresh} />
+              )}
+              {data && !phone.installed && 'Notification' in window && (
                 <button
                   className="icon-btn"
                   aria-label="Browser reminders"

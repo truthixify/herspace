@@ -213,7 +213,7 @@
   flex: 1;
   padding-inline: 8px;
 }
-.record[aria-pressed='true'] {
+.record[data-recording='true'] {
   background: var(--accent-sage);
 }
 .composer {

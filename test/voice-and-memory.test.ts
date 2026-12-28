@@ -28,6 +28,27 @@ describe('voice', () => {
     ).rejects.toThrow('format');
     expect(transport).not.toHaveBeenCalled();
   });
+  it.each(['audio/m4a', 'audio/x-m4a', 'audio/mp4;codecs=mp4a.40.2'])(
+    'keeps the original %s bytes with MP4 framing',
+    async (mimeType) => {
+      const bytes = Buffer.from('00000018667479704d344120000000004d34412069736f6d', 'hex');
+      const transport = vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json({
+          metadata: { duration: 1 },
+          results: {
+            channels: [{ alternatives: [{ transcript: 'Fictional test', confidence: 1 }] }],
+          },
+        }),
+      );
+      const voice = new DeepgramVoiceClient(
+        new SpritesConnectorClient(loadConfig(liveSettings), db, transport),
+      );
+      await voice.transcribeAudio({ bytes, mimeType });
+      const options = transport.mock.calls[0]![1]!;
+      expect(new Headers(options.headers).get('content-type')).toBe('audio/mp4');
+      expect(options.body).toEqual(new Uint8Array(bytes));
+    },
+  );
   it('posts original bytes, extracts transcript metadata and uses buffered speech', async () => {
     const audio = Buffer.from('private clip');
     const transport = vi

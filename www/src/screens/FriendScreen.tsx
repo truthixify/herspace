@@ -1,3 +1,4 @@
+import { phone } from '../native/runtime';
 import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
 import { useEffect, type ReactNode, useRef, useState, type FormEvent } from 'react';
 import {
@@ -83,7 +84,7 @@ function VoiceReview({
   preview,
 }: {
   file: Blob;
-  send: () => void;
+  send?: () => void;
   discard: () => void;
   preview: boolean;
 }) {
@@ -108,17 +109,27 @@ function VoiceReview({
         ref={audio}
       />
       <p>
-        {preview
-          ? 'This test uses a fixed transcript and silent reply. The sample does not assess your words.'
-          : 'Sending shares this audio with Deepgram for transcription.'}
+        {!send
+          ? 'Microphone check · ' +
+            (file.type === 'audio/mp4'
+              ? 'M4A / MP4'
+              : file.type === 'audio/webm'
+                ? 'WebM'
+                : file.type) +
+            ' · Stays on this phone. Nothing was transcribed or sent.'
+          : preview
+            ? 'This test uses a fixed transcript and silent reply. The sample does not assess your words.'
+            : 'Sending shares this audio with Deepgram for transcription.'}
       </p>
       <div className="voice-controls">
         <button className="secondary" onClick={discard}>
           Discard
         </button>
-        <button className="primary" onClick={send}>
-          Send recording
-        </button>
+        {send && (
+          <button className="primary" onClick={send}>
+            Send recording
+          </button>
+        )}
       </div>
     </div>
   );
@@ -138,6 +149,9 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   const preview = data.demo && data.mode === 'preview';
   const voiceAvailable =
     data.demo || data.consents.some((row) => row.purpose === 'voice' && row.enabled);
+  const localCheck = phone.installed && phone.preview && !voiceAvailable && data.mode === 'preview';
+  const [testing, test] = useState(false);
+  const canRecord = voiceAvailable || (localCheck && testing);
   const voiceEnabled = !!data.profile.voice_enabled;
   const sample = data.pregnancy
     ? 'My hips ache. What helped me last time?'
@@ -159,12 +173,12 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
   const blocked = useRef(false);
   useEffect(() => {
     blocked.current = !!alert;
-    if (alert || !voiceAvailable) {
+    if (alert || !canRecord) {
       setClip(undefined);
       voice.stopPlayback();
       voice.cancel();
     }
-  }, [!!alert, voiceAvailable]);
+  }, [!!alert, canRecord]);
 
   useEffect(() => {
     mounted.current = true;
@@ -300,7 +314,13 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
           <div className="friend-welcome">
             <VoiceOrb analyser={voice.analyser} speaking={speaking} />
             <h2>
-              {listening ? (
+              {localCheck && testing ? (
+                listening ? (
+                  'Recording on this phone…'
+                ) : (
+                  'Microphone check'
+                )
+              ) : listening ? (
                 'I’m listening.'
               ) : (
                 <>
@@ -309,21 +329,25 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
               )}
             </h2>
             <p>
-              {voiceAvailable
-                ? 'Talk or type, at your own pace.'
-                : 'Type at your own pace. Voice is off.'}
+              {localCheck && testing
+                ? 'Nothing is sent or transcribed. Use a test sound.'
+                : voiceAvailable
+                  ? 'Talk or type, at your own pace.'
+                  : 'Type at your own pace. Voice is off.'}
             </p>
-            <button
-              className="prompt"
-              disabled={busy || occupied}
-              onClick={() => {
-                setText(prompt);
-                input.current?.focus();
-              }}
-            >
-              {prompt}
-              <ChevronRight size={16} />
-            </button>
+            {!testing && (
+              <button
+                className="prompt"
+                disabled={busy || occupied}
+                onClick={() => {
+                  setText(prompt);
+                  input.current?.focus();
+                }}
+              >
+                {prompt}
+                <ChevronRight size={16} />
+              </button>
+            )}
           </div>
         )}
         {alert && <article className="turn">{alert}</article>}
@@ -407,7 +431,26 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             <HelpButton label />
           </div>
         )}
-        {!voiceAvailable && !alert && !unassessed && (
+        {localCheck && !alert && !occupied && (
+          <div className="silent-actions">
+            <button
+              className="text-btn"
+              onClick={() => {
+                test(!testing);
+                setUnassessed(false);
+                setError('');
+              }}
+            >
+              {testing ? 'End microphone check' : 'Test microphone'}
+            </button>
+            {testing && !empty && (
+              <small>
+                Listen on this phone only. No upload or transcription. Use a test sound.
+              </small>
+            )}
+          </div>
+        )}
+        {!canRecord && !alert && !unassessed && (
           <div className="silent-actions">
             <small>Voice is off. Type below or use a</small>
             <button type="button" className="text-btn" onClick={checkIn}>
@@ -428,18 +471,22 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
             <span>Sample transcript &amp; silent audio</span>
           </div>
         )}
-        {voiceAvailable && clip && !alert ? (
+        {canRecord && clip && !alert ? (
           <VoiceReview
             file={clip}
             preview={preview}
             discard={() => setClip(undefined)}
-            send={() => {
-              setClip(undefined);
-              void send(clip);
-            }}
+            send={
+              !voiceAvailable
+                ? undefined
+                : () => {
+                    setClip(undefined);
+                    void send(clip);
+                  }
+            }
           />
         ) : (
-          voiceAvailable && (
+          canRecord && (
             <div className="voice-controls">
               <button
                 type="button"
@@ -447,16 +494,18 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
                 {...(alert
                   ? { onClick: () => setError('Read the urgent guidance before recording.') }
                   : voice.controls)}
-                aria-pressed={recording}
+                data-recording={recording}
                 disabled={busy}
                 onContextMenu={(e) => e.preventDefault()}
               >
                 {recording ? <Square size={18} /> : <Mic size={20} />}
-                {listening
-                  ? 'Stop & review'
-                  : recording
-                    ? 'Waiting for mic…'
-                    : 'Hold to talk or tap to record'}
+                <span aria-live="polite">
+                  {listening
+                    ? 'Stop & review'
+                    : recording
+                      ? 'Waiting for mic…'
+                      : 'Hold to talk or tap to record'}
+                </span>
               </button>
               {recording && (
                 <button type="button" className="text-btn" onClick={voice.cancel}>
