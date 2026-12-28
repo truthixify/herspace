@@ -28,6 +28,8 @@ A configured [private router](docs/managed.md#private-routing) checks account an
 
 [Sensitive actions](docs/managed.md#sensitive-actions) require fresh verification and a final review. Keep your removal reference. You can check it after signing out without reopening your account.
 
+[Account recovery](docs/managed.md#recovering-access) works from a clean device. **Reconnect my account** looks up the existing space. It cannot reserve a new one. Review your devices and remove a lost phone. Unsent entries stay on the original device.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

@@ -24,6 +24,8 @@
 
 **Sensitive operations.** [Fresh verification](managed.md#sensitive-actions) binds the owner and action to the device, operation and reviewed choices. Managed clients can re-read a selected record through `GET /api/history/entry/:id`. A separately verified receipt or retry works without an active device after closure. Only the trusted service may request private removal control.
 
+**Returning without the original device.** [Account recovery](managed.md#recovering-access) distinguishes expired devices from revoked ones, including after local credential removal. A verified closed account receives `unavailable` with reason `closed`. Only a separately authorized status request can retrieve its removal receipt.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

@@ -42,10 +42,13 @@ function info(device: Enrollment) {
     expiresAt: new Date(device.expires).toISOString(),
   };
 }
-function deliver(res: ServerResponse, device: Enrollment, value: string) {
+function deliver(res: ServerResponse, device: Enrollment, value: string, recovery?: string) {
   if (device.client === 'web')
     setCookie(res, deviceCookie, value, Math.floor((device.expires - Date.now()) / 1000));
-  return { ...info(device), ...(device.client !== 'web' ? { token: value } : {}) };
+  return {
+    ...info(device),
+    ...(device.client !== 'web' ? { token: value, ...(recovery ? { recovery } : {}) } : {}),
+  };
 }
 export class DeviceSessions {
   readonly revocations: Revocations;
@@ -58,6 +61,7 @@ export class DeviceSessions {
   attempt TEXT PRIMARY KEY REFERENCES identity_attempts(id) ON DELETE CASCADE,environment TEXT NOT NULL REFERENCES allocations(environment),
   client TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,expires INTEGER NOT NULL) STRICT;
   CREATE UNIQUE INDEX IF NOT EXISTS one_provider_session ON managed_devices(providerSession) WHERE revoked IS NULL;
+  CREATE TABLE IF NOT EXISTS managed_recovery(device TEXT PRIMARY KEY REFERENCES managed_devices(id) ON DELETE CASCADE,digest TEXT NOT NULL UNIQUE) STRICT;
   CREATE TABLE IF NOT EXISTS retired_credentials(digest TEXT PRIMARY KEY,device TEXT NOT NULL REFERENCES managed_devices(id),expires INTEGER NOT NULL) STRICT;`);
   }
   private get db() {
@@ -102,6 +106,24 @@ export class DeviceSessions {
       )
       .get(verification.attempt, row.environment, client, digest(verification.pairing), Date.now());
   }
+  private recovery(req: IncomingMessage, client: Client) {
+    const handle = req.headers['x-herspace-recovery'];
+    if (handle === undefined) return;
+    if (
+      client === 'web' ||
+      requestToken(req, client) ||
+      typeof handle !== 'string' ||
+      !/^[-\w]{43}$/.test(handle)
+    )
+      throw change();
+    const item = this.db
+      .prepare(
+        'SELECT d.environment,d.revoked FROM managed_recovery r JOIN managed_devices d ON d.id=r.device WHERE r.digest=? AND d.client=?',
+      )
+      .get(digest(handle), client);
+    if (!item) throw change();
+    return { scope: String(item.environment), revoked: item.revoked !== null };
+  }
   async pair(req: IncomingMessage, res: ServerResponse, client: Client) {
     const prior = requestToken(req, client);
     if (
@@ -133,16 +155,22 @@ export class DeviceSessions {
     if (!routes) throw unavailable();
     const row = accepted(ledger.lookup(verification.subject), routes);
     const scope = req.headers['x-herspace-scope'];
-    if (scope !== undefined && scope !== row.environment)
+    if (scope !== undefined && (!data.reconnect || scope !== row.environment))
       throw new HTTPError(409, 'Reconnect the original account to keep your protected entries.');
     if (data.pairingToken !== verification.pairing || !this.pairing(row, verification, client))
       throw invalidPair();
     await verifyDestination(routes, row, AbortSignal.timeout(30000));
     await this.access.confirm(verification.identity);
     if (inspect().attempt !== verification.attempt) throw invalidPair();
+    const recovery = client === 'web' ? undefined : token();
     const value = token(),
       { user, session, authenticated } = verification.identity;
     const device = transaction(this.db, () => {
+      const target = this.recovery(req, client);
+      if (target && (target.scope !== scope || !data.reconnect || target.revoked)) {
+        if (target.revoked) res.setHeader('X-HerSpace-Session', 'revoked');
+        throw change();
+      }
       const current = accepted(ledger.lookup(verification.subject), routes);
       if (row.job !== current.job || !this.pairing(current, verification, client))
         throw invalidPair();
@@ -174,9 +202,14 @@ export class DeviceSessions {
         .prepare("DELETE FROM identity_attempts WHERE id=? AND result='verified' AND expires>?")
         .run(verification.attempt, now);
       if (!used.changes) throw invalidPair();
-      return enrolled.parse(issued);
+      const device = enrolled.parse(issued);
+      if (recovery)
+        this.db
+          .prepare('INSERT INTO managed_recovery(device,digest) VALUES(?,?)')
+          .run(device.id, digest(recovery));
+      return device;
     });
-    return deliver(res, device, value);
+    return deliver(res, device, value, recovery);
   }
   markFailure(req: IncomingMessage, res: ServerResponse, client: Client) {
     let secret;
@@ -197,6 +230,11 @@ export class DeviceSessions {
     else res.setHeader('X-HerSpace-Session', 'revoked');
   }
   async session(req: IncomingMessage, res: ServerResponse, client: Client) {
+    const recovery = this.recovery(req, client);
+    if (recovery) {
+      res.setHeader('X-HerSpace-Session', recovery.revoked ? 'revoked' : 'expired');
+      return;
+    }
     if (!requestToken(req, client)) return;
     try {
       const grant = await this.access.authorize(req, client, false);
@@ -212,7 +250,7 @@ export class DeviceSessions {
     grant.check();
     const rows = this.db
       .prepare(
-        'SELECT * FROM managed_devices WHERE environment=? AND revoked IS NULL AND expires>? ORDER BY lastUsed DESC,id',
+        'SELECT * FROM managed_devices WHERE environment=? AND revoked IS NULL ORDER BY expires<=?,lastUsed DESC,id',
       )
       .all(grant.device.environment, Date.now());
     return {
@@ -222,6 +260,8 @@ export class DeviceSessions {
           id: d.id,
           name: d.name,
           lastUsed: new Date(d.lastUsed).toISOString(),
+          expired: d.expires <= Date.now(),
+          platform: d.client,
           current: d.id === grant.device.id,
         };
       }),

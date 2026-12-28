@@ -114,3 +114,13 @@ The last two requests use separate single-use proofs. A retry may include `clean
 Closure invalidates ordinary access and records a durable request before contacting the private service. Only a signed, account-bound `POST /internal/rights` can perform that control operation or return limited receipt metadata. The private service seals ordinary access, drains in-flight work, clears personal tables and checks the local store. A lost response leaves an unconfirmed request for reconciliation. Confirmation of active removal alone does not verify remote memory deletion, device contact, backup expiry or infrastructure retirement. The allocation remains reserved during cleanup.
 
 Run `node --import tsx --test test/rights-browser.mjs` for isolated HTTPS regression checks. Actual AuthKit returns, phone browser handoff, remote cleanup and hosting require separate live evidence.
+
+## Recovering access
+
+Choose **Reconnect my account** on the replacement device, verify the same WorkOS account, find the existing space and give the device a recognizable name. Review **Paired devices** and disconnect any lost device with fresh verification. Saved records, sharing choices and the current reminder plan come from that same private service. Unsent check-ins and movements remain on the original device. A new phone cannot identify or recover them.
+
+An unknown account receives a lookup error. The reconnect path never calls allocation or requires an unused place. A closing or closed mapping returns `status: "unavailable"` with `reason: "closed"`. This offers a separate removal-status check without a pairing code. A separate start cannot resurrect the mapping.
+
+`GET /api/devices` reports the platform and expiration status of each unrevoked device along with its name, last use and current-device flag. Expired entries can be revoked. Installed pairing returns an additional random `recovery` value. Only its digest is stored in `managed_recovery`. The phone keeps the value in protected storage when an ordinary session expires and discards the session credential. It uses `X-HerSpace-Recovery` on an anonymous session check to detect later revocation. This value cannot open the account or read history. A verified revocation clears protected drafts on contact. A connection failure leaves them sealed.
+
+If local work remains, the installed app sends the original scope during reconnect and pairing. A mismatch blocks reservation and pairing. A fresh same-owner pairing checks the previous revocation state again before accepting a replacement. Run `node --import tsx --test test/recovery-browser.mjs` after a release build to exercise the web recovery screens against the isolated services.

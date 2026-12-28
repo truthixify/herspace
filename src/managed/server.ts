@@ -113,6 +113,13 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
       const native = nativeRequest(req, res);
       if (res.writableEnded) return;
       client = native ? (req.headers.origin === 'https://localhost' ? 'android' : 'ios') : 'web';
+      if (
+        req.headers['x-herspace-recovery'] !== undefined &&
+        (client === 'web' ||
+          url.search ||
+          !['GET /api/session', 'POST /api/devices/pair'].includes(req.method + ' ' + path))
+      )
+        throw new HTTPError(403, 'Check this device from the app.');
       const browser =
         req.method === 'GET' &&
         (path === '/api/identity/open' || path === '/api/identity/callback');

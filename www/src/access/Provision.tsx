@@ -60,10 +60,12 @@ export function Support({ offer, reference }: { offer: Offer | null; reference?:
 
 export function Provision({
   verification,
+  recovering,
+  checkStatus,
   access,
   retry,
   enter,
-}: { verification: Verified } & EntryProps) {
+}: { verification: Verified; recovering: boolean; checkStatus: () => void } & EntryProps) {
   const reconnect = verification.purpose === 'reconnect';
   const offer = access.enrollment;
   const [current, update] = useState<Progress>();
@@ -154,11 +156,13 @@ export function Provision({
     } catch (e) {
       if (controller.signal.aborted) return;
       report(
-        e instanceof ApiFailure && e.status === 404 && reconnect
-          ? 'No space was found. Check which account you used.'
-          : e instanceof ApiFailure && [401, 403, 409].includes(e.status)
-            ? 'Please return to sign-in and confirm your account again.'
-            : 'We couldn’t confirm the last change. Check your connection and try again.',
+        e instanceof ApiFailure && e.status === 409 && recovering
+          ? 'These protected entries belong to the original account. Go back and verify that account.'
+          : e instanceof ApiFailure && e.status === 404 && reconnect
+            ? 'No space was found. Check which account you used.'
+            : e instanceof ApiFailure && [401, 403, 409].includes(e.status)
+              ? 'Please return to sign-in and confirm your account again.'
+              : 'We couldn’t confirm the last change. Check your connection and try again.',
       );
     } finally {
       if (!controller.signal.aborted) {
@@ -187,6 +191,7 @@ export function Provision({
   }
   const pending = current?.status === 'pending';
   const unavailable = current?.status === 'unavailable';
+  const closed = unavailable && current.reason === 'closed';
   const ready = current?.status === 'ready';
   const retryable = current?.status === 'retryable';
   return (
@@ -204,9 +209,11 @@ export function Provision({
               : retryable
                 ? 'Setup was interrupted. Your place is held. Check again in a moment.'
                 : unavailable
-                  ? current.reason === 'capacity'
-                    ? 'All places are taken.'
-                    : 'This space isn’t available right now.'
+                  ? closed
+                    ? 'This account is closed to new connections. You can check a removal request with its receipt.'
+                    : current.reason === 'capacity'
+                      ? 'All places are taken.'
+                      : 'This space isn’t available right now.'
                   : !allowed
                     ? 'This service can’t complete your request right now.'
                     : reconnect
@@ -214,6 +221,15 @@ export function Provision({
                       : 'Review the service details before reserving a place.'}
       </p>
       {!reconnect && !current && offer && <Terms offer={offer} />}
+      {reconnect && !closed && !paired && (
+        <p className="access-note">
+          Saved history and sharing choices return with your account. Unsent check-ins and movements
+          stay on the device that recorded them.{' '}
+          {recovering
+            ? 'Entries saved on this device can only sync to their original account.'
+            : 'You won’t need your old phone. You can disconnect it after signing in.'}
+        </p>
+      )}
       {error && (
         <p className="access-error" role="alert">
           {error}
@@ -222,7 +238,11 @@ export function Provision({
       {(!allowed || error || unavailable || retryable || pending) && (
         <Support offer={offer} reference={current?.reference ?? verification.operation} />
       )}
-      {paired ? (
+      {closed ? (
+        <button className="primary" onClick={checkStatus}>
+          Check removal status
+        </button>
+      ) : paired ? (
         error && (
           <button className="primary" disabled={busy} onClick={() => void request('confirm')}>
             Check this device

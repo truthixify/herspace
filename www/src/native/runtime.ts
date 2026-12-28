@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 type Platform = 'web' | 'ios' | 'android';
 type Device = { scope: string; deviceId: string; expiresAt: string };
-type Grant = Device & { token: string; origin: string };
+type Grant = Device & { token: string; origin: string; recovery?: string };
 type Installation = {
   debug: boolean;
   origin: string;
@@ -97,6 +97,9 @@ function readGrant(value: object, origin: string): Grant {
     throw new Error('This device needs to be paired again.');
   return {
     origin,
+    ...('recovery' in value && typeof value.recovery === 'string' && token.test(value.recovery)
+      ? { recovery: value.recovery }
+      : {}),
     deviceId: value.deviceId,
     scope: value.scope,
     expiresAt: value.expiresAt,
@@ -106,6 +109,12 @@ function readGrant(value: object, origin: string): Grant {
 
 export class PhoneTransport {
   private grant?: Grant;
+  private recovery?: string;
+  async needsRecovery() {
+    if (!this.installed || this.grant) return false;
+    await this.cleanup;
+    return !!(await this.protectedTarget?.());
+  }
   private renewal?: Promise<Response>;
   private generation = 0;
   private sample?: string;
@@ -171,7 +180,13 @@ export class PhoneTransport {
               'This phone is paired to another service. Return to the original address.',
             );
           this.endpoint = saved.origin;
-          if (Object.keys(saved).length !== 1) this.grant = readGrant(saved, this.endpoint);
+          if (
+            Object.keys(saved).length === 2 &&
+            typeof saved.recovery === 'string' &&
+            token.test(saved.recovery)
+          )
+            this.recovery = saved.recovery;
+          else if (Object.keys(saved).length !== 1) this.grant = readGrant(saved, this.endpoint);
         }
       })
       .catch((error) => {
@@ -249,12 +264,14 @@ export class PhoneTransport {
     if (await this.protectedTarget?.())
       throw new Error('Remove or recover your original space before switching.');
     await this.bridge.store({ session: JSON.stringify({ origin: address }) });
+    this.recovery = undefined;
     this.endpoint = address;
   }
   async returnToDefault() {
     if (this.grant || this.endpoint === this.base || (await this.protectedTarget?.()))
       throw new Error('Disconnect and resolve your pending entries before returning.');
     await this.bridge.store({});
+    this.recovery = undefined;
     this.endpoint = this.base;
     this.version++;
   }
@@ -264,11 +281,14 @@ export class PhoneTransport {
   async forget(owner?: Device, preserve = false) {
     if (!this.installed || (owner && this.grant && !matches(this.grant, owner))) return;
     this.version++;
+    this.recovery = preserve ? (this.grant?.recovery ?? this.recovery) : undefined;
     this.grant = undefined;
     this.sample = undefined;
     this.cleanup = Promise.all([
       this.bridge.store(
-        this.atDefault ? {} : { session: JSON.stringify({ origin: this.endpoint }) },
+        this.atDefault && !this.recovery
+          ? {}
+          : { session: JSON.stringify({ origin: this.endpoint, recovery: this.recovery }) },
       ),
       this.onForget?.(preserve),
     ]).then(() => {});
@@ -318,12 +338,18 @@ export class PhoneTransport {
       throw new Error('This phone session changed.');
     const current = this.grant;
     const version = this.version;
-    const recovery = path === 'devices/pair' ? await this.protectedTarget?.() : undefined;
+    const joining = path === 'devices/pair';
+    const recovery =
+      joining || (!__HERSPACE_DEV__ && (path === 'account/start' || path === 'account/status'))
+        ? await this.protectedTarget?.()
+        : undefined;
     if (recovery) {
       if (recovery.endpoint !== this.endpoint || version !== this.version)
         throw new Error('Reconnect the original service for your protected entries.');
       headers.set('X-HerSpace-Scope', recovery.scope);
     }
+    if (!current && this.recovery && (path === 'session' || (joining && recovery)))
+      headers.set('X-HerSpace-Recovery', this.recovery);
     if (current) headers.set('Authorization', 'Bearer ' + current.token);
     if (__HERSPACE_DEV__ && !current && this.sample) headers.set('X-HerSpace-Sample', this.sample);
     const res = await fetch(url, {
@@ -341,10 +367,27 @@ export class PhoneTransport {
       if ((path === 'sample/exit' && res.ok) || (path.startsWith('sample/') && res.status === 401))
         this.sample = undefined;
     }
+    if (
+      !current &&
+      this.recovery &&
+      headers.has('X-HerSpace-Recovery') &&
+      res.headers.get('X-HerSpace-Session') === 'revoked' &&
+      ((path === 'session' && res.ok && signedOut.safeParse(await res.clone().json()).success) ||
+        (joining && res.status === 409))
+    ) {
+      await this.forget();
+      if (joining)
+        throw new Error(
+          'The previous device was disconnected. Its local entries were cleared. Sign in again.',
+        );
+    }
     if (res.ok && (path === 'devices/pair' || path === 'session/refresh')) {
       const data: unknown = await res.clone().json();
       if (!data || typeof data !== 'object') throw new Error('The device could not be paired.');
       const next = readGrant({ ...data, origin: this.endpoint }, this.endpoint);
+      if (current?.recovery && !joining) next.recovery = current.recovery;
+      if (!__HERSPACE_DEV__ && joining && !next.recovery)
+        throw new Error('The service could not confirm device recovery.');
       if (
         (recovery && recovery.scope !== next.scope) ||
         (owner && !matches(owner, next)) ||
@@ -355,6 +398,7 @@ export class PhoneTransport {
       await this.bridge.store({ session: JSON.stringify(next) });
       if (version !== this.version) throw new Error('This phone session ended.');
       this.grant = next;
+      this.recovery = undefined;
       this.sample = undefined;
     }
     if (res.ok && path === 'session') {

@@ -32,10 +32,21 @@ export async function accountRoute(
   });
   if (!valid || inspect().subject !== first.subject)
     throw new HTTPError(403, 'Verify your account again.');
+  const localScope = req.headers['x-herspace-scope'];
+  if (localScope !== undefined && (!data.reconnect || !z.uuid().safeParse(localScope).success))
+    throw new HTTPError(
+      409,
+      'Reconnect the account that owns the protected entries on this device.',
+    );
   const current =
     req.method === 'POST' && !data.reconnect
       ? ledger.reserve(first.subject, data.terms ?? '')
       : ledger.lookup(first.subject);
+  if (localScope !== undefined && localScope !== current?.environment)
+    throw new HTTPError(
+      409,
+      'Reconnect the account that owns the protected entries on this device.',
+    );
   if (!current)
     throw new HTTPError(
       404,

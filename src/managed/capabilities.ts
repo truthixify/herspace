@@ -59,7 +59,7 @@ export const allocationStatus = z.discriminatedUnion('status', [
   z.object({
     ...reply,
     status: z.literal('unavailable'),
-    reason: z.enum(['capacity', 'unavailable']),
+    reason: z.enum(['capacity', 'closed', 'unavailable']),
   }),
   z.object({
     ...reply,

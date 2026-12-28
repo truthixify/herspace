@@ -256,6 +256,7 @@ export default function Companion() {
   const [notice, say] = useState('');
   const [device, enter] = useState<Connected>();
   const [access, setAccess] = useState<PublicAccess>();
+  const [recovering, protect] = useState(false);
   const [unconfigured, setUnconfigured] = useState(false);
   const request = useRef(0);
   const ended = useRef(false);
@@ -299,8 +300,16 @@ export default function Companion() {
         return;
       }
       ended.current = false;
-      if (checked && !checked.authenticated) setAccess(checked);
-      else update(session);
+      if (checked && !checked.authenticated) {
+        const retained = await phone.needsRecovery();
+        if (id !== request.current) return;
+        protect(retained);
+        setAccess(
+          retained
+            ? { ...checked, capabilities: { ...checked.capabilities, enroll: false } }
+            : checked,
+        );
+      } else update(session);
       go(
         __HERSPACE_DEV__ &&
           (session.sample ||
@@ -399,6 +408,7 @@ export default function Companion() {
         <FreshVerification>
           <AccountEntry
             access={access}
+            recovering={recovering}
             message={notice}
             retry={home}
             enter={(next, recover) => {

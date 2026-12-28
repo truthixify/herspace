@@ -24,7 +24,14 @@ import { phone } from '../native/runtime';
 import { LockKeyhole } from 'lucide-react';
 import { Sheet } from '../components/Sheet';
 
-type Device = { id: string; name: string; current: boolean; lastUsed: string };
+type Device = {
+  id: string;
+  name: string;
+  current: boolean;
+  lastUsed: string;
+  expired?: boolean;
+  platform?: 'web' | 'android' | 'ios';
+};
 export function timeLabel(value: string) {
   return new Date(value).toLocaleString(undefined, {
     month: 'short',
@@ -45,6 +52,7 @@ const menu = [
 type Panel = (typeof menu)[number][0] | 'memory' | 'lock' | 'connection';
 interface Props {
   closeAccount: CloseAccount;
+  recovered?: boolean;
   reload: () => Promise<void>;
   data: State;
   close: () => void;
@@ -52,7 +60,16 @@ interface Props {
   signOut: (discard?: boolean) => Promise<void>;
   draft: boolean;
 }
-export function Account({ data, close, inspect, signOut, draft, closeAccount, reload }: Props) {
+export function Account({
+  data,
+  recovered,
+  close,
+  inspect,
+  signOut,
+  draft,
+  closeAccount,
+  reload,
+}: Props) {
   const [panel, open] = useState<Panel>();
   const pending = usePending()?.book.items.length;
   const api = useApi();
@@ -119,13 +136,13 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
         await verification.start('revoke', removing.id);
         return;
       }
+      verification?.clear();
       const result = await api<{ confirmationPending?: boolean }>(
         'devices/' + removing.id,
         undefined,
         'DELETE',
         await proofFor(__HERSPACE_DEV__ ? identity : confirmed!.proof),
       );
-      verification?.clear();
       say(
         removing.name +
           ' was disconnected.' +
@@ -281,7 +298,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               draft={draft}
               closeAccount={panel === 'closure' ? closeAccount : undefined}
               data={data}
-              devices={devices?.length}
+              devices={devices?.filter((d) => !d.expired).length}
               done={done}
               reload={reload}
             />
@@ -358,6 +375,12 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               {__HERSPACE_DEV__ && data.mode === 'preview' ? 'Fictional test account · ' : ''}Last
               sync {timeLabel(data.syncedAt)}
             </p>
+            {recovered && (
+              <p className="access-note" role="status">
+                You’re connected to your existing space. Review these devices and remove any you’ve
+                lost. Unsent entries on another device can’t be restored here.
+              </p>
+            )}
             <section>
               <div className="section-head">
                 <h3>Paired devices</h3>
@@ -372,7 +395,12 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
                   <div>
                     <strong>{device.name}</strong>
                     <small>
-                      {device.current ? 'This device · ' : ''}Last used {timeLabel(device.lastUsed)}
+                      {device.current ? 'This device · ' : ''}
+                      {device.expired ? 'Expired · ' : ''}
+                      {device.platform
+                        ? { ios: 'Apple', android: 'Android', web: 'Web' }[device.platform] + ' · '
+                        : ''}
+                      Last used {timeLabel(device.lastUsed)}
                     </small>
                   </div>
                   {!device.current && (

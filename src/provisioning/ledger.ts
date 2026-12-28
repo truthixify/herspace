@@ -87,7 +87,14 @@ export function publicStatus(row: Allocation) {
     status,
     reference: row.reference,
     ...(status === 'unavailable'
-      ? { reason: row.reason === 'capacity' ? 'capacity' : 'unavailable' }
+      ? {
+          reason:
+            row.status === 'closing' || row.status === 'closed'
+              ? 'closed'
+              : row.reason === 'capacity'
+                ? 'capacity'
+                : 'unavailable',
+        }
       : {}),
     ...(status === 'retryable'
       ? { retryAfterSeconds: Math.max(0, Math.ceil((row.next_check - Date.now()) / 1000)) }

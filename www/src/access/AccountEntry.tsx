@@ -13,7 +13,13 @@ import { HelpButton } from '../components/Sheet';
 import { ReceiptChecker } from './RemovalReceipt';
 import { useVerification } from './FreshVerification';
 import { Provision, Support, Terms, type EntryProps } from './Provision';
-export function AccountEntry({ message, access, enter, retry }: EntryProps & { message: string }) {
+export function AccountEntry({
+  message,
+  access,
+  enter,
+  retry,
+  recovering,
+}: EntryProps & { message: string; recovering: boolean }) {
   const { enroll, reconnect } = access.capabilities;
   const [busy, setBusy] = useState(false);
   const [pending, wait] = useState(false);
@@ -126,18 +132,33 @@ export function AccountEntry({ message, access, enter, retry }: EntryProps & { m
         </p>
       )}
       {verified ? (
-        <Provision access={access} verification={verified} enter={enter} retry={retry} />
+        <Provision
+          access={access}
+          verification={verified}
+          enter={enter}
+          retry={retry}
+          recovering={recovering}
+          checkStatus={() => {
+            setVerified(undefined);
+            showReceipt(true);
+          }}
+        />
       ) : pending ? (
         <p role="status">Finish signing in in your browser, then return to HerSpace.</p>
       ) : (
         <>
           <p>
-            {enroll
-              ? 'Sign in with WorkOS to keep your entries private. You choose what to share.'
-              : access.enrollment?.open && access.enrollment.places === 0
-                ? 'All places are taken right now.'
-                : 'New enrollment isn’t available right now.'}{' '}
-            {!enroll && reconnect && 'You can still reconnect to your existing space.'}
+            {recovering
+              ? 'This device has protected information from an earlier session. Reconnect the same account to continue.'
+              : enroll
+                ? 'Sign in with WorkOS to keep your entries private. You choose what to share.'
+                : access.enrollment?.open && access.enrollment.places === 0
+                  ? 'All places are taken right now.'
+                  : 'New enrollment isn’t available right now.'}{' '}
+            {!recovering &&
+              !enroll &&
+              reconnect &&
+              'You can still reconnect to your existing space.'}
           </p>
           {enroll && access.enrollment && (
             <details className="access-terms">

@@ -13,6 +13,7 @@ const headers = [
   'x-herspace-client',
   'x-herspace-device',
   'x-herspace-request',
+  'x-herspace-recovery',
   'x-herspace-scope',
   'x-herspace-verification',
   ...(globalThis.__HERSPACE_DEV__ ? ['x-herspace-sample'] : []),

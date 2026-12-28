@@ -58,6 +58,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const api = useApi();
   const [data, setData] = useState<State | undefined>(initial);
   const [account, showAccount] = useState(showDevices);
+  const [recovered, setRecovered] = useState(showDevices);
   const verification = useVerification();
   useEffect(() => {
     if (verification?.action) showAccount(true);
@@ -461,6 +462,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
       {data && account && signOut && closeAccount && (
         <RetrySync.Provider value={sync}>
           <Account
+            recovered={recovered}
             data={data}
             signOut={signOut}
             closeAccount={closeAccount}
@@ -469,6 +471,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             inspect={inspect}
             close={() => {
               verification?.clear();
+              setRecovered(false);
               showAccount(false);
             }}
           />
