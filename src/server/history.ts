@@ -339,7 +339,7 @@ export async function changeHistory(
   body: unknown,
   expected: string | undefined,
   deleting = false,
-  rights?: { ledger: RemovalLedger; environment: string },
+  rights?: { ledger: RemovalLedger; environment: string; operation?: string },
 ) {
   const { store, db, profile, now, events } = scope;
   const changed = transaction(db, () => {
@@ -362,12 +362,16 @@ export async function changeHistory(
         if (extra?.markdown_id) boxIds.push(String(extra.markdown_id));
       }
       const cleanup = removeSource(scope, source);
-      const receipt = rights?.ledger.entry(rights.environment, {
-        source: id,
-        shared,
-        boxIds,
-        cleanup: confirm.cleanup,
-      });
+      const receipt = rights?.ledger.entry(
+        rights.environment,
+        {
+          source: id,
+          shared,
+          boxIds,
+          cleanup: confirm.cleanup,
+        },
+        rights?.operation,
+      );
       return { item: null, safety: null, cleanup, index: false, receipt };
     }
     const data = z.record(z.string(), z.unknown()).parse(body);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
+import { choice } from './choice.js';
 import { digest, setCookie, token } from '../access/sessions.js';
 import { transaction } from '../storage/db.js';
 import { HTTPError, jsonBody } from '../server/http.js';
@@ -268,11 +269,19 @@ export class DeviceSessions {
   }
   async remove(req: IncomingMessage, res: ServerResponse, client: Client, target?: string) {
     const changeService = target
-      ? false
-      : z.strictObject({ changeEndpoint: z.literal(true).optional() }).parse(await jsonBody(req))
-          .changeEndpoint;
+      ? undefined
+      : z
+          .union([
+            z.strictObject({ changeEndpoint: z.literal(true), target: z.string() }),
+            z.strictObject({}),
+          ])
+          .parse(await jsonBody(req));
+    const changing =
+      changeService && 'target' in changeService
+        ? choice.parse({ type: 'endpoint', target: changeService.target })
+        : undefined;
     const grant =
-      target || changeService
+      target || changing
         ? await this.access.authorize(req, client)
         : this.access.local(req, client);
     if (target) {
@@ -280,12 +289,13 @@ export class DeviceSessions {
         throw new HTTPError(409, 'Sign out to disconnect this device.');
       await this.access.reverify(req, grant, 'revoke', target);
     }
-    if (changeService)
+    if (changing)
       await this.access.reverify(
         req,
         grant,
         'endpoint',
         z.uuid().parse(req.headers['idempotency-key']),
+        changing,
       );
     const env = grant.device.environment;
     const previous = transaction(this.db, () => {

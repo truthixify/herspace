@@ -28,6 +28,8 @@ export function verifyFreshStore(
       .get();
     if (
       !empty ||
+      (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_owner'").get() &&
+        db.prepare('SELECT 1 FROM closed_owner').get()) ||
       db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )

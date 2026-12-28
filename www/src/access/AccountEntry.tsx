@@ -10,6 +10,8 @@ import {
 import { errorMessage } from '../api';
 import { Blossom, Sprig } from '../components/Botanical';
 import { HelpButton } from '../components/Sheet';
+import { ReceiptChecker } from './RemovalReceipt';
+import { useVerification } from './FreshVerification';
 import { Provision, Support, Terms, type EntryProps } from './Provision';
 export function AccountEntry({ message, access, enter, retry }: EntryProps & { message: string }) {
   const { enroll, reconnect } = access.capabilities;
@@ -18,10 +20,25 @@ export function AccountEntry({ message, access, enter, retry }: EntryProps & { m
   const [notice, say] = useState(message);
   const [verified, setVerified] = useState<Verified>();
   const lock = useRef(false);
+  const verification = useVerification();
+  const [checking, showReceipt] = useState(false);
+  const verifyReceipt =
+    verification?.action?.purpose === 'receipt' || verification?.action?.purpose === 'retry';
+  useEffect(() => {
+    if (verifyReceipt) showReceipt(true);
+  }, [verifyReceipt]);
   useEffect(() => {
     let active = true;
     const receive = async () => {
       try {
+        const pending = await pendingIdentity();
+        if (!active || (pending && pending.purpose !== 'start' && pending.purpose !== 'reconnect'))
+          return;
+        if (pending && pending.expires <= Date.now()) {
+          say('Your verification expired. Please sign in again.');
+          wait(false);
+          return;
+        }
         const result = await finishIdentity();
         if (!active) return;
         if (result?.result === 'verified') {
@@ -81,6 +98,19 @@ export function AccountEntry({ message, access, enter, retry }: EntryProps & { m
       setBusy(false);
     }
   }
+  if (checking || verifyReceipt)
+    return (
+      <>
+        <h1>Check a request</h1>
+        <ReceiptChecker
+          done={() => {
+            showReceipt(false);
+            verification?.clear();
+          }}
+        />
+        <HelpButton label />
+      </>
+    );
   return (
     <>
       <div className="access-sprig">
@@ -139,6 +169,11 @@ export function AccountEntry({ message, access, enter, retry }: EntryProps & { m
                   onClick={() => void verify('reconnect')}
                 >
                   Reconnect my account
+                </button>
+              )}
+              {access.capabilities.verify && (
+                <button className="text-btn" onClick={() => showReceipt(true)} disabled={busy}>
+                  Check removal status
                 </button>
               )}
               {!enroll && (

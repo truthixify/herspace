@@ -128,7 +128,12 @@ export async function harness(t, customize = () => ({})) {
                         : config.HERSPACE_ACCESS_ORIGIN,
                 }
               : {}),
-            ...(body ? { 'Content-Type': 'application/json' } : {}),
+            ...(body
+              ? {
+                  'Content-Type': 'application/json',
+                  'Content-Length': String(Buffer.byteLength(JSON.stringify(body))),
+                }
+              : {}),
             ...headers,
           },
         },

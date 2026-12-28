@@ -247,7 +247,7 @@
   margin-top: 6px;
 }
 .remove-action {
-  color: var(--accent-primary);
+  color: color-mix(in srgb, var(--accent-primary) 90%, var(--ink));
 }
 .form-stack label.agreement {
   display: flex;

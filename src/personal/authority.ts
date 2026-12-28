@@ -81,13 +81,19 @@ export class OwnerAuthority implements PersonalGate {
     private keys: AuthoritySettings,
   ) {
     this.environment = binding.environment;
-    if (!this.active()) throw new Error('The private environment is inactive.');
+    if (!bound(this.db, this.keys)) throw new Error('The private environment is inactive.');
+    db.exec('CREATE TABLE IF NOT EXISTS closed_owner(id INTEGER PRIMARY KEY CHECK(id=1)) STRICT;');
   }
-  active = () => !this.closing && bound(this.db, this.keys);
+  private operational = () => !this.closing && bound(this.db, this.keys);
+  active = () => this.operational() && !this.db.prepare('SELECT 1 FROM closed_owner').get();
+  seal() {
+    this.db.prepare('INSERT OR IGNORE INTO closed_owner VALUES(1)').run();
+    for (const sessions of this.streams.values()) for (const response of sessions) response.end();
+  }
   private consume(req: IncomingMessage, role: RequestClaims['iss']) {
     const raw = req.headers[delegationField];
     if (
-      !this.active() ||
+      !(role === 'herspace:control' ? this.operational() : this.active()) ||
       typeof raw !== 'string' ||
       raw.length > 2048 ||
       !req.method ||
@@ -143,7 +149,11 @@ export class OwnerAuthority implements PersonalGate {
   }
   private async content(req: IncomingMessage, proof: RequestClaims) {
     await authenticateBody(req, proof.content);
-    if (!this.active() || proof.exp * 1000 <= Date.now()) throw denied();
+    if (
+      !(proof.iss === 'herspace:control' ? this.operational() : this.active()) ||
+      proof.exp * 1000 <= Date.now()
+    )
+      throw denied();
   }
   async scheduler(req: IncomingMessage) {
     if (req.method !== 'POST' || req.url !== '/api/cron/tick') return false;

@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 import type { ExportLedger, ExportFormat } from '../../../src/access/exports';
 import { ApiFailure, useApi, errorMessage, type State } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
+import { useVerification, useAction } from './FreshVerification';
 import { proofFor } from './verification';
 import { readableTime } from './RemovalReceipt';
 
@@ -95,8 +96,14 @@ export function CopiesList({ data }: { data: State }) {
 
 export function Export() {
   const api = useApi();
-  const [format, change] = useState<ExportFormat>('text');
-  const [key, reset] = useState(() => crypto.randomUUID());
+  const action = useVerification()?.action;
+  const [format, change] = useState<ExportFormat>(
+    action?.choice?.type === 'export' ? action.choice.format : 'text',
+  );
+  const [key, reset] = useState<string>(() =>
+    action?.purpose === 'export' ? action.operation : crypto.randomUUID(),
+  );
+  const check = useAction('export', key, { type: 'export', format });
   const [identity, select] = useState<Identity | ''>('');
   const [busy, pause] = useState(false);
   const [error, report] = useState('');
@@ -109,13 +116,15 @@ export function Export() {
   }
   async function prepare(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!identity || busy) return;
+    if ((__HERSPACE_DEV__ && !identity) || busy || check.pending) return;
     pause(true);
     report('');
     say('');
     try {
+      if (!__HERSPACE_DEV__ && !check.proof) return await check.verify();
+      check.clear?.();
       const result = await api<Ticket>('exports', { operationId: key, format }, 'POST', {
-        ...(await proofFor(identity)),
+        ...(await proofFor(__HERSPACE_DEV__ ? identity : check.proof!)),
         'Idempotency-Key': key,
       });
       if (result.status === 'ready') ready(result);
@@ -186,7 +195,10 @@ export function Export() {
               File format
               <select
                 value={format}
+                disabled={check.pending}
                 onChange={(e) => {
+                  check.clear?.();
+                  report('');
                   change(e.target.value === 'json' ? 'json' : 'text');
                   reset(crypto.randomUUID());
                 }}
@@ -196,8 +208,13 @@ export function Export() {
               </select>
             </label>
             {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
-            <button className="primary" disabled={!identity}>
-              Verify and prepare export
+            {check.notice}
+            <button className="primary" disabled={(__HERSPACE_DEV__ && !identity) || check.pending}>
+              {__HERSPACE_DEV__
+                ? 'Verify and prepare export'
+                : check.proof
+                  ? 'Prepare export'
+                  : 'Verify for export'}
             </button>
           </>
         )}

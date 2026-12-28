@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { choiceBytes } from '../src/managed/choice.ts';
+import { sha } from '../src/personal/delegation.ts';
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { harness, secret } from './identity-harness.mjs';
@@ -176,13 +178,19 @@ export async function privateServices(t) {
       req.end();
     });
   }
-  async function elevated(owner, client, purpose, operation = randomUUID()) {
+  async function elevated(owner, client, purpose, operation = randomUUID(), choice) {
     fields.user = owner.user;
     fields.session = 'session_' + uid();
     fields.active = true;
     const verifier = secret();
     const start = await client.send('identity/start', {
-      body: { challenge: challenge(verifier), installation: secret(), purpose, operation },
+      body: {
+        challenge: challenge(verifier),
+        installation: secret(),
+        purpose,
+        operation,
+        ...(choice ? { commitment: sha(choiceBytes(operation, choice)) } : {}),
+      },
     });
     assert.equal(start.status, 200);
     const redirect = await perform('/api/identity/open?ticket=' + start.body.ticket, {
@@ -224,9 +232,14 @@ export async function privateServices(t) {
   };
 }
 
-export async function verifiedClient(s, client = 'web', purpose = 'start', user = 'user_' + uid()) {
-  const operation = randomUUID(),
-    verifier = secret();
+export async function verifiedClient(
+  s,
+  client = 'web',
+  purpose = 'start',
+  user = 'user_' + uid(),
+  operation = randomUUID(),
+) {
+  const verifier = secret();
   const session = 'session_' + uid();
   Object.assign(s.fields, { user, session, active: true });
   s.trusted.set(session, user);

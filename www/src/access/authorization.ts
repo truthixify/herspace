@@ -1,5 +1,6 @@
 import { api } from '../api';
 import { nativeDevice, phone } from '../native/runtime';
+import { choice, choiceBytes, choicePurpose, type Choice } from '../../../src/managed/choice';
 import type { Purpose } from '../../../src/managed/attempts';
 import { readSetting, saveSetting } from '../storage';
 
@@ -19,6 +20,8 @@ type Pending = {
   operation: string;
   purpose: Purpose;
   verifier: string;
+  choice?: Choice;
+  owner?: { scope: string; deviceId: string };
   expires: number;
   origin: string;
 };
@@ -27,6 +30,9 @@ export type Verified = { operation: string; purpose: Purpose; proof: string; exp
 type Return = ({ result: 'verified' } & Verified) | { result: 'failed' | 'cancelled' };
 let incoming: string | undefined;
 let recent = '';
+let generation = 0;
+const checksum = async (text: string) =>
+  encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 let exchanging: Promise<Return | undefined> | undefined;
 
 export function identityLink(value: string) {
@@ -55,13 +61,21 @@ async function load(): Promise<State> {
     ? (await nativeDevice.authorization()).value
     : readSetting(storage, true);
   if (data) {
-    const value: State = JSON.parse(data);
+    let value: State | undefined;
+    try {
+      value = JSON.parse(data);
+    } catch {
+      /* Invalid local state cannot authorize a request. */
+    }
     if (value && opaque.test(value.installation)) {
       const p = value.pending;
       if (!p) return value;
       if (
         p.origin === origin() &&
-        p.expires > Date.now() &&
+        Number.isSafeInteger(p.expires) &&
+        (!p.owner || (uuid.test(p.owner.scope) && uuid.test(p.owner.deviceId))) &&
+        (!p.choice ||
+          (choice.safeParse(p.choice).success && choicePurpose(p.choice) === p.purpose)) &&
         opaque.test(p.verifier) &&
         uuid.test(p.operation) &&
         uuid.test(p.attempt)
@@ -74,9 +88,15 @@ async function load(): Promise<State> {
   return fresh;
 }
 export async function pendingIdentity() {
-  return (await load()).pending;
+  const { installation, pending } = await load();
+  if (pending && pending.expires <= Date.now()) {
+    await protect({ installation });
+    incoming = undefined;
+  }
+  return pending;
 }
 export async function cancelIdentity(client = api) {
+  generation++;
   incoming = undefined;
   const { installation, pending } = await load();
   await protect({ installation });
@@ -87,24 +107,29 @@ export async function beginIdentity(
   purpose: Purpose,
   operation: string = crypto.randomUUID(),
   client = api,
+  selection?: Choice,
 ) {
-  if (!uuid.test(operation)) throw invalid();
+  if (!uuid.test(operation) || (selection && choicePurpose(selection) !== purpose)) throw invalid();
+  const version = ++generation;
+  const owner = client.owner
+    ? { deviceId: client.owner.deviceId, scope: client.owner.scope }
+    : undefined;
+  const commitment = selection ? await checksum(choiceBytes(operation, selection)) : undefined;
   const { installation } = await load();
   const verifier = secret();
-  const challenge = encode(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))),
-  );
+  const challenge = await checksum(verifier);
   const service = origin();
   if (!service.startsWith('https://') || (phone.installed && !phone.linkOrigin)) throw invalid();
-  if (exchanging) throw invalid();
+  if (exchanging || version !== generation) throw invalid();
   incoming = undefined;
   await protect({ installation });
   const { attempt, ticket, expires } = await client<{
     attempt: string;
     ticket: string;
     expires: number;
-  }>('identity/start', { operation, purpose, installation, challenge });
+  }>('identity/start', { operation, purpose, installation, challenge, commitment });
   if (
+    version !== generation ||
     service !== origin() ||
     !uuid.test(attempt) ||
     !opaque.test(ticket) ||
@@ -114,8 +139,18 @@ export async function beginIdentity(
     throw invalid();
   await protect({
     installation,
-    pending: { attempt, operation, purpose, verifier, expires, origin: service },
+    pending: {
+      attempt,
+      operation,
+      purpose,
+      verifier,
+      expires,
+      origin: service,
+      owner,
+      choice: selection,
+    },
   });
+  if (version !== generation) throw invalid();
   if (phone.installed) {
     try {
       await nativeDevice.openIdentity({ origin: service, ticket });
@@ -135,7 +170,15 @@ async function exchange(client: typeof api): Promise<Return | undefined> {
     ? phone.linkOrigin + '/identity/return'
     : location.origin + '/app/return';
   incoming = undefined;
-  if (!pending || url !== target + '#' + reply || !opaque.test(reply)) throw invalid();
+  if (
+    !pending ||
+    pending.expires <= Date.now() ||
+    pending.owner?.scope !== client.owner?.scope ||
+    pending.owner?.deviceId !== client.owner?.deviceId ||
+    url !== target + '#' + reply ||
+    !opaque.test(reply)
+  )
+    throw invalid();
   const response = await client<Return>('identity/complete', {
     attempt: pending.attempt,
     verifier: pending.verifier,

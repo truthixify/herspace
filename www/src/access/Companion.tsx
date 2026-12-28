@@ -372,7 +372,9 @@ export default function Companion() {
               {notice}
             </p>
           )}
-          <ReceiptChecker initial={receipt} done={home} />
+          <FreshVerification>
+            <ReceiptChecker initial={receipt} done={home} />
+          </FreshVerification>
         </>
       ) : failure ? (
         <>
@@ -394,15 +396,17 @@ export default function Companion() {
           </button>
         </>
       ) : !__HERSPACE_DEV__ && access ? (
-        <AccountEntry
-          access={access}
-          message={notice}
-          retry={home}
-          enter={(next, recover) => {
-            go(recover ? 'reconnect' : 'start');
-            enter(next);
-          }}
-        />
+        <FreshVerification>
+          <AccountEntry
+            access={access}
+            message={notice}
+            retry={home}
+            enter={(next, recover) => {
+              go(recover ? 'reconnect' : 'start');
+              enter(next);
+            }}
+          />
+        </FreshVerification>
       ) : !session && !unconfigured ? (
         <p role="status">Checking this device…</p>
       ) : !__HERSPACE_DEV__ || !session || (phone.installed && !managed) ? (

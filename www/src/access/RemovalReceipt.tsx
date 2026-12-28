@@ -3,10 +3,11 @@ import { ArrowLeft, Check, Copy, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { RemovalStatus } from '../../../src/access/removals';
 import { useApi, errorMessage } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
+import { useVerification, useAction } from './FreshVerification';
 import { proofFor } from './verification';
 
 export type ReceiptLink = { reference: string; receipt?: RemovalStatus };
-export type CloseAccount = (id: string, identity: Identity, cleanup: boolean) => Promise<void>;
+export type CloseAccount = (id: string, identity: string, cleanup: boolean) => Promise<void>;
 export const readableTime = (s: string) =>
   new Date(s).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const identifier = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -101,7 +102,7 @@ function Details({ receipt: r }: { receipt: RemovalStatus }) {
                 ? 'Expiry verified.'
                 : r.backups === 'expiry-unverified'
                   ? 'Deadline passed. Expiry remains unverified.'
-                  : 'Suppressed on restore. Expiry still needs verification.'}
+                  : 'Recovery copy expiry still needs verification.'}
               <small>Target · {readableTime(r.backupsBy)}</small>
             </dd>
           </>
@@ -123,32 +124,46 @@ function Details({ receipt: r }: { receipt: RemovalStatus }) {
 }
 export function ReceiptChecker({ initial, done }: { initial?: ReceiptLink; done: () => void }) {
   const api = useApi();
-  const [reference, setReference] = useState(initial?.reference ?? '');
+  const action = useVerification()?.action;
+  const saved = action?.purpose === 'receipt' || action?.purpose === 'retry' ? action : undefined;
+  const [reference, setReference] = useState(saved?.operation ?? initial?.reference ?? '');
   const [receipt, show] = useState(initial?.receipt);
   const [identity, select] = useState<Identity | ''>('');
   const [busy, start] = useState(false);
   const [error, report] = useState('');
-  const [confirmed, checked] = useState(false);
+  const [confirmed, checked] = useState(saved?.purpose === 'retry');
   const [verified, flag] = useState(false);
-  const authorize = receipt && ['awaiting-approval', 'blocked'].includes(receipt.memory);
-  const retry = authorize || receipt?.active === 'blocked';
+  const authorize =
+    (receipt && ['awaiting-approval', 'blocked'].includes(receipt.memory)) ||
+    saved?.choice?.type === 'retry';
+  const retry = authorize || receipt?.active === 'blocked' || saved?.purpose === 'retry';
+  const again = !!retry && confirmed;
+  const check = useAction(
+    again ? 'retry' : 'receipt',
+    reference.trim().toLowerCase(),
+    again && authorize ? { type: 'retry', cleanup: true } : undefined,
+  );
   async function lookup(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || !identity) return;
+    if (busy || (__HERSPACE_DEV__ && !identity) || check.pending) return;
     const id = reference.trim().toLowerCase();
     if (!identifier.test(id)) {
       report('Enter the full receipt ID.');
       return;
     }
-    const again = retry && confirmed;
+    flag(false);
     start(true);
     report('');
     try {
+      if (!__HERSPACE_DEV__ && !check.proof) return await check.verify();
+      check.clear?.();
       const next = await api<RemovalStatus>(
         'removals/' + id + (again ? '/retry' : ''),
-        again ? { confirm: true } : undefined,
+        again
+          ? { confirm: true, ...(__HERSPACE_DEV__ ? {} : { cleanup: !!authorize }) }
+          : undefined,
         again ? 'POST' : 'GET',
-        await proofFor(identity),
+        await proofFor(__HERSPACE_DEV__ ? identity : check.proof!),
       );
       setReference(next.id);
       show(next);
@@ -187,7 +202,12 @@ export function ReceiptChecker({ initial, done }: { initial?: ReceiptLink; done:
                 required
                 maxLength={36}
                 value={reference}
-                onChange={(e) => setReference(e.target.value)}
+                disabled={check.pending}
+                onChange={(e) => {
+                  check.clear?.();
+                  checked(false);
+                  setReference(e.target.value);
+                }}
               />
             </label>
           )}
@@ -197,7 +217,11 @@ export function ReceiptChecker({ initial, done }: { initial?: ReceiptLink; done:
               <input
                 type="checkbox"
                 checked={confirmed}
-                onChange={(e) => checked(e.target.checked)}
+                disabled={check.pending}
+                onChange={(e) => {
+                  check.clear?.();
+                  checked(e.target.checked);
+                }}
               />
               {authorize
                 ? 'Authorize memory cleanup by record ID and retry blocked work'
@@ -210,11 +234,28 @@ export function ReceiptChecker({ initial, done }: { initial?: ReceiptLink; done:
               {error}
             </div>
           )}
-          <button className="primary" disabled={!identity || !reference.trim()}>
+          {check.notice}
+          <button
+            className="primary"
+            disabled={(__HERSPACE_DEV__ && !identity) || !reference.trim() || check.pending}
+          >
             <RefreshCw size={16} />
-            {retry && confirmed ? 'Verify and retry' : 'Verify and check status'}
+            {check.proof
+              ? again
+                ? 'Confirm retry'
+                : 'Check status'
+              : again
+                ? 'Verify and retry'
+                : 'Verify and check status'}
           </button>
-          <button type="button" className="text-btn" onClick={done}>
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => {
+              check.clear?.();
+              done();
+            }}
+          >
             <ArrowLeft size={15} />
             Done
           </button>

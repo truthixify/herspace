@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { errorMessage, useApi, type State } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
-import { useVerification } from './FreshVerification';
+import { useVerification, useAction } from './FreshVerification';
 import { proofFor } from './verification';
 import { Sharing } from './Sharing';
 import { Removal, EntryList } from './Removal';
@@ -65,7 +65,27 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
   const [identity, select] = useState<Identity | ''>('');
   const [error, report] = useState('');
   const [notice, say] = useState('');
-  const [address, choose] = useState('');
+  const current = verification?.action;
+  const [address, choose] = useState(
+    current?.choice?.type === 'endpoint' ? current.choice.target : '',
+  );
+  const [operation, replace] = useState<string>(() =>
+    current?.purpose === 'endpoint' ? current.operation : crypto.randomUUID(),
+  );
+  const endpoint = useAction(
+    'endpoint',
+    operation,
+    address ? { type: 'endpoint', target: address } : undefined,
+  );
+  useEffect(() => {
+    if (!current) return;
+    if (current.purpose === 'receipt' || current.purpose === 'retry') open('status');
+    else if (current.choice?.type === 'endpoint') {
+      choose(current.choice.target);
+      replace(current.operation);
+      open('connection');
+    } else if (current.choice && current.choice.type !== 'retry') open(current.choice.type);
+  }, [current]);
   const [busy, pause] = useState(false);
   const refresh = useCallback(async () => {
     report('');
@@ -122,12 +142,21 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
   }
   async function changeService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!api.owner || !identity || busy || !address) return;
+    if (!api.owner || (__HERSPACE_DEV__ && !identity) || busy || !address || endpoint.pending)
+      return;
     pause(true);
     report('');
     try {
-      const proof = await proofFor(identity);
-      await phone.changeEndpoint(address, api.owner, proof['X-HerSpace-Verification'], !!pending);
+      if (!__HERSPACE_DEV__ && !endpoint.proof) return await endpoint.verify();
+      const proof = await proofFor(__HERSPACE_DEV__ ? identity : endpoint.proof!);
+      endpoint.clear?.();
+      await phone.changeEndpoint(
+        address,
+        api.owner,
+        proof['X-HerSpace-Verification'],
+        !!pending,
+        operation,
+      );
       api.close();
       location.reload();
     } catch (error) {
@@ -189,7 +218,16 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
                 <>
                   <label>
                     Approved service
-                    <select required value={address} onChange={(e) => choose(e.target.value)}>
+                    <select
+                      required
+                      value={address}
+                      disabled={endpoint.pending || busy}
+                      onChange={(e) => {
+                        endpoint.clear?.();
+                        replace(crypto.randomUUID());
+                        choose(e.target.value);
+                      }}
+                    >
                       <option value="">Choose a service</option>
                       {phone.alternatives
                         .filter((origin) => origin.startsWith('https://'))
@@ -199,17 +237,24 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
                     </select>
                   </label>
                   {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
+                  {endpoint.notice}
                   <PendingEntries exit />
                   {draft && <p role="alert">Your unsaved form will be discarded.</p>}
                   {error && <p role="alert">{error}</p>}
                   <button
                     type="submit"
                     className="primary"
-                    disabled={busy || !address || !identity}
+                    disabled={
+                      busy || !address || (__HERSPACE_DEV__ && !identity) || endpoint.pending
+                    }
                   >
-                    {pending || draft
-                      ? 'Verify, discard and change service'
-                      : 'Verify and change service'}
+                    {endpoint.proof
+                      ? pending || draft
+                        ? 'Discard and change service'
+                        : 'Change service now'
+                      : pending || draft
+                        ? 'Verify, discard and change service'
+                        : 'Verify and change service'}
                   </button>
                 </>
               )}

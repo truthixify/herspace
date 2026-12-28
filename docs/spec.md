@@ -22,6 +22,8 @@
 
 **Operation evidence.** [Service status](managed.md#service-status) adds owner-scoped job and transfer evidence in SQLite schema 10. `GET /api/operations/:id` returns authorized metadata for a particular operation. No HTTP acknowledgment can stand in for an independently reconciled destination receipt.
 
+**Sensitive operations.** [Fresh verification](managed.md#sensitive-actions) binds the owner and action to the device, operation and reviewed choices. Managed clients can re-read a selected record through `GET /api/history/entry/:id`. A separately verified receipt or retry works without an active device after closure. Only the trusted service may request private removal control.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

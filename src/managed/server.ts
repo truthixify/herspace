@@ -1,3 +1,4 @@
+import { ManagedRights } from './rights.js';
 import { managedSession } from './capabilities.js';
 import { DeviceSessions } from './devices.js';
 import { DeviceAccess } from './authorization.js';
@@ -41,12 +42,14 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
   let accounts: DeviceAccess;
   let sessions: DeviceSessions;
   let routes: PersonalRoutes;
+  let rights: ManagedRights;
   try {
     attempts = new Attempts(db, c, provider);
     ledger = new AllocationLedger(db, c.offer);
     accounts = new DeviceAccess(ledger, attempts, provider, c.routes);
     routes = new PersonalRoutes(accounts);
     sessions = new DeviceSessions(accounts, routes);
+    rights = new ManagedRights(accounts, sessions, routes);
   } catch (error) {
     db.close();
     throw error;
@@ -54,6 +57,9 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
   const prune = () => {
     attempts.expire();
     sessions.prune();
+    void rights.reconcile().catch(() => {
+      console.error('Closure confirmation needs review.');
+    });
     void sessions.revocations.flush().catch(() => {
       console.error('Session cancellation needs review.');
     });
@@ -130,6 +136,11 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
       }
       if (!url.search) {
         const key = req.method + ' ' + path;
+        if (key === 'POST /api/account/closure')
+          return sendJson(res, await rights.close(req, res, client));
+        const receipt = path.match(/^\/api\/removals\/([a-f0-9-]{36})(\/retry)?$/);
+        if (receipt && req.method === (receipt[2] ? 'POST' : 'GET'))
+          return sendJson(res, await rights.lookup(req, client, receipt[1]!, !!receipt[2]));
         if (key === 'POST /api/devices/pair')
           return sendJson(res, await sessions.pair(req, res, client));
         if (key === 'GET /api/devices')

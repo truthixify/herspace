@@ -1,3 +1,4 @@
+import { signedOut } from '../../../src/managed/capabilities.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 type Platform = 'web' | 'ios' | 'android';
@@ -183,7 +184,13 @@ export class PhoneTransport {
     if (!discard && (await this.protectedTarget?.())?.pending)
       throw new Error('Sync or explicitly discard your pending entries before leaving.');
   }
-  async changeEndpoint(address: string, owner: Device, proof: string, discard = false) {
+  async changeEndpoint(
+    address: string,
+    owner: Device,
+    proof: string,
+    discard = false,
+    operation?: string,
+  ) {
     const version = this.version;
     if (
       !this.alternatives.includes(address) ||
@@ -214,17 +221,25 @@ export class PhoneTransport {
       version !== this.version
     )
       throw new Error('The requested service could not be verified. Your connection is unchanged.');
+    if (!__HERSPACE_DEV__) {
+      if (!operation || !signedOut.safeParse(service).success)
+        throw new Error('The service could not be verified.');
+    }
     const exit = await this.send(
       'session/logout',
       {
         method: 'POST',
-        body: JSON.stringify({ changeEndpoint: true }),
+        body: JSON.stringify({
+          changeEndpoint: true,
+          ...(__HERSPACE_DEV__ ? {} : { target: address }),
+        }),
         headers: {
           'Content-Type': 'application/json',
           'X-HerSpace-Request': '1',
           'X-HerSpace-Device': owner.deviceId,
           'X-HerSpace-Scope': owner.scope,
           'X-HerSpace-Verification': proof,
+          ...(__HERSPACE_DEV__ ? {} : { 'Idempotency-Key': operation! }),
         },
       },
       owner,

@@ -1,3 +1,4 @@
+import { OwnerRights } from '../personal/rights.js';
 import { ExportLedger, exportContents } from '../access/exports.js';
 import { delegationField, sha } from '../personal/delegation.js';
 import { nativeOrigin } from '../access/native.js';
@@ -90,6 +91,19 @@ export function createApp(options: Options) {
           return clock().getTime();
         },
       });
+  const rights =
+    !globalThis.__HERSPACE_DEV__ && gate
+      ? new OwnerRights(db, gate, async ({ environment, sourceIds }) => {
+          const pin = gate.providers?.pinecone;
+          if (
+            !pin ||
+            pin.environment !== environment ||
+            pin.connection !== config.HERSPACE_PINECONE_CONN_ID
+          )
+            return 'blocked';
+          return runtime.removeMemory(environment, sourceIds);
+        })
+      : undefined;
   const inspect = () => auditSpriteEnvironment(env, config);
   const mode = config.HERSPACE_CONNECTOR_MODE;
   function schedule(id: string, force = false) {
@@ -135,6 +149,15 @@ export function createApp(options: Options) {
       (searchParams.has('now') || searchParams.has('clock') || searchParams.has('simulate'))
     )
       throw new HTTPError(422, 'Unsupported request parameters.');
+    if (rights && gate?.control && key === 'POST /internal/rights' && req.url === path) {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      if (typeof proof === 'string') res.setHeader('x-herspace-response', sha(proof));
+      const result = await rights.control(await jsonBody(req), async () => {
+        await Promise.allSettled([...personalWork]);
+      });
+      return sendJson(res, result);
+    }
     if (options.internal && gate && path.startsWith('/internal/'))
       return options.internal(req, res);
     if (!path.startsWith('/api/')) {
@@ -190,6 +213,25 @@ export function createApp(options: Options) {
       !(await access.authorized(cookie(req, '__Host-herspace_session'), clock()))
     )
       throw new HTTPError(401, 'Sign in with your private session to continue.');
+    function verifiedRemoval() {
+      const id = req.headers['idempotency-key'];
+      if (
+        typeof id !== 'string' ||
+        authority?.elevation?.purpose !== 'remove' ||
+        authority.elevation.operation !== id
+      )
+        throw new HTTPError(403, 'Verify this removal first.');
+      return id;
+    }
+    if (rights && key === 'POST /api/removals') {
+      const operation = verifiedRemoval();
+      z.strictObject({
+        operationId: z.literal(operation),
+        confirm: z.literal(true),
+        destination: z.literal('memory'),
+      }).parse(await readJson());
+      return sendJson(res, await rights.removeMemory(operation));
+    }
     if (exports && authority && path.startsWith('/api/exports')) {
       if (key === 'GET /api/exports') return sendJson(res, { copies: exports.copies(authority) });
       if (key === 'POST /api/exports') {
@@ -344,10 +386,35 @@ export function createApp(options: Options) {
     if (key === 'GET /api/history')
       return sendJson(res, history(scope, searchParams, gate?.environment));
     const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);
-    if (edit && req.method === 'GET')
-      return sendJson(res, historyEntry(scope, edit[1]!, decodeURIComponent(edit[2]!)));
+    if (edit && req.method === 'GET') {
+      const entryId = decodeURIComponent(edit[2]!);
+      const kind =
+        rights && edit[1] === 'entry'
+          ? String(
+              db
+                .prepare(
+                  'SELECT kind FROM entry_sources WHERE profile_id=? AND source_id=? AND removed_at IS NULL',
+                )
+                .get(id, entryId)?.kind,
+            )
+          : edit[1]!;
+      return sendJson(res, historyEntry(scope, kind, entryId));
+    }
     if (edit && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const body = await readJson();
+      const operation = rights && req.method === 'DELETE' ? verifiedRemoval() : undefined;
+      if (operation && rights) {
+        const { cleanup } = z
+          .strictObject({ confirm: z.literal(true), cleanup: z.boolean() })
+          .parse(body);
+        const prior = rights.previousEntry(operation, decodeURIComponent(edit[2]!), cleanup);
+        if (prior)
+          return sendJson(res, {
+            removed: true,
+            removal: prior,
+            state: state(store.profiles.get(id)!, now),
+          });
+      }
       const result = await changeHistory(
         { ...scope, profile: store.profiles.get(id)! },
         edit[1]!,
@@ -355,9 +422,11 @@ export function createApp(options: Options) {
         body,
         req.headers['if-match'],
         req.method === 'DELETE',
-        gate && options.removalLedger
-          ? { environment: gate.environment, ledger: options.removalLedger }
-          : undefined,
+        rights
+          ? { ledger: rights.ledger, environment: rights.environment, operation }
+          : gate && options.removalLedger
+            ? { environment: gate.environment, ledger: options.removalLedger }
+            : undefined,
       );
       return sendJson(res, { ...result, state: state(store.profiles.get(id)!, now) });
     }
@@ -608,12 +677,20 @@ export function createApp(options: Options) {
     }
   }
   const outstanding = new Set<Promise<void>>();
-  function track(work: Promise<void>) {
+  const personalWork = new Set<Promise<void>>();
+  function track(work: Promise<void>, personal = true) {
     outstanding.add(work);
-    return work.finally(() => outstanding.delete(work));
+    if (personal) personalWork.add(work);
+    return work.finally(() => {
+      outstanding.delete(work);
+      personalWork.delete(work);
+    });
   }
   const handle = (req: IncomingMessage, res: ServerResponse) =>
-    track(route(req, res).catch((error) => sendError(res, error)));
+    track(
+      route(req, res).catch((error) => sendError(res, error)),
+      !req.url?.startsWith('/internal/'),
+    );
   const server = createServer(handle);
   const timer = setInterval(() => {
     if (gate?.active && !gate.active()) return;

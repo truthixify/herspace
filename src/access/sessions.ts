@@ -62,6 +62,8 @@ export interface ProviderTerms {
   version: number;
 }
 export interface PersonalGate {
+  control?: (req: IncomingMessage) => Promise<void>;
+  seal?: () => void;
   active?: () => boolean;
   withdrawn?: (purpose: string, id: number, at: string) => void;
   synthetic?: boolean;

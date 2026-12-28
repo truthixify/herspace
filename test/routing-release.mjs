@@ -181,7 +181,10 @@ test('authorization fails before transfer on reversed placement, provider refusa
   assert.equal((await b.web.send('state')).status, 200);
 });
 async function exportFor(s, owner, format = 'json') {
-  const { operation, headers } = await s.elevated(owner, owner.web, 'export');
+  const { operation, headers } = await s.elevated(owner, owner.web, 'export', randomUUID(), {
+    type: 'export',
+    format,
+  });
   const options = { headers, body: { operationId: operation, format } };
   const start = await owner.web.send('exports', options);
   assert.equal(start.status, 200);

@@ -5,6 +5,7 @@ import type { HistoryItem, history } from '../../../src/server/history';
 import type { RemovalStatus } from '../../../src/access/removals';
 import { ApiFailure, errorMessage, shortDate, useApi, type State } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
+import { useVerification, useAction } from './FreshVerification';
 import { proofFor } from './verification';
 import { CopiesList } from './Export';
 import { ReceiptChecker, type CloseAccount, Reference } from './RemovalReceipt';
@@ -49,17 +50,38 @@ export function DeleteEntry({
   const api = useApi();
   const [busy, pause] = useState(false);
   const [error, report] = useState('');
-  const [cleanup, authorize] = useState(false);
+  const action = useVerification()?.action;
+  const saved =
+    action?.choice?.type === 'entry' &&
+    action.choice.id === entry.id &&
+    action.choice.revision === entry.revision
+      ? action
+      : undefined;
+  const [cleanup, authorize] = useState(saved?.choice?.type === 'entry' && saved.choice.cleanup);
+  const [operation, replace] = useState<string>(() => saved?.operation ?? crypto.randomUUID());
+  const check = useAction('remove', operation, {
+    type: 'entry',
+    id: entry.id,
+    revision: entry.revision,
+    cleanup,
+  });
   async function remove() {
-    if (busy) return;
+    if (busy || check.pending) return;
     pause(true);
     report('');
     try {
+      if (!__HERSPACE_DEV__ && !check.proof) return await check.verify();
+      check.clear?.();
       const result = await api<{ removed: boolean; removal?: RemovalStatus }>(
         'history/' + entry.kind + '/' + encodeURIComponent(entry.id),
         { confirm: true, cleanup },
         'DELETE',
-        { 'If-Match': '"' + entry.revision + '"' },
+        {
+          'If-Match': '"' + entry.revision + '"',
+          ...(__HERSPACE_DEV__
+            ? {}
+            : { ...(await proofFor(check.proof!)), 'Idempotency-Key': operation }),
+        },
       );
       if (!result.removed) throw new Error('Check this entry in your history before trying again.');
       removed(result.removal);
@@ -92,7 +114,16 @@ export function DeleteEntry({
       </p>
       {api.owner && (
         <label className="agreement">
-          <input type="checkbox" checked={cleanup} onChange={(e) => authorize(e.target.checked)} />
+          <input
+            type="checkbox"
+            disabled={busy || check.pending}
+            checked={cleanup}
+            onChange={(e) => {
+              check.clear?.();
+              replace(crypto.randomUUID());
+              authorize(e.target.checked);
+            }}
+          />
           Also request memory cleanup by record ID
         </label>
       )}
@@ -101,17 +132,28 @@ export function DeleteEntry({
           {error}
         </p>
       )}
-      <button className="secondary" onClick={cancel} disabled={busy}>
+      {check.notice}
+      <button
+        className="secondary"
+        onClick={() => {
+          check.clear?.();
+          cancel();
+        }}
+        disabled={busy}
+      >
         Cancel
       </button>
-      <button className="text-btn remove-action" disabled={busy} onClick={remove}>
-        Confirm entry removal
+      <button className="text-btn remove-action" disabled={busy || check.pending} onClick={remove}>
+        {__HERSPACE_DEV__ || check.proof ? 'Confirm entry removal' : 'Verify for entry removal'}
       </button>
     </div>
   );
 }
 export function EntryList({ reload, done }: { reload: () => Promise<void>; done: () => void }) {
   const api = useApi();
+  const verification = useVerification();
+  const target = verification?.action?.choice;
+  const chosen = target?.type === 'entry' ? target : undefined;
   const [page, set] = useState<ReturnType<typeof history>>();
   const [cursor, move] = useState('');
   const [entry, choose] = useState<HistoryItem>();
@@ -123,6 +165,21 @@ export function EntryList({ reload, done }: { reload: () => Promise<void>; done:
     let current = true;
     set(undefined);
     report('');
+    if (chosen) {
+      api<HistoryItem>('history/entry/' + chosen.id)
+        .then((item) => {
+          if (!current) return;
+          if (item.id !== chosen.id || item.revision !== chosen.revision)
+            throw new Error('This entry changed. Return to history and review it again.');
+          choose(item);
+        })
+        .catch((e) => {
+          if (current) report(errorMessage(e));
+        });
+      return () => {
+        current = false;
+      };
+    }
     api<ReturnType<typeof history>>(
       'history?limit=12' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
     )
@@ -135,7 +192,7 @@ export function EntryList({ reload, done }: { reload: () => Promise<void>; done:
     return () => {
       current = false;
     };
-  }, [cursor, attempt, api, entry, receipt]);
+  }, [cursor, attempt, api, entry, receipt, chosen]);
   if (receipt) return <ReceiptChecker initial={{ reference: receipt.id, receipt }} done={done} />;
   if (entry)
     return (
@@ -208,20 +265,30 @@ export function Removal({
 }) {
   const api = useApi();
   const [identity, select] = useState<Identity | ''>('');
-  const [operationId] = useState(() => crypto.randomUUID());
+  const action = useVerification()?.action;
+  const saved = action?.choice?.type === (closeAccount ? 'closure' : 'memory') ? action : undefined;
+  const [operationId, replace] = useState<string>(() => saved?.operation ?? crypto.randomUUID());
   const [busy, pause] = useState(false);
   const [error, report] = useState('');
   const [receipt, show] = useState<RemovalStatus>();
-  const [cleanup, authorize] = useState(false);
-  const [checked, confirm] = useState(false);
+  const [cleanup, authorize] = useState(saved?.choice?.type === 'closure' && saved.choice.cleanup);
+  const [checked, confirm] = useState(!!saved);
+  const check = useAction(
+    closeAccount ? 'closure' : 'remove',
+    operationId,
+    closeAccount ? { type: 'closure', cleanup } : { type: 'memory' },
+  );
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!identity || !checked || busy) return;
+    if ((__HERSPACE_DEV__ && !identity) || !checked || busy || check.pending) return;
     pause(true);
     report('');
     try {
+      if (!__HERSPACE_DEV__ && !check.proof) return await check.verify();
+      const verified = __HERSPACE_DEV__ ? identity : check.proof!;
+      check.clear?.();
       if (closeAccount) {
-        await closeAccount(operationId, identity, cleanup);
+        await closeAccount(operationId, verified, cleanup);
         return;
       }
       show(
@@ -229,7 +296,7 @@ export function Removal({
           'removals',
           { operationId, confirm: true, destination: 'memory' },
           'POST',
-          { ...(await proofFor(identity)), 'Idempotency-Key': operationId },
+          { ...(await proofFor(verified)), 'Idempotency-Key': operationId },
         ),
       );
       await reload();
@@ -281,7 +348,12 @@ export function Removal({
             <input
               type="checkbox"
               checked={cleanup}
-              onChange={(e) => authorize(e.target.checked)}
+              disabled={check.pending}
+              onChange={(e) => {
+                check.clear?.();
+                replace(crypto.randomUUID());
+                authorize(e.target.checked);
+              }}
             />
             Also request memory cleanup by record ID
           </label>
@@ -291,7 +363,11 @@ export function Removal({
             type="checkbox"
             required
             checked={checked}
-            onChange={(e) => confirm(e.target.checked)}
+            disabled={check.pending}
+            onChange={(e) => {
+              check.clear?.();
+              confirm(e.target.checked);
+            }}
           />
           {closeAccount
             ? 'I understand that closing is permanent'
@@ -310,8 +386,22 @@ export function Removal({
           <ArrowLeft size={16} />
           Cancel
         </button>
-        <button className="text-btn remove-action" disabled={!identity || !checked}>
-          {closeAccount ? 'Verify and close account' : 'Verify and remove copies'}
+        {check.notice}
+        <button
+          className="text-btn remove-action"
+          disabled={(__HERSPACE_DEV__ && !identity) || !checked || check.pending}
+        >
+          {__HERSPACE_DEV__
+            ? closeAccount
+              ? 'Verify and close account'
+              : 'Verify and remove copies'
+            : check.proof
+              ? closeAccount
+                ? 'Close my account permanently'
+                : 'Confirm memory cleanup'
+              : closeAccount
+                ? 'Verify for account closure'
+                : 'Verify for memory cleanup'}
         </button>
       </fieldset>
     </form>

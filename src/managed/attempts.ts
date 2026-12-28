@@ -28,6 +28,7 @@ export const startRequest = z.strictObject({
   operation: z.uuid(),
   installation: opaque,
   challenge: opaque,
+  commitment: opaque.optional(),
 });
 export const pending = z.strictObject({ attempt: z.uuid(), verifier: opaque });
 const attempts = z.object({
@@ -87,7 +88,10 @@ export class Attempts {
      launch TEXT UNIQUE, state TEXT UNIQUE, browser TEXT, result TEXT NOT NULL, reply TEXT UNIQUE,
      account TEXT,providerUser TEXT,providerSession TEXT,authenticated INTEGER, proof TEXT UNIQUE
    ) STRICT;
-   CREATE INDEX IF NOT EXISTS identity_expiry ON identity_attempts(expires);`);
+   CREATE INDEX IF NOT EXISTS identity_expiry ON identity_attempts(expires);
+   CREATE TABLE IF NOT EXISTS verification_choices(
+     attempt TEXT PRIMARY KEY REFERENCES identity_attempts(id) ON DELETE CASCADE, commitment TEXT NOT NULL
+   ) STRICT;`);
     db.exec(
       'CREATE TABLE IF NOT EXISTS registry_binding(id INTEGER PRIMARY KEY CHECK(id=1), stamp TEXT NOT NULL) STRICT',
     );
@@ -112,8 +116,11 @@ export class Attempts {
       .run(Date.now(), this.deployment);
   }
   start(client: Client, data: z.infer<typeof startRequest>, current?: Current) {
-    const signedOut = ['start', 'reconnect', 'receipt', 'retry'].includes(data.purpose);
-    if (signedOut === !!current) throw denied();
+    const statusOnly = data.purpose === 'receipt' || data.purpose === 'retry';
+    const entry = data.purpose === 'start' || data.purpose === 'reconnect';
+    if (!statusOnly && entry === !!current) throw denied();
+    if (data.commitment && (entry || data.purpose === 'receipt' || data.purpose === 'revoke'))
+      throw denied();
     const installation = this.mac('installation', client, data.installation);
     const attempt = randomUUID(),
       ticket = token(),
@@ -145,6 +152,10 @@ export class Attempts {
           expires,
           digest(ticket),
         );
+      if (data.commitment)
+        this.db
+          .prepare('INSERT INTO verification_choices VALUES(?,?)')
+          .run(attempt, data.commitment);
     });
     return { attempt, ticket, expires };
   }
@@ -273,6 +284,7 @@ export class Attempts {
     operation: string,
     current?: Current,
     consume = true,
+    commitment?: string,
   ) {
     if (!opaque.safeParse(value).success || !value) throw denied();
     return transaction(this.db, () => {
@@ -290,6 +302,10 @@ export class Attempts {
         (current && a.account !== current.subject)
       )
         throw denied();
+      const choice = this.db
+        .prepare('SELECT commitment FROM verification_choices WHERE attempt=?')
+        .get(a.id);
+      if (choice?.commitment !== commitment) throw denied();
       if (consume) this.db.prepare('DELETE FROM identity_attempts WHERE id=?').run(a.id);
       return {
         subject: a.account,

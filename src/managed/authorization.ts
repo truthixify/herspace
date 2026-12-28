@@ -4,7 +4,8 @@ import { cookie, digest } from '../access/sessions.js';
 import { HTTPError } from '../server/http.js';
 import { verifiedUser, type HostedIdentity, type VerifiedUser } from './authkit.js';
 import type { Attempts, Client, Current, Purpose } from './attempts.js';
-import type { Principal } from '../personal/delegation.js';
+import { sha, type Principal } from '../personal/delegation.js';
+import { choiceBytes, choicePurpose, type Choice } from './choice.js';
 import type { AllocationLedger, Allocation } from '../provisioning/ledger.js';
 import type { RoutingSettings } from './settings.js';
 import { serviceOrigin } from '../provisioning/destination.js';
@@ -54,12 +55,16 @@ export function requestToken(req: IncomingMessage, client: Client) {
   return value;
 }
 
-export function accepted(row: Allocation | undefined, settings: RoutingSettings | undefined) {
+export function accepted(
+  row: Allocation | undefined,
+  settings: RoutingSettings | undefined,
+  receiptOnly = false,
+) {
   const now = Date.now();
   if (
     !settings ||
     !row ||
-    row.status !== 'ready' ||
+    (row.status !== 'ready' && !(receiptOnly && ['closing', 'closed'].includes(row.status))) ||
     row.creation !== 'identified' ||
     !row.sprite ||
     !row.url ||
@@ -186,12 +191,33 @@ export class DeviceAccess {
         .run(now, device.id, device.session);
     return grant;
   }
-  async reverify(req: IncomingMessage, grant: Access, purpose: Purpose, operation: string) {
+  async reverify(
+    req: IncomingMessage,
+    grant: Access,
+    purpose: Purpose,
+    operation: string,
+    choice?: Choice,
+  ) {
+    if (
+      choice
+        ? choicePurpose(choice) !== purpose
+        : ['export', 'remove', 'closure', 'endpoint'].includes(purpose)
+    )
+      throw new HTTPError(403, 'Review the request and verify again.');
+    const commitment = choice ? sha(choiceBytes(operation, choice)) : undefined;
     grant.check();
     const value = req.headers['x-herspace-verification'];
     if (typeof value !== 'string') throw new HTTPError(403, 'Confirm this operation first.');
     const inspect = (consume: boolean) =>
-      this.attempts.proof(grant.device.client, value, purpose, operation, grant.current, consume);
+      this.attempts.proof(
+        grant.device.client,
+        value,
+        purpose,
+        operation,
+        grant.current,
+        consume,
+        commitment,
+      );
     const original = inspect(false);
     await this.confirm(original.identity);
     grant.check();

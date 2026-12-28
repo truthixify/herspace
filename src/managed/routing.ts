@@ -32,6 +32,7 @@ const routes = new Set([
   'POST /api/vault/sync',
   'POST /api/vault/visit-brief',
   'POST /api/exports',
+  'POST /api/removals',
 ]);
 const variable = [
   /^GET \/api\/operations\/[a-f0-9-]{36}$/,
@@ -82,7 +83,11 @@ export async function dispatch(
   role: Principal | 'control',
   signal: AbortSignal,
 ) {
-  accepted(row, config);
+  accepted(
+    row,
+    config,
+    role === 'control' && ['/internal/rights', '/internal/revoke'].includes(target.path),
+  );
   const signed = signRequest(
     config.key,
     { ...target, owner: row.owner, environment: row.environment },
@@ -110,14 +115,15 @@ export async function dispatch(
     (response.status >= 300 && response.status < 400) ||
     (response.headers.has('content-encoding') &&
       response.headers.get('content-encoding') !== 'identity') ||
-    (typeof role !== 'string' && response.headers.get(proofResponse) !== sha(signed))
+    ((typeof role !== 'string' || target.path === '/internal/rights') &&
+      response.headers.get(proofResponse) !== sha(signed))
   ) {
     await response.body?.cancel().catch(() => undefined);
     throw unavailable();
   }
   return response;
 }
-async function smallResult(response: Response) {
+export async function smallResult(response: Response) {
   const reader = response.body?.getReader();
   if (
     !reader ||
@@ -296,10 +302,48 @@ export class PersonalRoutes {
       );
       grant.check();
       const principal = { ...grant.principal };
-      if (method === 'POST' && url.pathname === '/api/exports') {
+      const exporting = method === 'POST' && url.pathname === '/api/exports';
+      const memory = method === 'POST' && url.pathname === '/api/removals';
+      const entry = method === 'DELETE' && url.pathname.startsWith('/api/history/');
+      if (exporting || memory || entry) {
+        if (!req.headers['x-herspace-verification'])
+          throw new HTTPError(403, 'Confirm this operation first.');
         const operation = z.uuid().parse(headers['idempotency-key']);
-        await this.accounts.reverify(req, grant, 'export', operation);
-        principal.elevation = { purpose: 'export', operation };
+        let data: unknown;
+        try {
+          data = JSON.parse(bytes.toString('utf8'));
+        } catch {
+          throw new HTTPError(400, 'Check your request.');
+        }
+        const purpose = exporting ? 'export' : 'remove';
+        const selected = exporting
+          ? {
+              type: 'export' as const,
+              format: z
+                .strictObject({
+                  operationId: z.literal(operation),
+                  format: z.enum(['text', 'json']),
+                })
+                .parse(data).format,
+            }
+          : memory
+            ? { type: 'memory' as const }
+            : {
+                type: 'entry' as const,
+                id: z.uuid().parse(url.pathname.split('/').at(-1)),
+                revision: Number(
+                  z
+                    .string()
+                    .regex(/^"[1-9][0-9]*"$/)
+                    .parse(headers['if-match'])
+                    .slice(1, -1),
+                ),
+                cleanup: z
+                  .strictObject({ confirm: z.literal(true), cleanup: z.boolean() })
+                  .parse(data).cleanup,
+              };
+        await this.accounts.reverify(req, grant, purpose, operation, selected);
+        principal.elevation = { purpose, operation };
       }
       grant.check();
       const reply = await dispatch(

@@ -100,7 +100,7 @@ function startPersonal(env: NodeJS.ProcessEnv) {
     throw error;
   }
   return service(db, gate, config, env, async (req, res) => {
-    if (req.method === 'GET' && req.url === '/internal/binding') {
+    if (req.method === 'GET' && req.url === '/internal/binding' && gate.active()) {
       await gate.control(req);
       const schema = db.prepare('PRAGMA user_version').get()?.user_version;
       return sendJson(res, { ...binding, private: true, schema, ready: true });

@@ -19,7 +19,9 @@ export const claims = z.discriminatedUnion('iss', [
     session: uuid,
     channel: z.enum(['web', 'native']),
     until: stamp,
-    elevation: z.strictObject({ purpose: z.literal('export'), operation: uuid }).optional(),
+    elevation: z
+      .strictObject({ purpose: z.enum(['export', 'remove']), operation: uuid })
+      .optional(),
   }),
   scope.extend({ iss: z.literal('herspace:schedule') }),
   scope.extend({ iss: z.literal('herspace:control') }),

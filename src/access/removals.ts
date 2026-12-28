@@ -66,7 +66,8 @@ export type RemovalStatus = ReturnType<typeof status>;
 export class RemovalLedger {
   private working = new Map<string, Promise<RemovalStatus>>();
   constructor(
-    readonly registry: AccessRegistry,
+    readonly registry: Pick<AccessRegistry, 'db' | 'now'> &
+      Partial<Pick<AccessRegistry, 'disconnect'>>,
     private readonly cleanup: Cleanup,
   ) {
     registry.db.exec(`
@@ -120,9 +121,12 @@ export class RemovalLedger {
     operation: string,
     authorized: boolean,
     ids: string[],
+    forcedId?: string,
+    created?: number,
   ) {
-    const { db, now } = this.registry;
-    const id = randomUUID();
+    const { db } = this.registry;
+    const now = created ?? this.registry.now;
+    const id = forcedId ?? randomUUID();
     const memory = ids.length ? (authorized ? 'pending' : 'awaiting-approval') : 'not-shared';
     db.prepare('INSERT INTO removals VALUES(?,?,?,?,?,?,NULL,?,NULL,?)').run(
       id,
@@ -142,9 +146,9 @@ export class RemovalLedger {
       ).run(environment);
     return id;
   }
-  entry(environment: string, input: SourceRemoval) {
+  entry(environment: string, input: SourceRemoval, operation?: string) {
     const { db } = this.registry;
-    return transaction(db, () => {
+    const capture = () => {
       const previous = db
         .prepare('SELECT receipt FROM suppressed WHERE environment=? AND source=?')
         .get(environment, input.source);
@@ -152,7 +156,7 @@ export class RemovalLedger {
       const id = this.create(
         environment,
         'entry',
-        randomUUID(),
+        operation ?? randomUUID(),
         input.cleanup,
         input.shared ? [input.source] : [],
       );
@@ -163,7 +167,8 @@ export class RemovalLedger {
           digest(file),
         );
       return id;
-    });
+    };
+    return db.isTransaction ? capture() : transaction(db, capture);
   }
   suppression(environment: string) {
     const { db } = this.registry;
@@ -260,7 +265,26 @@ export class RemovalLedger {
     transaction(space, () => this.protect(environment, space));
     return id;
   }
+  closeOwner(environment: string, operation: string, authorized: boolean, at: number) {
+    const prior = this.prior(environment, 'closure', operation, authorized);
+    if (prior) return prior.id;
+    const { db } = this.registry;
+    return transaction(db, () => {
+      if (this.closed().length) throw new HTTPError(409, 'This account is already closing.');
+      db.prepare('INSERT OR IGNORE INTO closed_owner VALUES(1)').run();
+      return this.create(
+        environment,
+        'closure',
+        operation,
+        authorized,
+        sharedSources(db),
+        operation,
+        at,
+      );
+    });
+  }
   closure(environment: string, operation: string, authorized: boolean, sources: string[]) {
+    if (!this.registry.disconnect) throw new HTTPError(403, 'Use verified account closure.');
     const { db } = this.registry;
     const devices = db.prepare('SELECT id FROM devices WHERE environment=?').all(environment);
     const id = transaction(db, () => {
@@ -284,7 +308,7 @@ export class RemovalLedger {
       db.prepare(
         'UPDATE removals SET active=?,active_at=CASE WHEN ? THEN COALESCE(active_at,?) ELSE NULL END WHERE id=?',
       ).run(complete ? 'removed' : 'blocked', Number(complete), now, id);
-      if (complete && action.kind === 'closure')
+      if (complete && action.kind === 'closure' && this.registry.disconnect)
         db.prepare("UPDATE bindings SET status='closed' WHERE environment=?").run(environment);
     });
   }
