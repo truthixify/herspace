@@ -16,6 +16,8 @@ HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. 
 
 The [managed identity service](docs/managed.md) runs separately from the private runtime. It supports WorkOS sign-in and single-use verification on configured HTTPS origins. It requires a WorkOS application, a private registry and verified return domains for the installed apps. Live enrollment has not been qualified.
 
+[Managed provisioning](docs/managed.md#owner-provisioning) reserves one environment per verified subject and reconciles interrupted allocations. `make owner-image` builds a local Linux image. Only the separate provisioning worker can create a Sprite. The image and Fly integration require release qualification before enrollment.
+
 ## Run the installed apps
 
 The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.

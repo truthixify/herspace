@@ -1,3 +1,4 @@
+import { checkRuntime, verifyFreshStore } from './install.js';
 import { isAbsolute } from 'node:path';
 import type { PersonalGate } from '../access/sessions.js';
 import { loadConfig } from '../config.js';
@@ -74,8 +75,16 @@ export function createOwnerService(gate: PersonalGate, env: NodeJS.ProcessEnv = 
 if (import.meta.main) {
   try {
     const { config, binding } = ownerConfiguration(process.env);
-    openOwnerStore(config.HERSPACE_DB_PATH, binding).close();
-    console.log('Personal storage preflight passed. No service was started.');
+    const action = process.argv[2];
+    if (action === '--provision' || action === '--check-service') {
+      const setup = verifyFreshStore(config, binding, action === '--provision');
+      const ready =
+        action === '--check-service' && (await checkRuntime(config, binding, setup.schema));
+      console.log(JSON.stringify({ ...setup, ready }));
+    } else {
+      openOwnerStore(config.HERSPACE_DB_PATH, binding).close();
+      console.log('Personal storage preflight passed. No service was started.');
+    }
   } catch (error) {
     console.error(
       error instanceof StartupError

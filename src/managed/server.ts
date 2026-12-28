@@ -1,8 +1,11 @@
+import { AllocationLedger } from '../provisioning/ledger.js';
+import { accountRoute } from './allocation.js';
 import { createServer, type IncomingMessage } from 'node:http';
 import { resolve } from 'node:path';
 import { HTTPError, sendError, sendJson, serveWeb, setResponsePolicy } from '../server/http.js';
 import { nativeRequest } from '../access/native.js';
-import { managedSettings, openRegistry, type Settings } from './settings.js';
+import { openRegistry } from './registry.js';
+import { managedSettings, type Settings } from './settings.js';
 import { authKit, type HostedIdentity } from './authkit.js';
 import { Attempts, type Client } from './attempts.js';
 import { associations, canSignIn, identityRoute } from './identity.js';
@@ -29,9 +32,11 @@ function checkedUrl(req: IncomingMessage, c: Settings) {
 }
 export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)) {
   const db = openRegistry(c.HERSPACE_ACCESS_DB_PATH);
+  let ledger: AllocationLedger;
   let attempts: Attempts;
   try {
     attempts = new Attempts(db, c, provider);
+    ledger = new AllocationLedger(db, c.offer);
   } catch (error) {
     db.close();
     throw error;
@@ -100,6 +105,12 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         throw new HTTPError(403, 'Open HerSpace and try again.');
       if (path.startsWith('/api/identity/'))
         return await identityRoute(c, attempts, req, res, url, client);
+      if (
+        !url.search &&
+        ['POST /api/account/start', 'GET /api/account/status'].includes(req.method + ' ' + path)
+      ) {
+        return sendJson(res, await accountRoute(req, client, attempts, provider, ledger));
+      }
       if (req.method === 'GET' && path === '/api/session' && !url.search) {
         const access = canSignIn(c, client);
         return sendJson(res, {
@@ -107,6 +118,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
           synthetic: false,
           authenticated: false,
           capabilities: { verify: access },
+          enrollment: ledger.availability(),
           next: access ? 'verify' : 'unavailable',
         });
       }

@@ -1,0 +1,49 @@
+import { existsSync } from 'node:fs';
+import { z } from 'zod';
+import type { Config } from '../config.js';
+import { initializeOwnerStore, openOwnerStore, type Binding } from './store.js';
+
+export function verifyFreshStore(config: Config, binding: Binding, create: boolean) {
+  const path = config.HERSPACE_DB_PATH;
+  if (create && !existsSync(path)) initializeOwnerStore(path, binding);
+  const db = openOwnerStore(path, binding);
+  try {
+    const empty = !db
+      .prepare(
+        `SELECT 1 FROM profile WHERE id='owner' AND (
+  display_name<>'' OR last_period_start IS NOT NULL OR due_date IS NOT NULL OR lmp_date IS NOT NULL
+  OR EXISTS(SELECT 1 FROM daily_logs) OR EXISTS(SELECT 1 FROM medical_records)
+  OR EXISTS(SELECT 1 FROM relief_sessions) OR EXISTS(SELECT 1 FROM pregnancies)
+  OR EXISTS(SELECT 1 FROM cycle_periods) OR EXISTS(SELECT 1 FROM conversations)
+  OR EXISTS(SELECT 1 FROM consent_events) OR EXISTS(SELECT 1 FROM profile_setup)
+  OR EXISTS(SELECT 1 FROM provider_jobs) OR EXISTS(SELECT 1 FROM reminders)
+  OR EXISTS(SELECT 1 FROM entry_sources) OR EXISTS(SELECT 1 FROM write_receipts))`,
+      )
+      .get();
+    if (
+      !empty ||
+      db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
+      db.prepare('PRAGMA foreign_key_check').get()
+    )
+      throw new Error('Private storage must be empty and healthy.');
+    const schema = z.int().positive().parse(db.prepare('PRAGMA user_version').get()?.user_version);
+    return { ...binding, schema, private: true, empty };
+  } finally {
+    db.close();
+  }
+}
+export async function checkRuntime(config: Config, binding: Binding, schema: number) {
+  const response = await fetch('http://127.0.0.1:' + config.PORT + '/internal/ready', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error('Private runtime unavailable.');
+  const expected = z.strictObject({
+    owner: z.literal(binding.owner),
+    environment: z.literal(binding.environment),
+    private: z.literal(true),
+    schema: z.literal(schema),
+    ready: z.literal(true),
+  });
+  return expected.parse(await response.json()).ready;
+}

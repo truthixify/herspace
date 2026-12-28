@@ -1,4 +1,4 @@
-.PHONY: android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
+.PHONY: owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
 
 setup:
 	npm ci
@@ -14,6 +14,9 @@ build dev lint fmt fmt-check:
 
 ci: fmt-check lint test build mobile-assets-check
 	node --import tsx --test test/*-release.mjs
+
+owner-image: build
+	docker build --platform linux/amd64 -f Dockerfile.owner --iidfile dist/release/owner-image.id .
 
 build-development:
 	node_modules/.bin/tsc -p tsconfig.build.json

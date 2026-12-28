@@ -7,12 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "npm run build:access --prefix www && npm run build:owner --prefix www && npm run build:site --prefix www && npm run build --prefix www && node scripts/inspect-release.mjs",
+    "build": "npm run build:provisioner --prefix www && npm run build:access --prefix www && npm run build:owner --prefix www && npm run build:site --prefix www && npm run build --prefix www && node scripts/inspect-release.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "vitest run",
     "lint": "tsc --noEmit && npm run lint --prefix www",
     "fmt": "prettier --write .",
     "fmt-check": "prettier --check .",
+    "start:provisioner": "node dist/release/provisioner/worker.js",
     "start:access": "node dist/release/access/server.js",
     "start": "node dist/release/owner/owner.js"
   },

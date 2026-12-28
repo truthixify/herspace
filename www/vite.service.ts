@@ -4,7 +4,8 @@ import { inventory } from './vite.inventory.ts';
 
 const root = resolve(import.meta.dirname, '..');
 export default defineConfig(({ mode }) => {
-  if (mode !== 'owner' && mode !== 'access') throw new Error('Choose a personal service build.');
+  if (mode !== 'owner' && mode !== 'access' && mode !== 'provisioner')
+    throw new Error('Choose a personal service build.');
   return {
     root,
     publicDir: false,
@@ -13,7 +14,14 @@ export default defineConfig(({ mode }) => {
     plugins: [inventory(mode)],
     build: {
       target: 'node24',
-      ssr: resolve(root, mode === 'access' ? 'src/managed/server.ts' : 'src/personal/owner.ts'),
+      ssr: resolve(
+        root,
+        mode === 'provisioner'
+          ? 'src/provisioning/worker.ts'
+          : mode === 'access'
+            ? 'src/managed/server.ts'
+            : 'src/personal/owner.ts',
+      ),
       minify: false,
       outDir: resolve(root, 'dist/release', mode),
       emptyOutDir: true,

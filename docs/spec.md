@@ -10,6 +10,8 @@
 
 **Managed sign-in.** [Service configuration and return links](managed.md) document `POST /api/identity/start`, the system browser handoff and callback, and `POST /api/identity/complete` or `POST /api/identity/cancel`. The access registry stores expiring attempts separately from the personal database. A returned verification is bound to the initiating client, verified subject, organization, purpose and operation.
 
+**Provisioning records.** The [allocation ledger](managed.md#owner-provisioning) keeps opaque ownership, job identity, one budget reservation and measured usage outside the owner volume. The managed start and status endpoints require the verification header and operation UUID. Under uncertain creation, retain the original identity and reconcile that resource before any further action.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

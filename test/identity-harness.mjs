@@ -92,7 +92,8 @@ export function issuer(config) {
 export async function harness(t, customize = () => ({})) {
   const { config, root } = isolated(t);
   const { provider, fields } = issuer(config);
-  const server = managedServer(config, provider, customize(config, fields));
+  Object.assign(config, customize(config, fields));
+  const server = managedServer(config, provider);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));

@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build --mode personal",
     "build:site": "vite build --mode site",
+    "build:provisioner": "vite build --config vite.service.ts --mode provisioner",
     "build:access": "vite build --config vite.service.ts --mode access",
     "build:owner": "vite build --config vite.service.ts --mode owner",
     "build:development": "vite build --mode fixture",

@@ -1,0 +1,56 @@
+import { setTimeout as pause } from 'node:timers/promises';
+import { existsSync } from 'node:fs';
+import { openRegistry } from '../managed/registry.js';
+import { AllocationLedger } from './ledger.js';
+import { FlyProvisioner, provisionSettings } from './fly.js';
+import { advance, reconcileInventory } from './coordinator.js';
+
+async function run() {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || args.some((arg) => arg !== '--once' && arg !== '--inventory'))
+    throw new Error('Choose --once or --inventory.');
+  const settings = provisionSettings(process.env);
+  if (!existsSync(settings.HERSPACE_ACCESS_DB_PATH))
+    throw new Error('An initialized allocation registry is required.');
+  const db = openRegistry(settings.HERSPACE_ACCESS_DB_PATH);
+  try {
+    if (!db.prepare('SELECT 1 FROM registry_binding WHERE id=1').get())
+      throw new Error('Verify the registry assignment.');
+    const ledger = new AllocationLedger(db),
+      fly = new FlyProvisioner(settings);
+    if (process.argv.includes('--inventory')) {
+      const report = await reconcileInventory(ledger, fly);
+      console.log(JSON.stringify(report));
+      if (report.unsettled || report.missing || report.aboveBudget || report.unmatched)
+        process.exitCode = 1;
+      return;
+    }
+    const stop = new AbortController();
+    process.once('SIGTERM', () => stop.abort());
+    process.once('SIGINT', () => stop.abort());
+    do {
+      const row = await advance(ledger, fly);
+      if (row)
+        console.log(
+          JSON.stringify({
+            reference: row.reference,
+            status: row.status,
+            reason: row.reason,
+            usagePartial: row.partial !== 0,
+          }),
+        );
+      else if (!process.argv.includes('--once'))
+        await pause(2000, undefined, { signal: stop.signal }).catch(() => undefined);
+    } while (!stop.signal.aborted && !process.argv.includes('--once'));
+  } finally {
+    db.close();
+  }
+}
+
+if (import.meta.main)
+  run().catch(() => {
+    console.error(
+      'Check provisioner credentials, release image and registry assignment. Reconcile any outstanding job.',
+    );
+    process.exitCode = 1;
+  });

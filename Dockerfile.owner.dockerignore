@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!dist
+dist/*
+!dist/release
+dist/release/*
+!dist/release/owner
+dist/release/owner/*
+!dist/release/owner/owner.js

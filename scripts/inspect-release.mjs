@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const paths = {
+  provisioner: 'dist/release/provisioner',
   access: 'dist/release/access',
   site: 'dist/release/site',
   owner: 'dist/release/owner',
@@ -108,6 +109,9 @@ function inspect(surface) {
     ),
   ].map((m) => m[1]);
   const routes = [...new Set([...direct, ...patterns, ...strings])].sort();
+  if (name !== 'provisioner')
+    assert.doesNotMatch(source, /SPRITES_PROVISION_TOKEN|HERSPACE_IMAGE_AUTH/);
+  else assert.ok(modules.includes('src/provisioning/fly.ts'));
   if (name === 'access') {
     for (const path of [
       'POST /api/identity/start',

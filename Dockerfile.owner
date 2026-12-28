@@ -1,0 +1,19 @@
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS packages
+WORKDIR /opt/herspace
+COPY package.json package-lock.json ./
+RUN node --input-type=commonjs -e "const fs=require('node:fs');const p=require('./package.json');const lock=require('./package-lock.json');const dependencies=Object.fromEntries(['pdfkit','unpdf','zod'].map(k=>[k,p.dependencies[k]]));fs.writeFileSync('package.json',JSON.stringify({name:p.name,version:p.version,type:'module',private:true,dependencies}));lock.packages['']={name:p.name,version:p.version,dependencies};fs.writeFileSync('package-lock.json',JSON.stringify(lock))" \
+    && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && npm prune --omit=dev --ignore-scripts --offline --no-audit --no-fund \
+    && test ! -d node_modules/@workos-inc/node && test ! -d node_modules/@capacitor/core
+
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+WORKDIR /opt/herspace
+ENV NODE_ENV=production
+COPY --from=packages /opt/herspace/node_modules ./node_modules
+COPY --from=packages /opt/herspace/package.json ./
+COPY dist/release/owner/owner.js ./
+RUN install -d -m 0700 -o node -g node /data
+USER node
+RUN node --input-type=module -e "await import('./owner.js')"
+EXPOSE 8080
+CMD ["sleep", "infinity"]
