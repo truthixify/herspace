@@ -357,6 +357,8 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
+				HERSPACE_DISPLAY_NAME = "HerSpace Dev";
+				HERSPACE_LOCAL_SCHEME = "herspace-dev";
 				PRODUCT_BUNDLE_IDENTIFIER = xyz.herspace.app.development;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -379,6 +381,8 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
+				HERSPACE_DISPLAY_NAME = HerSpace;
+				HERSPACE_LOCAL_SCHEME = herspace;
 				PRODUCT_BUNDLE_IDENTIFIER = xyz.herspace.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

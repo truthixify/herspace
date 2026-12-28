@@ -2,6 +2,14 @@
 
 The Swift and Kotlin projects bundle the React companion as `xyz.herspace.app`. They launch without a website URL. The personal build keeps enrollment closed until the managed service is available. Urgent help remains available locally. A returning phone verifies the saved device session before requesting the owner's records. A failed check gives a retry and keeps urgent help accessible.
 
+Choose **HerSpace** for a personal account. The installed app uses WorkOS for sign-in. A screen offering an identity picker belongs to a development installation. Keep development installations on a dedicated test simulator. The launchers use separate names and local link schemes.
+
+| Application               | Bundle or package ID           | Local scheme     |
+| ------------------------- | ------------------------------ | ---------------- |
+| HerSpace                  | `xyz.herspace.app`             | `herspace`       |
+| HerSpace Dev              | `xyz.herspace.app.development` | `herspace-dev`   |
+| HerSpace Debug on Android | `xyz.herspace.app.debug`       | `herspace-debug` |
+
 ## Build a local copy
 
 Use Node 24+, npm and Make. The root lockfile pins Capacitor CLI, core, Android and iOS at 9.2.1 with App, Splash Screen and Preferences at 9.0.3, Local Notifications at 9.0.1 and Haptics at 9.0.0. System bars use Capacitor core and Android window insets. Install the [supported toolchains](https://capacitorjs.com/docs/updating/9-0) for the target platform.
@@ -17,6 +25,8 @@ make mobile-sync
 Sync builds the personal client, checks its emitted files, updates both native projects and verifies each copy. The website and local identity adapter have separate build targets. Each release build checks the asset inventory before packaging. A development sync cannot be signed as a release. Use `make mobile-sync` to restore the personal assets.
 
 For local development only, run `make mobile-preview` in a separate shell. The service uses loopback and separate fictional records. Use only invented information. The development bundle ID on both platforms is `xyz.herspace.app.development`. The production app ID is `xyz.herspace.app`. Development builds do not connect to deployed services.
+
+For a personal iOS simulator build, use `make ios-simulator` and select `Release-iphonesimulator/App.app`. Use `make android-apk` with the approved signing configuration on Android. Set the managed origin and verified link origin for the installation before the build. A personal build with missing configuration keeps enrollment closed.
 
 ### Android emulator
 

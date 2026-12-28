@@ -42,6 +42,8 @@ android {
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "xyz.herspace.app"
+        manifestPlaceholders.herSpaceLocalScheme = "herspace"
+        manifestPlaceholders.herSpaceDisplayName = "@string/app_name"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 2
@@ -57,6 +59,8 @@ android {
         debug {
             buildConfigField "boolean", "REMOTE_DELIVERY", "false"
             applicationIdSuffix project.hasProperty('developmentClient') ? ".development" : ".debug"
+            manifestPlaceholders.herSpaceLocalScheme = project.hasProperty('developmentClient') ? "herspace-dev" : "herspace-debug"
+            manifestPlaceholders.herSpaceDisplayName = project.hasProperty('developmentClient') ? "HerSpace Dev" : "HerSpace Debug"
         }
         release {
             buildConfigField "boolean", "REMOTE_DELIVERY", messaging ? "true" : "false"

@@ -226,8 +226,12 @@ export function verifyAndroid(apk, aab, release) {
     ) &&
       /^(?:minSdkVersion|sdkVersion):'26'$/m.test(badging) &&
       /^targetSdkVersion:'37'$/m.test(badging) &&
+      /^application-label:'HerSpace'$/m.test(badging) &&
+      /^launchable-activity: name='xyz\.herspace\.app\.MainActivity'\s+label='HerSpace' /m.test(
+        badging,
+      ) &&
       !badging.includes('application-debuggable'),
-    'The APK must be a non-debuggable HerSpace build with matching version and SDK levels.',
+    'Check the HerSpace launcher name, release configuration, version and SDK levels.',
   );
   const jar = command('jarsigner', ['-J-Duser.language=en', '-verify', '-verbose', aab]).toString();
   requireCheck(

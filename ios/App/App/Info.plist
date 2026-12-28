@@ -12,13 +12,13 @@
 			<key>CFBundleURLName</key>
 			<string>xyz.herspace.app</string>
 			<key>CFBundleURLSchemes</key>
-			<array><string>herspace</string></array>
+			<array><string>$(HERSPACE_LOCAL_SCHEME)</string></array>
 		</dict>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>HerSpace</string>
+	<string>$(HERSPACE_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

@@ -113,6 +113,8 @@ export function verifyIOSApp(app, release, signer, scratch) {
   requireCheck(
     extract(info, 'DTPlatformName') === 'iphoneos' &&
       extract(info, 'CFBundleIdentifier') === appId &&
+      extract(info, 'CFBundleDisplayName') === 'HerSpace' &&
+      extract(info, 'CFBundleURLTypes.0.CFBundleURLSchemes.0') === 'herspace' &&
       extract(info, 'CFBundleVersion') === String(release.build) &&
       extract(info, 'CFBundleShortVersionString') === release.version,
     'Expected a matching iOS device build.',
