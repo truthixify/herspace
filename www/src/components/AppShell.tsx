@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowUpRight,
+  Bell,
+  BellRing,
+  X,
   Check,
   CircleDot,
   Flower2,
@@ -57,7 +60,18 @@ export function AppShell() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  useRealtimeEvents(data?.profile.id, refresh);
+  const feed = useRealtimeEvents(data?.profile.id, refresh);
+  const [simulating, setSimulating] = useState(false);
+  async function simulate() {
+    setSimulating(true);
+    try {
+      await api('cron/tick', { simulate: true });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSimulating(false);
+    }
+  }
   useEffect(() => {
     const theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
@@ -112,6 +126,19 @@ export function AppShell() {
               HerSpace
             </span>
             <div className="flex items-center">
+              {data && 'Notification' in window && (
+                <button
+                  className="icon-btn"
+                  aria-label="Browser reminders"
+                  aria-pressed={feed.notifications}
+                  title={
+                    feed.notifications ? 'Turn browser reminders off' : 'Turn browser reminders on'
+                  }
+                  onClick={feed.toggleNotifications}
+                >
+                  {feed.notifications ? <BellRing size={19} /> : <Bell size={19} />}
+                </button>
+              )}
               <button
                 className="icon-btn"
                 aria-label={dark ? 'Use light theme' : 'Use evening dark theme'}
@@ -151,12 +178,53 @@ export function AppShell() {
                     vault={() => navigate('Vault')}
                   />
                 )}
-                {tab === 'Friend' && <FriendScreen data={data} refresh={refresh} />}
-                {tab === 'Care' && <CareScreen data={data} selected={activity} />}
+                {tab === 'Friend' && (
+                  <FriendScreen key={data.profile.id} data={data} refresh={refresh} care={care} />
+                )}
+                {tab === 'Care' && (
+                  <CareScreen
+                    key={data.profile.id}
+                    data={data}
+                    selected={activity}
+                    refresh={refresh}
+                  />
+                )}
                 {tab === 'Vault' && <VaultScreen data={data} choose={choose} />}
               </>
             )}
           </main>
+          <div aria-live="polite" aria-atomic="true" className="toast-region">
+            {(feed.message || feed.reminder) && (
+              <motion.div
+                className="toast"
+                initial={reduced ? false : { y: -8, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                transition={spring}
+              >
+                <BellRing size={20} />
+                {feed.message ? (
+                  <p>{feed.message}</p>
+                ) : (
+                  <button
+                    onClick={() => {
+                      feed.dismiss();
+                      navigate('Today');
+                    }}
+                  >
+                    <strong>{feed.reminder?.title}</strong>
+                    <span>{feed.reminder?.message}</span>
+                  </button>
+                )}
+                <button
+                  className="icon-btn"
+                  aria-label="Dismiss notification"
+                  onClick={feed.dismiss}
+                >
+                  <X size={18} />
+                </button>
+              </motion.div>
+            )}
+          </div>
           <nav className="dock" aria-label="Main">
             {(Object.keys(tabs) as Tab[]).map((name) => {
               const Icon = tabs[name];
@@ -222,6 +290,16 @@ export function AppShell() {
                 ))
               ) : (
                 <p className="muted">You’re all caught up.</p>
+              )}
+              {data.demo && (
+                <button
+                  className="text-btn simulate"
+                  disabled={!feed.connected || simulating}
+                  onClick={simulate}
+                >
+                  <BellRing size={16} />
+                  {feed.connected ? 'Simulate Check-In' : 'Connecting…'}
+                </button>
               )}
             </section>
             <button className="inspect-link" onClick={inspect}>

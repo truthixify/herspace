@@ -1,26 +1,9 @@
+import { previewSilence } from '../domain/preview-audio.js';
 import { z } from 'zod';
 import { requireSuccess, type SpritesConnectorClient } from './gateway.js';
 
 export const audioLimit = 10 * 1024 * 1024;
 export class VoiceInputError extends Error {}
-
-function previewSilence() {
-  const samples = 2400;
-  const wav = Buffer.alloc(44 + samples * 2);
-  wav.write('RIFF');
-  wav.writeUInt32LE(wav.length - 8, 4);
-  wav.write('WAVEfmt ', 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(8000, 24);
-  wav.writeUInt32LE(16000, 28);
-  wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34);
-  wav.write('data', 36);
-  wav.writeUInt32LE(samples * 2, 40);
-  return wav;
-}
 
 const transcription = z.object({
   metadata: z.object({ duration: z.number() }),
@@ -115,7 +98,7 @@ export class DeepgramVoiceClient {
         body: JSON.stringify({ text: script }),
         timeoutMs: 120000,
         preview: () =>
-          new Response(new Uint8Array(previewSilence()), {
+          new Response(previewSilence(), {
             headers: { 'content-type': 'audio/wav' },
           }),
       }),

@@ -1,0 +1,106 @@
+.last-care {
+  background: var(--glass);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 20px 15px;
+  border-radius: var(--radius-card);
+}
+.last-care svg {
+  color: var(--accent-sage);
+  width: 44px;
+  flex-shrink: 0;
+  transform: rotate(12deg);
+}
+.last-care h2 {
+  font-size: 21px;
+  margin: 8px 0 3px;
+}
+.last-care .eyebrow {
+  color: var(--accent-sage);
+}
+.last-care div p:last-child {
+  font-size: 13px;
+}
+.care-screen section > h2 {
+  font-size: 23px;
+  margin: 6px 0 3px;
+}
+.activities button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 0;
+  text-align: left;
+  width: 100%;
+  border-bottom: 1px solid var(--border);
+}
+.activities button > svg {
+  margin-left: auto;
+  color: var(--ink-secondary);
+}
+.activities button:hover .care-title {
+  color: var(--action-text);
+}
+.category {
+  flex-shrink: 0;
+  width: 44px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--accent-sage-soft);
+  color: var(--accent-sage);
+}
+.category.Warmth,
+.category.Nourishment {
+  background: var(--accent-primary-soft);
+  color: var(--action-text);
+}
+.guide {
+  padding-left: 1.55em;
+  list-style: decimal;
+  display: grid;
+  gap: 9px;
+}
+.guide li {
+  padding-left: 4px;
+}
+.guide li::marker {
+  color: var(--accent-sage);
+  font-weight: 600;
+}
+.gentle {
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--accent-sage);
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+.timer-clock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: min(58vw, 212px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+.timer-clock svg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.timer-clock span,
+.timer-clock p {
+  position: relative;
+  z-index: 1;
+  font-variant-numeric: tabular-nums;
+}
+.timer-clock span {
+  font: 440 44px/1.1 var(--font-serif);
+  letter-spacing: -0.025em;
+}
+.timer-clock p {
+  font-size: 13px;
+}

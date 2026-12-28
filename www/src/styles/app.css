@@ -823,3 +823,40 @@ input[type='range'] {
     margin-top: 2px;
   }
 }
+.toast-region {
+  position: absolute;
+  top: calc(57px + env(safe-area-inset-top));
+  left: var(--gutter);
+  right: var(--gutter);
+  z-index: 4;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--glass);
+  border: 1px solid var(--accent-sage);
+  border-radius: var(--radius-card);
+  box-shadow: 0 6px 16px rgba(31, 26, 23, 0.14);
+  padding: 10px 7px 10px 15px;
+}
+.toast > svg,
+.app-head [aria-pressed='true'] {
+  color: var(--accent-sage);
+}
+.toast button:first-of-type,
+.toast p {
+  flex: 1;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.toast span {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.simulate {
+  margin: 6px 0 -10px;
+}
