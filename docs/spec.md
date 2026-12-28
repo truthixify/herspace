@@ -144,10 +144,12 @@ All external integrations MUST obey the verified Fly.io Sprites 2 platform speci
 - **Verified Capabilities:**
   - Header `X-Pinecone-Api-Version: 2026-10` for document indexes (or `2025-10` for standard vector
     indexes).
-  - Upsert memory records: `POST /indexes/<index>/vectors/upsert` (or document upsert route under
-    `2026-10` when using integrated embeddings).
-  - Semantic retrieval: `POST /indexes/<index>/query` (scoped strictly to the user's namespace
-    `user:<profile_id>`).
+  - Default `HERSPACE_PINECONE_INDEX_KIND=documents` uses an integrated embedding field `text`,
+    with `POST /indexes/<index>/namespaces/user:<profile_id>/documents/upsert` and
+    `POST /indexes/<index>/namespaces/user:<profile_id>/documents/search`.
+  - Set `HERSPACE_PINECONE_INDEX_KIND=vectors` for a compatible standard vector index.
+    `POST /embed` uses `llama-text-embed-v2`. Both `POST /indexes/<index>/vectors/upsert` and
+    `POST /indexes/<index>/query` carry `namespace: user:<profile_id>` in the request body.
   - Note: Index deletion is blocked in the connector; HerSpace creates/uses a single dedicated
     index (`herspace-memory`) and namespaces memories cleanly by profile and memory kind
     (`symptom_episode`, `relief_outcome`, `lab_finding`, `pregnancy_note`, `conversation_summary`).

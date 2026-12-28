@@ -16,6 +16,7 @@ const settings = z.object({
   HERSPACE_BOX_CONN_ID: connection,
   HERSPACE_DEEPGRAM_CONN_ID: connection,
   HERSPACE_PINECONE_CONN_ID: connection,
+  HERSPACE_PINECONE_INDEX_KIND: z.enum(['documents', 'vectors']).default('documents'),
   HERSPACE_PINECONE_INDEX: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]*$/)

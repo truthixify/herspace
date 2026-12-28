@@ -25,3 +25,9 @@ Urgent messages replace routine suggestions. The rules use [CDC maternal warning
 Searchable PDFs and UTF-8 text or Markdown notes are parsed locally. Image-only PDFs need a text layer. Flags use a printed label or the report’s own reference range. Unmarked values remain informational. [MedlinePlus explains why reference ranges vary](https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/).
 
 The Box adapter limits downloads to 64 MiB and uploads to 50 MiB including multipart headers. It generates a one-page PDF and a Markdown copy in `HerSpace/VisitBriefs`. The deletion check addresses only a fixed non-file sentinel. Preview operations use synthetic responses and cannot verify a live gateway policy. See [Fly’s connector catalog](https://fly.io/sprites/ecosystem/) and [Box multipart uploads](https://developer.box.com/guides/uploads/direct/file).
+
+## Voice and memory
+
+Live audio clips must be smaller than 10 MiB. In local preview, the service uses a sample transcript and silent WAV response. It does not transcribe your microphone. The text companion works offline.
+
+For live memory, provision a Pinecone document index named `herspace-memory` with integrated embeddings on the string field `text`. See [document upsert](https://docs.pinecone.io/reference/api/2026-10/data-plane/upsert_documents) and [semantic search](https://docs.pinecone.io/reference/api/2026-10/data-plane/search_documents). For a compatible standard vector index, set `HERSPACE_PINECONE_INDEX_KIND=vectors`. The adapter uses [Pinecone inference](https://docs.pinecone.io/reference/api/2025-10/inference/generate-embeddings) through the same gateway.

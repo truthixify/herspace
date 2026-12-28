@@ -1,0 +1,211 @@
+import { z } from 'zod';
+import { type SpritesConnectorClient, requireSuccess } from './gateway.js';
+
+const memoryKind = z.enum([
+  'symptom_episode',
+  'relief_outcome',
+  'lab_finding',
+  'pregnancy_note',
+  'conversation_summary',
+]);
+type MemoryKind = z.infer<typeof memoryKind>;
+type Metadata = { recordedDate: string; [key: string]: string | number | boolean };
+export type Memory = {
+  profileId: string;
+  id: string;
+  kind: MemoryKind;
+  text: string;
+  metadata: Metadata;
+};
+export type MemoryCitation = {
+  id: string;
+  kind: MemoryKind;
+  recordedDate: string;
+  snippet: string;
+  score: number;
+};
+type Recall = { profileId: string; queryText: string; topK?: number; filterKind?: MemoryKind };
+
+const fields = z.object({ kind: memoryKind, text: z.string(), recordedDate: z.iso.date() });
+const documents = z.object({
+  namespace: z.string().optional(),
+  matches: z.array(fields.extend({ _id: z.string(), _score: z.number() })),
+});
+const vectors = z.object({
+  namespace: z.string().optional(),
+  matches: z.array(z.object({ id: z.string(), score: z.number(), metadata: fields })),
+});
+
+function namespaceFor(profileId: string) {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(profileId)) throw new Error('Invalid profile identifier');
+  return 'user:' + profileId;
+}
+
+function similarity(a: string, b: string) {
+  const tokenize = (s: string) =>
+    new Set(
+      s
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu)
+        ?.filter((w) => w.length > 2) ?? [],
+    );
+  const x = tokenize(a),
+    y = tokenize(b);
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / Math.sqrt(Math.max(1, x.size * y.size));
+}
+
+export class PineconeMemoryClient {
+  private local = new Map<string, Map<string, Memory>>();
+  constructor(private gateway: SpritesConnectorClient) {}
+  private get prefix() {
+    return '/indexes/' + this.gateway.config.HERSPACE_PINECONE_INDEX;
+  }
+  private get useVectors() {
+    return this.gateway.config.HERSPACE_PINECONE_INDEX_KIND === 'vectors';
+  }
+
+  private async post(path: string, data: object, preview?: () => Response) {
+    return requireSuccess(
+      'pinecone',
+      await this.gateway.request({
+        provider: 'pinecone',
+        method: 'POST',
+        path,
+        body: JSON.stringify(data),
+        headers: {
+          'X-Pinecone-Api-Version': this.useVectors ? '2025-10' : '2026-10',
+          'Content-Type': 'application/json',
+        },
+        preview,
+      }),
+    );
+  }
+
+  private async embed(text: string, input_type: 'passage' | 'query') {
+    const reply = await this.post(
+      '/embed',
+      {
+        model: 'llama-text-embed-v2',
+        parameters: { input_type, truncate: 'END' },
+        inputs: [{ text }],
+      },
+      () => {
+        const bins = Array<number>(128).fill(0);
+        for (const word of text.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+          const slot = [...word].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % bins.length, 0);
+          bins[slot] = (bins[slot] ?? 0) + 1;
+        }
+        return Response.json({ data: [{ values: bins }] });
+      },
+    );
+    return z
+      .object({ data: z.array(z.object({ values: z.array(z.number()).min(1) })).min(1) })
+      .parse(await reply.json()).data[0]!.values;
+  }
+  async upsertMemory(memory: Memory) {
+    const namespace = namespaceFor(memory.profileId);
+    const metadata = { ...memory.metadata, kind: memory.kind, text: memory.text };
+    fields.parse(metadata);
+    const preview = () => {
+      const entries = this.local.get(namespace) ?? new Map<string, Memory>();
+      entries.set(memory.id, memory);
+      this.local.set(namespace, entries);
+      return Response.json({ upserted_count: 1 });
+    };
+    if (this.useVectors) {
+      await this.post(
+        this.prefix + '/vectors/upsert',
+        {
+          namespace,
+          vectors: [{ id: memory.id, values: await this.embed(memory.text, 'passage'), metadata }],
+        },
+        preview,
+      );
+    } else {
+      await this.post(
+        this.prefix + '/namespaces/' + namespace + '/documents/upsert',
+        { documents: [{ ...metadata, _id: memory.id }] },
+        preview,
+      );
+    }
+  }
+  async recallMemories({
+    profileId,
+    queryText,
+    topK = 5,
+    filterKind,
+  }: Recall): Promise<MemoryCitation[]> {
+    const namespace = namespaceFor(profileId);
+    z.int().min(1).max(50).parse(topK);
+    const filter = filterKind ? { kind: { $eq: filterKind } } : undefined;
+    const preview = () => {
+      const entries = [...(this.local.get(namespace)?.values() ?? [])].filter(
+        (m) => !filterKind || m.kind === filterKind,
+      );
+      const matches = entries
+        .map((m) => ({
+          _id: m.id,
+          kind: m.kind,
+          text: m.text,
+          recordedDate: m.metadata.recordedDate,
+          _score: similarity(m.text, queryText),
+        }))
+        .sort((a, b) => b._score - a._score || b.recordedDate.localeCompare(a.recordedDate))
+        .slice(0, topK);
+      return Response.json({
+        namespace,
+        matches: this.useVectors
+          ? matches.map((m) => ({ id: m._id, score: m._score, metadata: m }))
+          : matches,
+      });
+    };
+    const result = this.useVectors
+      ? await this.searchVectors(namespace, queryText, topK, filter, preview)
+      : documents.parse(
+          await (
+            await this.post(
+              this.prefix + '/namespaces/' + namespace + '/documents/search',
+              {
+                score_by: [{ type: 'embed', fields: ['text'], query: queryText }],
+                top_k: topK,
+                filter,
+                include_fields: ['text', 'kind', 'recordedDate'],
+              },
+              preview,
+            )
+          ).json(),
+        );
+    if (result.namespace !== undefined && result.namespace !== namespace)
+      throw new Error('Memory namespace mismatch');
+    return result.matches
+      .filter((row) => !filterKind || row.kind === filterKind)
+      .sort((a, b) => b._score - a._score)
+      .slice(0, topK)
+      .map((row) => ({
+        id: row._id,
+        kind: row.kind,
+        recordedDate: row.recordedDate,
+        snippet: row.text.slice(0, 240),
+        score: row._score,
+      }));
+  }
+  private async searchVectors(
+    namespace: string,
+    text: string,
+    topK: number,
+    filter: object | undefined,
+    preview: () => Response,
+  ) {
+    const response = await this.post(
+      this.prefix + '/query',
+      { namespace, vector: await this.embed(text, 'query'), topK, filter, includeMetadata: true },
+      preview,
+    );
+    const result = vectors.parse(await response.json());
+    return {
+      namespace: result.namespace,
+      matches: result.matches.map((row) => ({ ...row.metadata, _score: row.score, _id: row.id })),
+    };
+  }
+}
