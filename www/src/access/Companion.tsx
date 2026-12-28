@@ -6,6 +6,8 @@ import { phoneNavigation, revealPhone } from '../native/lifecycle';
 import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { ArrowRight, Moon, Sun, LockKeyhole, Flower2 } from 'lucide-react';
 import { api, clientFor, Requests, errorMessage, type State, type PairedDevice } from '../api';
+import type { OwnerSession, PublicAccess } from '../../../src/managed/capabilities';
+import { confirmSession, validateSpace } from './session';
 import { FirstUse } from './FirstUse';
 import { ReceiptChecker, type CloseAccount, type ReceiptLink } from './RemovalReceipt';
 import type { RemovalStatus } from '../../../src/access/removals';
@@ -22,10 +24,10 @@ import { readSetting, saveSetting } from '../storage';
 import { GuidedSample } from './GuidedSample';
 import './access.css';
 
+type Connected = PairedDevice & { capabilities?: OwnerSession['capabilities'] };
 type Session = {
   surface: 'development' | 'managed' | 'sample';
   synthetic: boolean;
-  capabilities?: { verify?: boolean };
   sample?: boolean;
 } & ({ authenticated: false } | ({ authenticated: true } & PairedDevice));
 type Route = 'start' | 'reconnect' | 'sample' | 'welcome' | 'receipt';
@@ -63,7 +65,7 @@ function Private({
   recover,
   leave,
 }: {
-  device: PairedDevice;
+  device: Connected;
   recover: boolean;
   leave: (notice: string, receipt?: ReceiptLink) => void;
 }) {
@@ -94,13 +96,9 @@ function Private({
   const load = useCallback(async () => {
     report('');
     try {
-      const state = await client<State>('state');
-      if (
-        (!__HERSPACE_DEV__ && state.mode !== 'live') ||
-        state.demo ||
-        state.profile.id !== 'owner'
-      )
-        throw new Error('The private destination could not be confirmed.');
+      const state = validateSpace(
+        await client<State>('state', undefined, 'GET', {}, AbortSignal.timeout(20000)),
+      );
       if (phone.installed) {
         prepared.current ??= prepareWrites(device, state).catch(() => {
           prepared.current = undefined;
@@ -219,7 +217,7 @@ function Private({
           </Drafts.Provider>
         ) : (
           <Frame>
-            <FirstUse done={ready} signOut={signOut} />
+            <FirstUse capabilities={device.capabilities} done={ready} signOut={signOut} />
           </Frame>
         )
       ) : (
@@ -231,6 +229,7 @@ function Private({
               <button className="primary" onClick={load}>
                 Try again
               </button>
+              <HelpButton label />
               {!phone.installed && (
                 <button
                   className="text-btn"
@@ -255,31 +254,38 @@ export default function Companion() {
   const [screen, go] = useState<Route>('welcome');
   const [failure, report] = useState('');
   const [notice, say] = useState('');
-  const [device, enter] = useState<PairedDevice>();
+  const [device, enter] = useState<Connected>();
+  const [access, setAccess] = useState<PublicAccess>();
+  const [unconfigured, setUnconfigured] = useState(false);
   const request = useRef(0);
   const ended = useRef(false);
   const refresh = useCallback(async () => {
     const id = ++request.current;
     report('');
+    setAccess(undefined);
+    update(undefined);
     try {
       await phone.prepare();
-      const session: Session =
-        phone.installed && !phone.paired && (__HERSPACE_DEV__ || !phone.origin || !phone.linkOrigin)
-          ? { authenticated: false, surface: 'managed', synthetic: phone.preview }
-          : await api<Session>('session');
       if (id !== request.current) return;
-      if (__HERSPACE_DEV__ && session.surface === 'managed' && !session.synthetic)
-        throw new Error('Use the personal app for this account.');
       if (
         !__HERSPACE_DEV__ &&
-        (session.synthetic !== false ||
-          session.surface !== 'managed' ||
-          typeof session.authenticated !== 'boolean' ||
-          session.sample)
-      )
-        throw new Error(
-          'This service cannot open a private account. Check the connection and try again.',
-        );
+        phone.installed &&
+        !phone.paired &&
+        (!phone.origin || !phone.linkOrigin)
+      ) {
+        setUnconfigured(true);
+        return;
+      }
+      setUnconfigured(false);
+      const raw: Session =
+        __HERSPACE_DEV__ && phone.installed && !phone.paired
+          ? { authenticated: false, surface: 'managed', synthetic: phone.preview }
+          : await api<Session>('session', undefined, 'GET', {}, AbortSignal.timeout(12000));
+      if (id !== request.current) return;
+      const checked = __HERSPACE_DEV__ ? undefined : confirmSession(raw);
+      const session = checked ?? raw;
+      if (__HERSPACE_DEV__ && session.surface === 'managed' && !session.synthetic)
+        throw new Error('Use the personal app for this account.');
       if (session.authenticated) {
         if (ended.current) {
           ended.current = false;
@@ -293,7 +299,8 @@ export default function Companion() {
         return;
       }
       ended.current = false;
-      update(session);
+      if (checked && !checked.authenticated) setAccess(checked);
+      else update(session);
       go(
         __HERSPACE_DEV__ &&
           (session.sample ||
@@ -380,16 +387,25 @@ export default function Companion() {
             </>
           )}
           <h1>Can’t reach HerSpace</h1>
+          {(!phone.installed || !phone.paired) && <HelpButton label />}
           <p role="alert">{failure}</p>
           <button className="primary" onClick={refresh}>
             Try again
           </button>
         </>
-      ) : !session ? (
+      ) : !__HERSPACE_DEV__ && access ? (
+        <AccountEntry
+          access={access}
+          message={notice}
+          retry={home}
+          enter={(next, recover) => {
+            go(recover ? 'reconnect' : 'start');
+            enter(next);
+          }}
+        />
+      ) : !session && !unconfigured ? (
         <p role="status">Checking this device…</p>
-      ) : !__HERSPACE_DEV__ && session.capabilities?.verify === true ? (
-        <AccountEntry />
-      ) : !__HERSPACE_DEV__ || (phone.installed && !managed) ? (
+      ) : !__HERSPACE_DEV__ || !session || (phone.installed && !managed) ? (
         <>
           <div className="access-sprig">
             <Blossom />
@@ -399,6 +415,9 @@ export default function Companion() {
             Welcome to <i>HerSpace.</i>
           </h1>
           <p>Personal enrollment is closed for this build. You can still open urgent help here.</p>
+          <button className="secondary" onClick={refresh}>
+            Check availability
+          </button>
           {!phone.atDefault && (
             <button
               className="secondary"

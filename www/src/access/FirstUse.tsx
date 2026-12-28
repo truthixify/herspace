@@ -1,3 +1,5 @@
+import type { OwnerSession } from '../../../src/managed/capabilities';
+import { validateSpace } from './session';
 import { phone } from '../native/runtime';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
@@ -6,7 +8,9 @@ import { useApi, ApiFailure, errorMessage, type State } from '../api';
 export function FirstUse({
   done,
   signOut,
+  capabilities,
 }: {
+  capabilities?: OwnerSession['capabilities'];
   done: (next: State) => void;
   signOut: () => Promise<void>;
 }) {
@@ -40,11 +44,18 @@ export function FirstUse({
         'PUT',
         { 'Idempotency-Key': clientEventId },
       );
-      done(state);
+      done(validateSpace(state, true));
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 409) {
         const state = await api<State>('state').catch(() => null);
-        if (state?.setup) return done(state);
+        if (state?.setup) {
+          try {
+            return done(validateSpace(state, true));
+          } catch (failure) {
+            report(errorMessage(failure));
+            return;
+          }
+        }
       }
       report(errorMessage(error));
     } finally {
@@ -64,6 +75,19 @@ export function FirstUse({
       ...(goal === 'pregnancy' && when ? { [dateKind]: when } : {}),
     });
   }
+  if (!__HERSPACE_DEV__ && !capabilities?.setup)
+    return (
+      <>
+        <h1>Check your account</h1>
+        <p role="alert">{error || 'Sign in again to confirm this private space.'}</p>
+        <button
+          className="secondary"
+          onClick={() => signOut().catch((e) => report(errorMessage(e)))}
+        >
+          Sign out
+        </button>
+      </>
+    );
   return (
     <>
       <span className="eyebrow">

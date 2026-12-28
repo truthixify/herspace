@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { installAccessibilityChecks, auditScreen } from '../scripts/check-accessibility.mjs';
+import { privateServices } from './route-harness.mjs';
+import { browserService } from './browser-harness.mjs';
+
+async function launch(s, record = false) {
+  const context = await s.browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 390, height: 844 },
+    reducedMotion: 'reduce',
+    ...(record && process.env.HERSPACE_ENTRY_RECORDING
+      ? {
+          recordVideo: {
+            dir: process.env.HERSPACE_ENTRY_RECORDING,
+            size: { width: 390, height: 844 },
+          },
+        }
+      : {}),
+  });
+  const page = await context.newPage();
+  const failures = [];
+  page.on('pageerror', (e) => failures.push(e.name));
+  page.setDefaultTimeout(6800);
+  await installAccessibilityChecks(page);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const open = () => page.goto(s.config.HERSPACE_ACCESS_ORIGIN + '/app');
+  const privacy = async () => {
+    const text = await page.locator('body').innerText();
+    assert.doesNotMatch(text, /Fictional|preview|sample|mock|simulat|Amara|Nadia|test account/i);
+    assert.equal(await page.locator('input,select,textarea').count(), 0);
+    assert.deepEqual(failures, []);
+  };
+  const verify = async (start) => {
+    await button(start ? 'Start privately' : 'Reconnect my account').click();
+    await page.getByRole('link', { name: 'Approve' }).click();
+    await page.getByText(/account was verified/).waitFor();
+    await privacy();
+  };
+  const help = async () => {
+    await button('Get urgent help').first().click();
+    await page
+      .getByRole('dialog')
+      .getByText(/maternity team/)
+      .first()
+      .waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  };
+  return { context, page, button, open, privacy, verify, help, failures };
+}
+test('fresh web entry waits for a real empty owner process, then skips optional details and returns on two browsers', async (t) => {
+  const s = await browserService(t, await privateServices(t));
+  const { page, open, context, button, privacy, verify, failures } = await launch(s, true);
+  await open();
+  await button('Start privately').waitFor();
+  await privacy();
+  await page.getByText('Cost, availability and privacy').click();
+  await page.getByText(/5 places available/).waitFor();
+  await verify(true);
+  await auditScreen(page, 'light', 'cost and dates');
+  assert.equal(s.ledger.lookup(s.attempts.subject(s.fields.user)), undefined);
+  await button('Create my private space').click();
+  await page.getByText(/Preparing your private space/).waitFor();
+  await privacy();
+  assert.equal(s.ledger.lookup(s.attempts.subject(s.fields.user)).status, 'reserved');
+  assert.equal(s.calls.includes('/api/state'), false);
+  const { row } = await s.attach(s.attempts.subject(s.fields.user));
+  await page.getByLabel('Device name').waitFor();
+  assert.equal(s.calls.includes('/api/state'), false);
+  await auditScreen(page, 'light', 'ready to pair');
+  let lost = false;
+  await page.route('**/api/session', async (route) => {
+    if (!lost) {
+      lost = true;
+      await route.abort('internetdisconnected');
+    } else await route.continue();
+  });
+  await button('Connect this device').click();
+  await button('Check this device').waitFor();
+  await privacy();
+  assert.equal(s.calls.includes('/api/state'), false);
+  await button('Check this device').click();
+  await button('Skip for now').waitFor();
+  await auditScreen(page, 'light', 'first use');
+  await button('Skip for now').click();
+  await button('Account & privacy').waitFor();
+  await page.reload();
+  await button('Account & privacy').waitFor();
+  assert.equal(s.calls.filter((x) => x === '/api/devices/pair').length, 1);
+  assert.equal(s.calls.filter((x) => x === '/api/account/start').length, 1);
+  assert.equal(await page.getByLabel('Preferred name (optional)').count(), 0);
+  assert.doesNotMatch(
+    await page.locator('body').innerText(),
+    /Fictional|preview|sample|mock|simulat|Amara|Nadia|test account/i,
+  );
+  assert.deepEqual(failures, []);
+  await context.close();
+  s.trusted.set(s.fields.session, s.fields.user);
+  s.fields.session = 'session_' + randomUUID().replaceAll('-', '');
+  s.config.offer.HERSPACE_PILOT_CAPACITY = 1;
+  const second = await launch(s);
+  await second.open();
+  await second.page.getByText(/All places are taken/).waitFor();
+  await second.verify(false);
+  await second.button('Find my space').click();
+  await second.page.getByLabel('Device name').fill('Second browser');
+  await second.button('Connect this device').click();
+  await second.button('Remove This browser').waitFor();
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM allocations').get().n, 1);
+  assert.equal(
+    s.db
+      .prepare('SELECT count(*) AS n FROM managed_devices WHERE environment=?')
+      .get(row.environment).n,
+    2,
+  );
+  assert.deepEqual(second.failures, []);
+  await second.context.close();
+});
+test('interrupted, invalid and closed entry preserve help and do not read any owner records', async (t) => {
+  const s = await browserService(t, await privateServices(t));
+  const { context, page, open, button, help, privacy, verify } = await launch(s);
+  await page.route('**/api/session', (route) => route.abort('internetdisconnected'), { times: 1 });
+  await open();
+  await button('Try again').waitFor();
+  await privacy();
+  await help();
+  for (const invalid of [
+    { synthetic: true },
+    { capabilities: { verify: true, enroll: true } },
+    { sample: true },
+    { next: 'open' },
+    { authenticated: true },
+  ]) {
+    await page.route(
+      '**/api/session',
+      async (route) => {
+        const response = await s.perform('/api/session');
+        await route.fulfill({ status: 200, json: { ...response.body, ...invalid } });
+      },
+      { times: 1 },
+    );
+    await button('Try again').click();
+    await page.getByText(/could not confirm this account/).waitFor();
+    await privacy();
+  }
+  s.config.offer.HERSPACE_PILOT_CAPACITY = 0;
+  await button('Try again').click();
+  await page.getByText(/All places are taken/).waitFor();
+  assert.equal(await button('Start privately').count(), 0);
+  await page.getByText(/Support reference/).waitFor();
+  await privacy();
+  await help();
+  await auditScreen(page, 'light', 'capacity reached');
+  s.config.offer.HERSPACE_PILOT_CAPACITY = 1;
+  await button('Check availability').click();
+  await verify(true);
+  s.config.offer.HERSPACE_PILOT_CAPACITY = 0;
+  await button('Create my private space').click();
+  await page.getByText(/All places are taken/).waitFor();
+  const held = s.ledger.lookup(s.attempts.subject(s.fields.user));
+  assert.equal(held.reserved, 0);
+  await page.getByText(new RegExp(held.reference)).waitFor();
+  s.config.offer.HERSPACE_PILOT_CAPACITY = 1;
+  await page.route(
+    '**/api/account/start',
+    async (route) => {
+      await route.abort('internetdisconnected');
+    },
+    { times: 1 },
+  );
+  await button('Try again').click();
+  await page.getByRole('alert').waitFor();
+  await privacy();
+  await help();
+  await button('Try again').click();
+  await page.getByText(/Preparing your private space/).waitFor();
+  const reserved = s.ledger.lookup(s.attempts.subject(s.fields.user));
+  assert.equal(reserved.reference, held.reference);
+  assert.equal(reserved.status, 'reserved');
+  await button('Back to sign-in').click();
+  await button('Reconnect my account').waitFor();
+  assert.equal(s.calls.includes('/api/state'), false);
+  await context.close();
+});
+
+test('an interrupted owner read or an invalid state never reveals setup or previous history', async (t) => {
+  const s = await browserService(t, await privateServices(t));
+  const { page, open, context, button, privacy, verify, help } = await launch(s);
+  await open();
+  await verify(true);
+  await button('Create my private space').click();
+  await page.getByText(/Preparing your private space/).waitFor();
+  await s.attach(s.attempts.subject(s.fields.user));
+  await page.getByLabel('Device name').waitFor();
+  s.effects.blocked = true;
+  await button('Connect this device').click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM managed_devices').get().n, 0);
+  assert.equal(s.calls.includes('/api/state'), false);
+  await help();
+  s.effects.blocked = false;
+  await page.route('**/api/state', (route) => route.abort('internetdisconnected'), { times: 1 });
+  await button('Connect this device').click();
+  await button('Try again').waitFor();
+  await privacy();
+  await help();
+  for (const alter of [
+    (data) => {
+      data.demo = true;
+    },
+    (data) => {
+      data.setup = {};
+    },
+    (data) => {
+      data.consents[0].fixture = true;
+    },
+    (data) => {
+      data.profile.id = 'other';
+    },
+  ]) {
+    s.effects.intercept = async (response, url) => {
+      if (url.pathname !== '/api/state') return response;
+      s.effects.intercept = undefined;
+      const data = await response.json();
+      alter(data);
+      const headers = new Headers(response.headers);
+      headers.delete('content-length');
+      return Response.json(data, { headers });
+    };
+    await button('Try again').click();
+    await page.getByText(/private space could not be confirmed/).waitFor();
+    assert.equal(s.effects.intercept, undefined);
+    await privacy();
+  }
+  await button('Try again').click();
+  await button('Skip for now').waitFor();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await button('Reconnect my account').waitFor();
+  await page.getByText(/Signed out on this device/).waitFor();
+  await privacy();
+  assert.equal(s.calls.includes('/api/profile/setup'), false);
+  await context.close();
+});

@@ -318,3 +318,13 @@ html[data-private-cover] #root dialog {
   align-items: center;
   text-align: center;
 }
+
+.access-terms summary {
+  color: var(--accent-sage);
+  font-weight: 560;
+  min-height: 44px;
+  padding-block: 10px;
+}
+.access-note p + p {
+  margin-top: 8px;
+}

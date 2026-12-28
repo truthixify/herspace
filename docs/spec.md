@@ -18,6 +18,8 @@
 
 **Device register.** A ready owner may obtain a short-lived pairing bound to the same verification operation. [Device sessions](managed.md#device-sessions) use a digest-only pairing record in `managed_pairings`, credential rotation history in `retired_credentials` and durable cancellation work in `session_revocations`. Check active access before showing protected content after backgrounding.
 
+**Entry capabilities.** [Personal entry](managed.md#personal-entry) uses a validated `GET /api/session` response. A signed-out offer distinguishes new reservations from existing-account access. Show personal setup only after confirming the same device, scope and live owner state.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

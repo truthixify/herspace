@@ -1,3 +1,4 @@
+import { managedSession } from './capabilities.js';
 import { DeviceSessions } from './devices.js';
 import { DeviceAccess } from './authorization.js';
 import { PersonalRoutes, personalRoute } from './routing.js';
@@ -152,21 +153,30 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         const access = canSignIn(c, client);
         const device = await sessions.session(req, res, client);
         if (device)
-          return sendJson(res, {
+          return sendJson(
+            res,
+            managedSession.parse({
+              surface: 'managed',
+              synthetic: false,
+              ...device,
+              capabilities: { verify: access, devices: true, personal: true, setup: true },
+              next: 'open',
+            }),
+          );
+        const enrollment = ledger.availability();
+        const reconnect = !!c.routes && access;
+        const enroll = !!(reconnect && enrollment?.open && enrollment.places > 0);
+        return sendJson(
+          res,
+          managedSession.parse({
             surface: 'managed',
             synthetic: false,
-            ...device,
-            capabilities: { verify: access, devices: true, personal: true },
-            next: 'open',
-          });
-        return sendJson(res, {
-          surface: 'managed',
-          synthetic: false,
-          authenticated: false,
-          capabilities: { verify: access },
-          enrollment: ledger.availability(),
-          next: access ? 'verify' : 'unavailable',
-        });
+            authenticated: false,
+            capabilities: { verify: access, enroll, reconnect },
+            enrollment,
+            next: reconnect || enroll ? 'verify' : 'unavailable',
+          }),
+        );
       }
       throw new HTTPError(404, 'Request unavailable.');
     } catch (error) {

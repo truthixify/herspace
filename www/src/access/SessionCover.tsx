@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LockKeyhole } from 'lucide-react';
-import { ApiFailure, useApi, type PairedDevice } from '../api';
+import { confirmSession } from './session';
+import { ApiFailure, useApi } from '../api';
 import { HelpButton } from '../components/Sheet';
 
 export function SessionCover({ end }: { end: (message: string) => void }) {
@@ -14,9 +15,9 @@ export function SessionCover({ end }: { end: (message: string) => void }) {
     const ticket = ++generation.current;
     setRetry(false);
     try {
-      const current = await api<
-        PairedDevice & { authenticated: boolean; surface: string; synthetic: boolean }
-      >('session', undefined, 'GET', {}, AbortSignal.timeout(10000));
+      const current = confirmSession(
+        await api('session', undefined, 'GET', {}, AbortSignal.timeout(10000)),
+      );
       if (ticket !== generation.current || document.hidden) return;
       if (
         !current.authenticated ||

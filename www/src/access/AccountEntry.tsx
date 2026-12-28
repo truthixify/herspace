@@ -10,10 +10,12 @@ import {
 import { errorMessage } from '../api';
 import { Blossom, Sprig } from '../components/Botanical';
 import { HelpButton } from '../components/Sheet';
-export function AccountEntry() {
+import { Provision, Support, Terms, type EntryProps } from './Provision';
+export function AccountEntry({ message, access, enter, retry }: EntryProps & { message: string }) {
+  const { enroll, reconnect } = access.capabilities;
   const [busy, setBusy] = useState(false);
   const [pending, wait] = useState(false);
-  const [notice, say] = useState('');
+  const [notice, say] = useState(message);
   const [verified, setVerified] = useState<Verified>();
   const lock = useRef(false);
   useEffect(() => {
@@ -94,32 +96,58 @@ export function AccountEntry() {
         </p>
       )}
       {verified ? (
-        <p role="status">
-          Your account was verified. Personal spaces are not available on this service yet.
-        </p>
+        <Provision access={access} verification={verified} enter={enter} retry={retry} />
       ) : pending ? (
         <p role="status">Finish signing in in your browser, then return to HerSpace.</p>
       ) : (
-        <p>
-          Sign in with WorkOS to keep your entries private. You can choose what to share after
-          signing in.
-        </p>
+        <>
+          <p>
+            {enroll
+              ? 'Sign in with WorkOS to keep your entries private. You choose what to share.'
+              : access.enrollment?.open && access.enrollment.places === 0
+                ? 'All places are taken right now.'
+                : 'New enrollment isn’t available right now.'}{' '}
+            {!enroll && reconnect && 'You can still reconnect to your existing space.'}
+          </p>
+          {enroll && access.enrollment && (
+            <details className="access-terms">
+              <summary>Cost, availability and privacy</summary>
+              <Terms offer={access.enrollment} />
+            </details>
+          )}
+          {!enroll && <Support offer={access.enrollment} />}
+        </>
       )}
       <div className="access-actions">
-        {pending ? (
+        {pending && !verified ? (
           <button disabled={busy} className="secondary" onClick={() => void verify()}>
             Cancel sign-in
           </button>
         ) : (
-          <>
-            <button disabled={busy} className="primary" onClick={() => void verify('start')}>
-              <LockKeyhole size={18} />
-              Start privately <ArrowRight size={17} />
-            </button>
-            <button disabled={busy} className="secondary" onClick={() => void verify('reconnect')}>
-              Reconnect my account
-            </button>
-          </>
+          !verified && (
+            <>
+              {enroll && (
+                <button disabled={busy} className="primary" onClick={() => void verify('start')}>
+                  <LockKeyhole size={18} />
+                  Start privately <ArrowRight size={17} />
+                </button>
+              )}
+              {reconnect && (
+                <button
+                  disabled={busy}
+                  className={enroll ? 'secondary' : 'primary'}
+                  onClick={() => void verify('reconnect')}
+                >
+                  Reconnect my account
+                </button>
+              )}
+              {!enroll && (
+                <button className="secondary" onClick={retry}>
+                  Check availability
+                </button>
+              )}
+            </>
+          )
         )}
         <HelpButton label />
       </div>

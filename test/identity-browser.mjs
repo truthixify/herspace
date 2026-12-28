@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { auditScreen, installAccessibilityChecks } from '../scripts/check-accessibility.mjs';
+import { privateServices } from './route-harness.mjs';
 import { browserService } from './browser-harness.mjs';
 test('the release browser can cancel, restart and return through an isolated HTTPS authorization service', async (t) => {
-  const { config, fields, browser, calls } = await browserService(t);
+  const { config, fields, browser, calls } = await browserService(t, await privateServices(t));
   for (const width of [375, 820, 1440]) {
     const page = await browser.newPage({
       ignoreHTTPSErrors: true,

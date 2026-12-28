@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LockKeyhole } from 'lucide-react';
+import { confirmSession } from '../access/session';
 import { api } from '../api';
 import Companion, { Frame } from '../access/Companion';
 import { HelpButton } from '../components/Sheet';
@@ -34,7 +35,8 @@ export default function PhoneScreen() {
             AbortSignal.timeout(8000),
           );
           if (ticket !== version.current) return;
-          if (!status.authenticated) return set({ state, page: 'connect' });
+          if (!(__HERSPACE_DEV__ ? status : confirmSession(status)).authenticated)
+            return set({ state, page: 'connect' });
         } catch {
           if (ticket === version.current) set({ state, page: 'connect' });
           return;
