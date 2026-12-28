@@ -5,7 +5,7 @@ import { safeLabel } from './documents.js';
 import { stamp } from '../connectors/assignment.js';
 import { requireSuccess, type SpritesConnectorClient } from '../connectors/gateway.js';
 import { HTTPError } from '../server/http.js';
-import { excludedBox } from '../storage/history.js';
+import { excludedBox, unconfirmedBoxBytes, unconfirmedBoxName } from '../storage/history.js';
 
 const id = z.string().regex(/^[1-9]\d{0,31}$/);
 const item = z.object({ id: z.string(), type: z.string(), name: z.string().min(1) });
@@ -277,21 +277,38 @@ export class BoxSpace {
     this.check(selected);
     return { selected, destination };
   }
-  async list(role: Topic, snapshot: Location) {
+  private removed(file: VerifiedFile) {
+    const { account } = this.identity();
+    return (
+      excludedBox(this.db, 'owner', unconfirmedBoxBytes(account, file.sha1, file.size)) ||
+      excludedBox(this.db, 'owner', unconfirmedBoxName(account, file.name))
+    );
+  }
+  async list(role: Topic, snapshot: Location, reserved: readonly string[] = []) {
     const { destination } = await this.verify(role, snapshot);
     const { account } = this.identity();
     const files: VerifiedFile[] = [];
     const unavailable: string[] = [];
     for await (const { row, raw } of this.entries(destination, true)) {
+      const match = reserved.some(
+        (name) => row.name.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase(),
+      );
       if (
         row.type !== 'file' ||
         !id.safeParse(row.id).success ||
         excludedBox(this.db, 'owner', row.id)
-      )
+      ) {
+        if (match) throw changed();
         continue;
+      }
       const f = file.safeParse(raw);
       if (!f.success || f.data.owned_by.id !== account || f.data.parent.id !== destination) {
+        if (match) throw changed();
         unavailable.push(row.id);
+        continue;
+      }
+      if (this.removed(f.data)) {
+        if (match) throw changed();
         continue;
       }
       files.push(f.data);
@@ -315,7 +332,8 @@ export class BoxSpace {
       result.data.owned_by.id !== this.identity().account ||
       result.data.parent.id !== destination ||
       result.data.id !== fileId ||
-      excludedBox(this.db, 'owner', fileId)
+      excludedBox(this.db, 'owner', fileId) ||
+      this.removed(result.data)
     )
       throw wrong();
     return result.data;

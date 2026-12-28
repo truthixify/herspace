@@ -21,6 +21,7 @@ const command = z.discriminatedUnion('action', [
   }),
 ]);
 const clearTables = [
+  'box_brief_parts',
   'brief_previews',
   'brief_selections',
   'appointments',

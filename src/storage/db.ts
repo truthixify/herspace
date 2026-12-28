@@ -286,6 +286,16 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
         digest TEXT NOT NULL,previewed_at TEXT NOT NULL,PRIMARY KEY(profile_id,source_id),
         FOREIGN KEY(profile_id,source_id) REFERENCES brief_files(profile_id,source_id) ON DELETE CASCADE
       ) STRICT;`);
+      if (version < 21)
+        db.exec(`CREATE TABLE box_brief_parts(
+          profile_id TEXT NOT NULL, source_id TEXT NOT NULL, part TEXT NOT NULL CHECK(part IN ('pdf','markdown')),
+          account TEXT NOT NULL, folder TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0),
+          file_id TEXT, version TEXT, sent_at TEXT, transfer_sha1 TEXT, verified_at TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+          CHECK(verified_at IS NULL OR (file_id IS NOT NULL AND version IS NOT NULL)),
+          PRIMARY KEY(profile_id,source_id,part),
+          FOREIGN KEY(profile_id,source_id) REFERENCES brief_files(profile_id,source_id) ON DELETE CASCADE
+        ) STRICT;
+        CREATE UNIQUE INDEX unique_box_brief_file ON box_brief_parts(profile_id,account,file_id) WHERE file_id IS NOT NULL;`);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

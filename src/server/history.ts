@@ -21,6 +21,8 @@ import {
   retireRevision,
   sourceSchema,
   excludeBox,
+  unconfirmedBoxBytes,
+  unconfirmedBoxName,
   type Source,
 } from '../storage/history.js';
 import { schemas, type Store, type DailyLog } from '../storage/repositories.js';
@@ -376,6 +378,28 @@ export function removeSource(scope: RemovalScope, source: Source) {
         );
       if (!record.box_file_id.startsWith('local-')) excludeBox(db, profile.id, record.box_file_id);
       if (brief?.markdown_id) excludeBox(db, profile.id, String(brief.markdown_id));
+      if (brief) {
+        const unknown = db
+          .prepare(
+            'SELECT account,part,bytes,transfer_sha1 FROM box_brief_parts WHERE profile_id=? AND source_id=? AND sent_at IS NOT NULL AND file_id IS NULL',
+          )
+          .all(profile.id, id);
+        for (const entry of unknown) {
+          const name =
+            entry.part === 'pdf' ? record.filename : record.filename.replace(/\.pdf$/, '.md');
+          excludeBox(db, profile.id, unconfirmedBoxName(String(entry.account), name));
+          if (entry.transfer_sha1)
+            excludeBox(
+              db,
+              profile.id,
+              unconfirmedBoxBytes(
+                String(entry.account),
+                String(entry.transfer_sha1),
+                Number(entry.bytes),
+              ),
+            );
+        }
+      }
       store.records.delete(id);
       break;
     }

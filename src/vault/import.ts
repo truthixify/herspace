@@ -411,12 +411,18 @@ export async function uploadVerified(
     const { destination } = await space.verify('records', where);
     check();
     try {
-      const reply = await box.uploadFile({
-        folderId: destination,
-        filename,
-        bytes,
-        contentType: parsed.origin.mime,
-      });
+      const reply = await box.uploadFile(
+        {
+          folderId: destination,
+          filename,
+          bytes,
+          contentType: parsed.origin.mime,
+        },
+        () => {
+          check();
+          space.check(where);
+        },
+      );
       if (reply.type !== 'file' || reply.name !== filename) throw changed();
       match = await space.inspect('records', where, reply.id);
     } catch (error) {

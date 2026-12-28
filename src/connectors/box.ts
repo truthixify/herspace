@@ -205,7 +205,7 @@ export class BoxVaultClient {
       await reader?.cancel().catch(() => undefined);
     }
   }
-  async uploadFile(input: Upload) {
+  async uploadFile(input: Upload, beforeSend?: () => void) {
     const error = new FileLimitError(
       'Box uploads cannot exceed 50 MiB including multipart headers.',
     );
@@ -232,6 +232,7 @@ export class BoxVaultClient {
         provider: 'box',
         method: 'POST',
         path: '/api/2.0/files/content',
+        beforeSend,
         body,
         headers: { 'content-type': encoded.headers.get('content-type')! },
         ...(globalThis.__HERSPACE_DEV__ ? { preview: () => this.local!.upload(input) } : {}),

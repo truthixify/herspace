@@ -1,3 +1,4 @@
+import { briefResponse } from './brief-library.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, watchFile, unwatchFile, existsSync } from 'node:fs';
 const path = process.env.HERSPACE_DB_PATH;
@@ -66,6 +67,10 @@ globalThis.fetch = async (input, options) => {
         watchFile(proceed, { interval: 20 }, check);
         check();
       });
+  }
+  if (rule.replies?.testPair) {
+    const output = await briefResponse(path, rule.replies.testPair, url, document, multipart);
+    if (output) return output;
   }
   if (reply?.bytes !== undefined)
     return new Response(Buffer.from(reply.bytes, 'base64'), {

@@ -259,7 +259,7 @@ export async function generateVisitBrief(
     ).run(profile.id, id, pdf);
     return local;
   });
-  if (box) return confirmBrief(store, box, profile.id, id);
+  if (globalThis.__HERSPACE_DEV__ && box) return confirmBrief(store, box, profile.id, id);
   return { record, markdown, pdf, destination: 'local' as const };
 }
 

@@ -68,6 +68,11 @@ export async function ownerHarness(t, assignment = {}) {
     await stop();
     rmSync(root, { recursive: true, force: true });
   });
+  const crash = async () => {
+    const done = once(child, 'exit');
+    assert.ok(child.kill('SIGKILL'));
+    assert.deepEqual(await done, [null, 'SIGKILL']);
+  };
   const start = async () => {
     child = spawn(process.execPath, [command], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const [out] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(5000) });
@@ -99,5 +104,18 @@ export async function ownerHarness(t, assignment = {}) {
     };
   };
   const call = (...args) => fetch(base + (args[0] ?? '/api/state'), request(...args));
-  return { base, principal, binding, env, access, schedule, run, stop, start, request, call };
+  return {
+    base,
+    principal,
+    binding,
+    env,
+    access,
+    schedule,
+    run,
+    stop,
+    start,
+    crash,
+    request,
+    call,
+  };
 }

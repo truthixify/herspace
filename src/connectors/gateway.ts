@@ -17,6 +17,7 @@ interface GatewayRequest {
   body?: RequestInit['body'];
   timeoutMs?: number;
   auditId?: string;
+  beforeSend?: () => void;
   preview?: PreviewConnectorMode;
 }
 
@@ -192,6 +193,7 @@ export class SpritesConnectorClient {
     );
     verify?.();
     this.consent?.authorize(provider);
+    input.beforeSend?.();
     const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000, input.auditId);
     const started = performance.now();
     let response: Response | undefined;

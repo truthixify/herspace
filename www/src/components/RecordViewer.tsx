@@ -1,3 +1,4 @@
+import type { Delivery } from '../../../src/vault/brief-delivery';
 import { useEffect, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { useApi, errorMessage, shortDate, type State } from '../api';
@@ -12,6 +13,7 @@ export type Brief = {
   markdown: string;
   pdfBase64: string;
   destination: string;
+  delivery?: Delivery;
 };
 export function Biomarkers({ record }: { record: VaultRecord }) {
   return (
@@ -42,7 +44,27 @@ export function BriefText({ text }: { text: string }) {
   );
 }
 
-type Detail = { text: string; pdfBase64?: string | null; destination?: string; outdated?: boolean };
+type Detail = {
+  delivery?: Delivery;
+  text: string;
+  pdfBase64?: string | null;
+  destination?: string;
+  outdated?: boolean;
+};
+function verifiedPair(delivery?: Delivery) {
+  const proofs = delivery?.proofs;
+  if (!proofs || proofs.length !== 2) return false;
+  const pdf = proofs.find((p) => p.part === 'pdf'),
+    markdown = proofs.find((p) => p.part === 'markdown');
+  return !!(
+    pdf &&
+    markdown &&
+    pdf.file_id !== markdown.file_id &&
+    pdf.account === markdown.account &&
+    pdf.folder === markdown.folder &&
+    proofs.every((p) => p.verified_at && p.file_id && p.version)
+  );
+}
 export function RecordViewer({
   record,
   brief,
@@ -60,23 +82,41 @@ export function RecordViewer({
   const [source, read] = useState<Source>();
   const [document, store] = useState<Detail | undefined>(
     brief
-      ? { text: brief.markdown, pdfBase64: brief.pdfBase64, destination: brief.destination }
+      ? {
+          text: brief.markdown,
+          pdfBase64: brief.pdfBase64,
+          destination: brief.destination,
+          delivery: brief.delivery,
+        }
       : undefined,
   );
-  const [error, report] = useState('');
+  const [readingError, report] = useState('');
+  const [deliveryError, warn] = useState('');
   const [version, load] = useState(0);
   const [sending, send] = useState(false);
   const [approve, ask] = useState(false);
   const isBrief = record.record_kind === 'visit_brief';
   const enabled = data.consents.some((choice) => choice.purpose === 'box' && choice.enabled);
   const preview = __HERSPACE_DEV__ && data.mode === 'preview';
-  const outdated = record.outdated || document?.outdated;
+  const outdated = Boolean(record.outdated || document?.outdated);
   const destination = document?.destination ?? record.destination;
-  const delivered = destination === 'box';
+  const delivery = document?.delivery;
+  const target = delivery?.offer;
+  const delivered = destination === 'box' && (__HERSPACE_DEV__ || verifiedPair(delivery));
+  const error = readingError || (!delivered && enabled && !outdated ? deliveryError : '');
+  const verified = delivery?.proofs.filter((p) => p.verified_at).length ?? 0;
   const uncertain =
     destination === 'partial' || destination === 'failed' || destination === 'sending';
   useEffect(() => {
-    if (brief && !version) return;
+    if (
+      brief &&
+      !version &&
+      (__HERSPACE_DEV__ ||
+        (record.destination === brief.destination &&
+          !record.outdated &&
+          (!enabled || brief.delivery?.offer)))
+    )
+      return;
     let active = true;
     report('');
     store(undefined);
@@ -98,20 +138,73 @@ export function RecordViewer({
     return () => {
       active = false;
     };
-  }, [record.id, record.sourceVersion, record.boxSource?.superseded, isBrief, brief, version, api]);
+  }, [
+    record.id,
+    record.sourceVersion,
+    record.boxSource?.superseded,
+    isBrief,
+    brief,
+    version,
+    api,
+    __HERSPACE_DEV__ ? undefined : record.destination,
+    record.outdated,
+    enabled,
+  ]);
+  useEffect(() => {
+    ask(false);
+  }, [record.id, target?.approval, enabled, outdated]);
+  useEffect(() => warn(''), [record.id, enabled, delivered, outdated, version]);
   async function deliver() {
-    if (!enabled || !approve || sending || outdated) return;
+    if (!enabled || !approve || sending || outdated || (!__HERSPACE_DEV__ && !target)) return;
     report('');
+    warn('');
     send(true);
     try {
-      const sent = await api<Brief>('vault/visit-brief', { saveToBox: true, previewId: record.id });
-      store({ text: sent.markdown, pdfBase64: sent.pdfBase64, destination: sent.destination });
+      const sent = await api<Brief>(
+        'vault/visit-brief',
+        { saveToBox: true, previewId: record.id },
+        'POST',
+        target ? { 'If-Match': '"' + target.approval + '"' } : {},
+      );
+      if (
+        !__HERSPACE_DEV__ &&
+        (sent.destination !== 'box' ||
+          sent.record.id !== record.id ||
+          sent.pdfBase64 !== document?.pdfBase64 ||
+          sent.markdown !== document?.text ||
+          !sent.delivery ||
+          !verifiedPair(sent.delivery) ||
+          !sent.delivery.proofs.every(
+            (p) =>
+              p.verified_at &&
+              p.file_id &&
+              p.version &&
+              p.account === target?.account &&
+              p.folder === target.folder &&
+              target.files.some(
+                (f) => f.part === p.part && f.sha256 === p.sha256 && f.bytes === p.bytes,
+              ),
+          ))
+      )
+        throw new Error('We could not verify the saved versions.');
+      store({
+        text: sent.markdown,
+        pdfBase64: sent.pdfBase64,
+        destination: sent.destination,
+        delivery: sent.delivery,
+      });
     } catch (e) {
-      report(
+      if (!__HERSPACE_DEV__) {
+        const check = await api<Detail>(
+          'vault/records?id=' + encodeURIComponent(record.id) + '&includePdf=1',
+        ).catch(() => undefined);
+        store(check);
+      }
+      warn(
         errorMessage(e) + ' Verify both files in Box. A retry checks the folder before continuing.',
       );
     } finally {
-      await refresh();
+      await refresh().catch((e) => report(errorMessage(e)));
       send(false);
       ask(false);
     }
@@ -146,12 +239,44 @@ export function RecordViewer({
                   ? preview
                     ? 'Preview saved locally. Box upload simulated.'
                     : 'PDF and Markdown saved in Box.'
-                  : uncertain
-                    ? 'The pair is unconfirmed. Check for both files in Box.'
+                  : uncertain || destination === 'box'
+                    ? destination === 'sending'
+                      ? 'Comparing the files in Box…'
+                      : verified === 1
+                        ? 'Only one file has been verified. Check both copies before continuing.'
+                        : 'The pair is unconfirmed. Check for both files in Box.'
                     : 'Private preview saved here. Nothing sent to Box.'}
                 {(delivered || uncertain) && <span>/HerSpace/VisitBriefs/</span>}
               </p>
             </div>
+            {!__HERSPACE_DEV__ && delivery && delivery.proofs.length > 0 && (
+              <details className="box-source">
+                <summary>Delivery details</summary>
+                {delivery.proofs.map((p) => (
+                  <div className="flow" key={p.part}>
+                    <h3>
+                      {p.part === 'pdf' ? 'PDF' : 'Markdown'} ·{' '}
+                      {p.verified_at ? 'Last verified' : p.sent_at ? 'Unconfirmed' : 'Not sent'}
+                    </h3>
+                    <p>
+                      Box account {p.account} · Folder {p.folder}
+                    </p>
+                    {p.file_id && (
+                      <p>
+                        File {p.file_id}
+                        {p.version ? ' · Version ' + p.version : ''}
+                      </p>
+                    )}
+                    {p.verified_at && (
+                      <p>
+                        {new Date(p.verified_at).toLocaleString()} · {p.bytes.toLocaleString()}{' '}
+                        bytes
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </details>
+            )}
             {outdated && (
               <p className="access-note">
                 This brief is out of date. Prepare a new one in Vault before sharing.
@@ -194,28 +319,63 @@ export function RecordViewer({
               !outdated &&
               document.pdfBase64 &&
               (enabled ? (
-                <div className="form-stack">
-                  <h3>Save a copy in Box</h3>
-                  <p>
-                    Check the preview above. Both files include sensitive health details and stay in
-                    Box until you remove them. {preview ? 'This delivery is simulated.' : ''}
-                  </p>
-                  {approve ? (
-                    <>
-                      <p>Save this PDF and Markdown pair to /HerSpace/VisitBriefs/?</p>
-                      <button className="primary" disabled={sending} onClick={deliver}>
-                        {sending ? 'Checking files…' : 'Confirm Box delivery'}
-                      </button>
-                      <button className="text-btn" disabled={sending} onClick={() => ask(false)}>
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button className="secondary" onClick={() => ask(true)}>
-                      {uncertain || error ? 'Check and retry Box delivery' : 'Save to Box'}
+                !__HERSPACE_DEV__ && (!target || destination === 'sending') ? (
+                  <div className="flow">
+                    <p>
+                      {destination === 'sending'
+                        ? 'Wait for this check to finish.'
+                        : delivery?.changed
+                          ? 'Select the original account and folder to retry.'
+                          : 'Check your private VisitBriefs folder in Vault before sending.'}
+                    </p>
+                    <button
+                      className="secondary"
+                      disabled={sending}
+                      onClick={() => load((n) => n + 1)}
+                    >
+                      Recheck delivery status
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="form-stack">
+                    <h3>Save a copy in Box</h3>
+                    <p>
+                      Check the preview above. Both files include sensitive health details and stay
+                      in Box until you remove them. {preview ? 'This delivery is simulated.' : ''}
+                    </p>
+                    {target && (
+                      <div className="box-source">
+                        <p>
+                          Box account {target.account} · Folder {target.folder}
+                        </p>
+                        {target.files.map((file) => (
+                          <p key={file.part}>
+                            {file.filename} · {file.bytes.toLocaleString()} bytes
+                          </p>
+                        ))}
+                        <p>
+                          HerSpace checks existing files and sends only missing copies. It won’t
+                          replace a changed file.
+                        </p>
+                      </div>
+                    )}
+                    {approve ? (
+                      <>
+                        <p>Save this PDF and Markdown pair to /HerSpace/VisitBriefs/?</p>
+                        <button className="primary" disabled={sending} onClick={deliver}>
+                          {sending ? 'Checking files…' : 'Confirm Box delivery'}
+                        </button>
+                        <button className="text-btn" disabled={sending} onClick={() => ask(false)}>
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button className="secondary" onClick={() => ask(true)}>
+                        {uncertain || error ? 'Check and retry Box delivery' : 'Save to Box'}
+                      </button>
+                    )}
+                  </div>
+                )
               ) : (
                 <p>Box sharing is off. You can keep your brief here or download the PDF.</p>
               ))}

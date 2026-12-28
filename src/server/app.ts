@@ -49,6 +49,8 @@ import {
   reviewSharing,
   verifyFixture,
 } from '../vault/review.js';
+import { savePair } from '../vault/box-pair.js';
+import { deliveryStatus } from '../vault/brief-delivery.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
 import { reliefSession } from './care.js';
 import { changeProfile, saveLog, savePeriod, acknowledge } from './actions.js';
@@ -102,7 +104,11 @@ export function createApp(options: Options) {
     throw new Error('A dedicated owner environment is required.');
   const runtime = createRuntime(options);
   // An interrupted transfer must reconcile the existing files before sending either half again.
-  db.prepare("UPDATE brief_files SET destination='failed' WHERE destination='sending'").run();
+  db.prepare(
+    `UPDATE brief_files SET destination=CASE WHEN markdown_id IS NOT NULL OR EXISTS(
+    SELECT 1 FROM box_brief_parts p WHERE p.profile_id=brief_files.profile_id AND p.source_id=brief_files.source_id AND p.file_id IS NOT NULL
+  ) THEN 'partial' ELSE 'failed' END WHERE destination='sending'`,
+  ).run();
   db.prepare("UPDATE audit_events SET status='unknown' WHERE status='sending'").run();
   const { events, access, store, demo, clock, consent } = runtime;
   const streams = new Set<ServerResponse>();
@@ -708,6 +714,9 @@ export function createApp(options: Options) {
                 file?.pdf instanceof Uint8Array ? Buffer.from(file.pdf).toString('base64') : null,
               destination: file?.destination ?? null,
               outdated: !!file?.outdated,
+              delivery: globalThis.__HERSPACE_DEV__
+                ? undefined
+                : deliveryStatus(db, record, consent.allows('box') ? box.space : undefined),
             });
           }
           const { revision, sourceVersion, reviewStatus, decisions, reviewedAt, provenance } =
@@ -878,7 +887,19 @@ export function createApp(options: Options) {
         const { record, markdown, pdf, destination } =
           prepared ??
           (previewId
-            ? await confirmBrief(store, box, id, previewId)
+            ? globalThis.__HERSPACE_DEV__
+              ? await confirmBrief(store, box, id, previewId)
+              : await savePair(
+                  store,
+                  box,
+                  previewId,
+                  req.headers['if-match'],
+                  () => {
+                    authority?.check();
+                    consent.require('box');
+                  },
+                  () => events.emit({ type: 'history_changed', profileId: id }),
+                )
             : await generateVisitBrief(
                 store,
                 saveToBox ? box : undefined,
@@ -902,6 +923,9 @@ export function createApp(options: Options) {
         }
         return sendJson(res, {
           record: { ...record, ...recordView(store, record) },
+          delivery: globalThis.__HERSPACE_DEV__
+            ? undefined
+            : deliveryStatus(db, record, consent.allows('box') ? box.space : undefined),
           markdown,
           destination,
           pdfBase64: pdf.toString('base64'),

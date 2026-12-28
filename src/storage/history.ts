@@ -101,6 +101,12 @@ export function findSource(db: DatabaseSync, profileId: string, id: string) {
     .get(profileId, id);
   return row ? sourceSchema.parse(row) : null;
 }
+export function unconfirmedBoxName(account: string, name: string) {
+  return 'pending-name:' + account + ':' + name.normalize('NFC').toLowerCase();
+}
+export function unconfirmedBoxBytes(account: string, sha1: string, size: number) {
+  return 'pending-bytes:' + account + ':' + size + ':' + sha1.toLowerCase();
+}
 export function excludeBox(db: DatabaseSync, owner: string, fileId: string) {
   db.prepare('INSERT OR IGNORE INTO box_exclusions VALUES(?,?)').run(
     owner,
