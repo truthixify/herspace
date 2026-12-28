@@ -24,6 +24,10 @@ import { TodayScreen } from '../screens/TodayScreen';
 import { FriendScreen } from '../screens/FriendScreen';
 import { CareScreen } from '../screens/CareScreen';
 import { VaultScreen } from '../screens/VaultScreen';
+import { useSafetyNotice } from '../hooks/useSafetyNotice';
+import { readSetting, saveSetting } from '../storage';
+import { CheckIn } from './CheckIn';
+import { HelpButton } from './Sheet';
 import { Urgent } from './Urgent';
 import { InspectSpriteDrawer } from './InspectSpriteDrawer';
 import { Garden, Mark, Blossom, Sprig } from './Botanical';
@@ -38,7 +42,7 @@ export function AppShell() {
   const [data, setData] = useState<State>();
   const [tab, setTab] = useState<Tab>('Today');
   const [activity, setActivity] = useState<Activity>();
-  const [dark, setDark] = useState(() => localStorage.getItem('herspace-theme') === 'dark');
+  const [dark, setDark] = useState(() => readSetting('herspace-theme') === 'dark');
   const [inspecting, setInspecting] = useState(false);
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState(false);
@@ -61,21 +65,13 @@ export function AppShell() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  const [readAlerts, setReadAlerts] = useState(
-    () => new Set((sessionStorage.getItem('herspace-read') ?? '').split(' ').filter(Boolean)),
-  );
-  const report = data?.conversations.findLast((turn) => turn.safety_level === 'urgent');
-  const active = report && !readAlerts.has(report.id) ? report : undefined;
+  const { message: active, acknowledge, warn } = useSafetyNotice(data);
+  const [checking, setChecking] = useState(false);
+  const [draft, setDraft] = useState(false);
   const feed = useRealtimeEvents(data?.profile.id, refresh, !!active);
-  const acknowledge = () => {
-    if (!active) return;
-    const next = [...readAlerts, active.id].slice(-24);
-    sessionStorage.setItem('herspace-read', next.join(' '));
-    setReadAlerts(new Set(next));
-  };
   const alert = active && (
     <div className="priority-care">
-      <Urgent message={active.reply_text} />
+      <Urgent message={active} />
       <button className="secondary" onClick={acknowledge}>
         I’ve read this alert
       </button>
@@ -95,7 +91,7 @@ export function AppShell() {
   useEffect(() => {
     const theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('herspace-theme', theme);
+    saveSetting('herspace-theme', theme);
     for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
       meta.setAttribute(
         'content',
@@ -105,7 +101,7 @@ export function AppShell() {
   useEffect(() => {
     document.title = 'HerSpace · ' + tab;
     content.current?.scrollTo({ top: 0 });
-  }, [tab, data?.profile.id, active?.id]);
+  }, [tab, data?.profile.id, active]);
   const navigate = (next: Tab, selected?: Activity) => {
     setActivity(selected);
     setTab(next);
@@ -113,12 +109,14 @@ export function AppShell() {
   const care = (selected?: Activity) => navigate('Care', selected);
   async function choose(persona: string) {
     if (switching || persona === data?.profile.id) return;
+    if (draft && !window.confirm('Discard this unsaved check-in and change profile?')) return;
     setSwitching(true);
     try {
       const next = await api<State>('demo/load-persona', { persona });
       ++sequence.current;
       setData(next);
       setError('');
+      setDraft(false);
       navigate('Today');
     } catch (e) {
       setError(errorMessage(e));
@@ -146,6 +144,7 @@ export function AppShell() {
               HerSpace
             </span>
             <div className="flex items-center">
+              <HelpButton />
               {data && 'Notification' in window && (
                 <button
                   className="icon-btn"
@@ -178,7 +177,9 @@ export function AppShell() {
             </div>
           </header>
           <main className="content" ref={content} aria-label={tab}>
-            {notice}
+            {!data && <HelpButton label />}
+            {active && tab === 'Vault' && <div className="screen">{alert}</div>}
+            {!active && notice}
             {!data && !error && (
               <div className="skeleton" role="status">
                 <span className="sr-only">Loading your space</span>
@@ -194,6 +195,8 @@ export function AppShell() {
                     data={data}
                     refresh={refresh}
                     alert={alert}
+                    checkIn={() => setChecking(true)}
+                    draft={draft}
                     talk={() => navigate('Friend')}
                     care={care}
                     vault={() => navigate('Vault')}
@@ -205,8 +208,9 @@ export function AppShell() {
                     data={data}
                     refresh={refresh}
                     care={care}
-                    activeAlert={active?.id}
-                    acknowledge={acknowledge}
+                    alert={alert}
+                    warn={warn}
+                    checkIn={() => setChecking(true)}
                   />
                 )}
                 {tab === 'Care' && alert && (
@@ -233,9 +237,22 @@ export function AppShell() {
                 )}
               </>
             )}
+            {active && notice}
+            {data && (
+              <CheckIn
+                key={data.profile.id}
+                open={checking}
+                data={data}
+                refresh={refresh}
+                warning={active}
+                warn={warn}
+                changed={setDraft}
+                close={() => setChecking(false)}
+              />
+            )}
           </main>
           <div aria-live="polite" aria-atomic="true" className="toast-region">
-            {(feed.message || feed.reminder) && (
+            {!active && (feed.message || feed.reminder) && (
               <motion.div
                 className="toast"
                 initial={reduced ? false : { y: -8, opacity: 0 }}

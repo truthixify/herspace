@@ -1,6 +1,8 @@
-import { useLayoutEffect, useId, useRef, type ReactNode } from 'react';
+import { urgentHelp } from '../../../src/domain/safety-rules';
+import { Urgent } from './Urgent';
+import { useState, useLayoutEffect, useId, useRef, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, LifeBuoy } from 'lucide-react';
 import { useCalmMotion } from '../motion';
 
 export function Sheet({
@@ -8,11 +10,13 @@ export function Sheet({
   children,
   onClose,
   technical = false,
+  help = true,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   technical?: boolean;
+  help?: boolean;
 }) {
   const label = useId();
   const side = technical && window.matchMedia('(min-width:600px)').matches;
@@ -44,12 +48,53 @@ export function Sheet({
       >
         <header className="section-head">
           <h2 id={label}>{title}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            <X size={21} />
-          </button>
+          <div className="flex shrink-0">
+            {help && <HelpButton />}
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+              <X size={21} />
+            </button>
+          </div>
         </header>
         {children}
       </motion.section>
     </dialog>
+  );
+}
+
+export function HelpButton({ label = false }: { label?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className={label ? 'text-btn' : 'icon-btn'}
+        aria-label="Get urgent help"
+        title="Get urgent help"
+        onClick={() => setOpen(true)}
+      >
+        <LifeBuoy size={20} />
+        {label && 'Get urgent help'}
+      </button>
+      {open && <HelpDialog close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function HelpDialog({ close }: { close: () => void }) {
+  return (
+    <Sheet title="Get urgent help" onClose={close} help={false}>
+      <div className="form-stack">
+        <Urgent message={urgentHelp} />
+        <p>
+          If your baby’s movements have changed, you’re bleeding during pregnancy or you’re leaking
+          fluid, call your maternity team now. Don’t wait for a check-in or a reply.
+        </p>
+        <p>
+          If you might hurt yourself or someone else, call local emergency services now. Stay with
+          someone you trust if you can.
+        </p>
+        <p>HerSpace can’t monitor emergencies or call for you.</p>
+      </div>
+    </Sheet>
   );
 }

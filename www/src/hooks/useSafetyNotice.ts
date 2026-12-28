@@ -1,0 +1,43 @@
+import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { urgentHelp } from '../../../src/domain/safety-rules';
+import type { State, Safety } from '../api';
+import { readSetting, saveSetting } from '../storage';
+
+type Notice = { local?: string; read?: string };
+const key = (scope: string) => 'herspace-notice-' + scope;
+
+function restore(scope: string): Notice {
+  const item = readSetting(key(scope), true);
+  if (!item) return {};
+  const [open, read] = item.split(' ');
+  return { local: open === '1' ? urgentHelp : undefined, read };
+}
+
+export function useSafetyNotice(data?: State) {
+  const scope = data?.profile.id;
+  const [notices, setNotices] = useState<Record<string, Notice>>({});
+  const notice = scope ? (notices[scope] ?? restore(scope)) : {};
+  const report = data?.conversations.findLast((entry) => entry.safety_level === 'urgent');
+  const unread = report && report.id !== notice.read ? report : undefined;
+  const message =
+    notice.local && notice.local !== urgentHelp
+      ? notice.local
+      : (unread?.reply_text ?? notice.local);
+  useEffect(() => {
+    if (!scope) return;
+    // Persist only an open bit and the opaque ID of the last acknowledged report.
+    saveSetting(key(scope), (message ? '1 ' : '0 ') + (notice.read ?? ''), true);
+  }, [scope, message, notice.read]);
+
+  function warn(safety: Safety) {
+    if (!scope || safety.level !== 'urgent') return;
+    const local = safety.bannerBody || urgentHelp;
+    flushSync(() => setNotices((previous) => ({ ...previous, [scope]: { ...notice, local } })));
+  }
+  function acknowledge() {
+    if (!scope) return;
+    setNotices((previous) => ({ ...previous, [scope]: { read: report?.id } }));
+  }
+  return { message, acknowledge, warn };
+}

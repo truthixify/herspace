@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import { api, errorMessage, type State, type Safety } from '../api';
 import { Sheet } from './Sheet';
@@ -35,6 +36,7 @@ export function PainScale({
       </span>
       <input
         type="range"
+        name="pain"
         min="0"
         max="10"
         aria-label={label}
@@ -49,82 +51,170 @@ export function PainScale({
   );
 }
 
-export function CheckIn({
-  data,
-  close,
-  refresh,
-}: {
+interface Props {
   data: State;
   close: () => void;
   refresh: () => Promise<void>;
-}) {
+  warn: (safety: Safety) => void;
+  warning?: string;
+  open: boolean;
+  changed: (unsaved: boolean) => void;
+}
+
+function fields(element: HTMLFormElement) {
+  const form = new FormData(element);
+  const number = (key: string) => (form.get(key) ? Number(form.get(key)) : null);
+  return {
+    pain_level: number('pain') ?? 0,
+    mood: form.get('mood')?.toString() ?? null,
+    symptoms: form.getAll('symptoms').map(String),
+    energy_level: number('energy'),
+    sleep_hours: number('sleep'),
+    hydration_glasses: number('water'),
+    free_text: form.get('notes')?.toString() ?? '',
+    currentOrRecentPregnancy: form.has('recent'),
+  };
+}
+
+export function CheckIn({ data, close, refresh, warn, warning, open, changed }: Props) {
+  const draft = useRef<ReturnType<typeof fields> | undefined>(undefined);
   const [pain, setPain] = useState(data.todayLog?.pain_level ?? 0);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Safety>();
   const [error, setError] = useState('');
-  const pregnancy = !!data.pregnancy;
+  const pregnancy = data.profile.mode === 'pregnancy';
+  const [recent, setRecent] = useState(false);
+  const assess = (entry: ReturnType<typeof fields>, submit = false) =>
+    evaluateClinicalSafety({
+      mode: data.profile.mode,
+      symptoms: entry.symptoms,
+      painLevel: entry.pain_level,
+      text: submit ? entry.free_text : undefined,
+      currentOrRecentPregnancy: entry.currentOrRecentPregnancy,
+    });
+  function update(event: FormEvent<HTMLFormElement>) {
+    const entry = fields(event.currentTarget);
+    draft.current = entry;
+    changed(true);
+    setRecent(entry.currentOrRecentPregnancy);
+    if (
+      event.target instanceof HTMLInputElement &&
+      ['pain', 'symptoms', 'recent'].includes(event.target.name)
+    ) {
+      warn(assess(entry));
+    }
+  }
+  function exit() {
+    if (pending) return;
+    if (result) {
+      setResult(undefined);
+      setRecent(false);
+      setPain(data.todayLog?.pain_level ?? 0);
+    }
+    close();
+  }
+  const warningRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open && warning) warningRef.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
+  }, [open, warning, result, error]);
+  if (!open) return null;
+  const saved = draft.current;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const number = (key: string) => (form.get(key) ? Number(form.get(key)) : null);
+    if (pending) return;
+    const entry = fields(event.currentTarget);
+    const local = assess(entry, true);
+    warn(local);
+    draft.current = entry;
+    changed(true);
     setError('');
     setPending(true);
     try {
       const { safety } = await api<{ safety: Safety }>('logs', {
-        pain_level: pain,
-        mood: form.get('mood'),
-        symptoms: form.getAll('symptoms'),
-        energy_level: number('energy'),
-        sleep_hours: number('sleep'),
-        hydration_glasses: number('water'),
-        free_text: form.get('notes'),
+        ...entry,
+        minimumLevel: local.level,
       });
-      setResult(safety);
+      const confirmed = higherSafety(local, safety);
+      warn(confirmed);
+      setResult(confirmed);
+      draft.current = undefined;
+      changed(false);
       await refresh();
     } catch (error) {
-      setError(errorMessage(error));
+      setError('Check-in unsaved. ' + errorMessage(error));
     } finally {
       setPending(false);
     }
   }
   return (
-    <Sheet title="Quick check-in" onClose={close}>
+    <Sheet title="Quick check-in" onClose={exit}>
+      {warning && (
+        <div className="check-warning" ref={warningRef}>
+          <Urgent message={warning} />
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
       {result ? (
         <div className="form-stack">
-          {result.level === 'urgent' ? (
-            <Urgent message={result.bannerBody!} />
-          ) : (
-            <p role="status">Your check-in is saved. {result.actionAdvice.join(' ')}</p>
-          )}
-          <button className="primary" onClick={close}>
+          <p role="status">
+            Your check-in is saved. {result.level !== 'urgent' && result.actionAdvice.join(' ')}
+          </p>
+          <button className="primary" onClick={exit}>
             Done
           </button>
         </div>
       ) : (
-        <form onSubmit={save} className="form-stack">
-          <fieldset>
-            <legend>How are you feeling?</legend>
-            <div className="chips">
-              {moods.map((m) => (
-                <label key={m}>
-                  <input
-                    className="sr-only"
-                    type="radio"
-                    name="mood"
-                    value={m.toLowerCase()}
-                    defaultChecked={data.todayLog?.mood === m.toLowerCase()}
-                  />
-                  <span>{m}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <PainScale value={pain} onChange={setPain} label="Pain right now" />
-          <fieldset>
-            <legend>What are you noticing?</legend>
-            <div className="chips">
-              {[...options, ...(pregnancy ? ['Spotting', 'Reduced fetal movement'] : [])].map(
-                (s) => {
+        <form onSubmit={save} onChange={update} className="form-stack" autoComplete="off">
+          <fieldset disabled={pending} className="form-stack">
+            <fieldset>
+              <legend>How are you feeling?</legend>
+              <div className="chips">
+                {moods.map((m) => (
+                  <label key={m}>
+                    <input
+                      className="sr-only"
+                      type="radio"
+                      name="mood"
+                      value={m.toLowerCase()}
+                      defaultChecked={
+                        (saved ? saved.mood : data.todayLog?.mood) === m.toLowerCase()
+                      }
+                    />
+                    <span>{m}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <PainScale value={pain} onChange={setPain} label="Pain right now" />
+            {!pregnancy && (
+              <label className="recent-check">
+                <input name="recent" type="checkbox" defaultChecked={recent} /> I’m pregnant or have
+                been pregnant in the past year
+              </label>
+            )}
+            <fieldset>
+              <legend>What are you noticing?</legend>
+              <div className="chips">
+                {[
+                  ...options,
+                  'Chest pain',
+                  'Severe abdominal pain',
+                  'Heavy bleeding',
+                  ...(pregnancy || recent
+                    ? [
+                        'Spotting',
+                        'Reduced fetal movement',
+                        'Fluid leakage',
+                        'Vision changes',
+                        'Severe headache',
+                        'High fever',
+                      ]
+                    : []),
+                ].map((s) => {
                   const value = s.toLowerCase().replaceAll(' ', '_');
                   return (
                     <label key={s}>
@@ -133,57 +223,68 @@ export function CheckIn({
                         type="checkbox"
                         name="symptoms"
                         value={value}
-                        defaultChecked={data.todayLog?.symptoms_json.includes(value)}
+                        defaultChecked={
+                          saved
+                            ? saved.symptoms.includes(value)
+                            : data.todayLog?.symptoms_json.includes(value) &&
+                              evaluateClinicalSafety({ mode: data.profile.mode, symptoms: [value] })
+                                .level !== 'urgent'
+                        }
                       />
                       <span>{s}</span>
                     </label>
                   );
-                },
-              )}
+                })}
+              </div>
+            </fieldset>
+            <div className="grid grid-cols-3 gap-3">
+              <label>
+                Energy
+                <select
+                  name="energy"
+                  defaultValue={(saved ? saved.energy_level : data.todayLog?.energy_level) ?? ''}
+                >
+                  <option value="">1–5</option>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Sleep (h)
+                <input
+                  name="sleep"
+                  inputMode="decimal"
+                  pattern="[0-9]{1,2}([.][0-9]+)?"
+                  defaultValue={(saved ? saved.sleep_hours : data.todayLog?.sleep_hours) ?? ''}
+                />
+              </label>
+              <label>
+                Glasses
+                <input
+                  name="water"
+                  inputMode="numeric"
+                  pattern="[0-9]+"
+                  defaultValue={
+                    (saved ? saved.hydration_glasses : data.todayLog?.hydration_glasses) ?? ''
+                  }
+                />
+              </label>
             </div>
+            <label>
+              Notes
+              <textarea
+                name="notes"
+                defaultValue={saved?.free_text}
+                rows={2}
+                maxLength={4000}
+                placeholder="Anything else on your mind?"
+              />
+            </label>
           </fieldset>
-          <div className="grid grid-cols-3 gap-3">
-            <label>
-              Energy
-              <select name="energy" defaultValue={data.todayLog?.energy_level ?? ''}>
-                <option value="">1–5</option>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Sleep (h)
-              <input
-                name="sleep"
-                inputMode="decimal"
-                pattern="[0-9]{1,2}([.][0-9]+)?"
-                defaultValue={data.todayLog?.sleep_hours ?? ''}
-              />
-            </label>
-            <label>
-              Glasses
-              <input
-                name="water"
-                inputMode="numeric"
-                pattern="[0-9]+"
-                defaultValue={data.todayLog?.hydration_glasses ?? ''}
-              />
-            </label>
-          </div>
-          <label>
-            Notes
-            <textarea
-              name="notes"
-              rows={2}
-              maxLength={4000}
-              placeholder="Anything else on your mind?"
-            />
-          </label>
-          {error && <p role="alert">{error}</p>}
           <button className="primary" disabled={pending} aria-busy={pending}>
             <Check size={19} />
-            {pending ? 'Saving…' : 'Save check-in'}
+            {pending ? 'Saving…' : error ? 'Retry save' : 'Save check-in'}
           </button>
         </form>
       )}

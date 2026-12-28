@@ -4,7 +4,12 @@ import type { CompanionModel } from '../connectors/llm.js';
 import type { MemoryCitation, PineconeMemoryClient } from '../connectors/pinecone.js';
 import type { WorkOSAccess } from '../connectors/workos.js';
 import type { EventBus } from '../domain/events.js';
-import { evaluateClinicalSafety, sanitizeCompanionReply, type Safety } from '../domain/safety.js';
+import {
+  evaluateClinicalSafety,
+  higherSafety,
+  sanitizeCompanionReply,
+  type Safety,
+} from '../domain/safety.js';
 import { schedulePainCheck } from '../domain/scheduler.js';
 import type { Profile, Store } from '../storage/repositories.js';
 import { contextFor } from './context.js';
@@ -18,7 +23,9 @@ interface Services {
   memory: PineconeMemoryClient;
   access: WorkOSAccess;
 }
-type Input = { text: string } | { bytes: Uint8Array; mimeType: string; previewTranscript?: string };
+type Input =
+  | { text: string; minimumLevel?: Safety['level'] }
+  | { bytes: Uint8Array; mimeType: string; previewTranscript?: string };
 
 function symptomTags(text: string) {
   const tags: Record<string, RegExp> = {
@@ -56,16 +63,16 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const labs = /lab|test |blood|ferritin|hemoglobin|tsh|iron/i.test(transcript)
     ? recordCitations.flatMap((r) => r.biomarkers_json)
     : [];
-  const safety = evaluateClinicalSafety({
+  const initial = evaluateClinicalSafety({
+    minimumLevel: isVoice ? undefined : input.minimumLevel,
     mode: profile.mode,
     text: transcript,
     painLevel,
     biomarkers: labs,
   });
-  const urgent = safety.level === 'urgent';
-  if (urgent) alertUrgent(services, profile.id, safety, now);
+  const initialUrgent = initial.level === 'urgent';
   const memoryCitations: MemoryCitation[] = [];
-  if (!urgent) {
+  if (!initialUrgent) {
     const query = { profileId: profile.id, queryText: transcript };
     const matches = await memory.recallMemories(query).catch(() => []);
     const eligible = (m: MemoryCitation) =>
@@ -93,10 +100,20 @@ export async function companionTurn(services: Services, profile: Profile, input:
       kinds.add(entry.kind);
     }
   }
-  const response = urgent
-    ? { text: safety.bannerBody!, activities: [] }
-    : await model.reply({ context, text: transcript, memories: memoryCitations, safety });
-  const replyText = sanitizeCompanionReply(response.text, safety);
+  const response = initialUrgent
+    ? { text: initial.bannerBody!, activities: [] }
+    : await model.reply({ context, text: transcript, memories: memoryCitations, safety: initial });
+  const candidate = sanitizeCompanionReply(response.text, initial);
+  const safety = initialUrgent
+    ? initial
+    : higherSafety(initial, evaluateClinicalSafety({ mode: profile.mode, text: candidate }));
+  const urgent = safety.level === 'urgent';
+  if (urgent) {
+    alertUrgent(services, profile.id, safety, now);
+    memoryCitations.length = 0;
+  }
+  const activities = urgent ? [] : response.activities;
+  const replyText = safety === initial ? candidate : sanitizeCompanionReply(response.text, safety);
   const speech =
     profile.voice_enabled && !urgent
       ? await voice.synthesizeSpeech({ text: replyText }).catch(() => null)
@@ -114,7 +131,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     safety_level: safety.level,
     cited_memory_ids_json: memoryCitations.map((m) => m.id),
     cited_record_ids_json: visibleRecords.map((r) => r.id),
-    suggested_activities_json: response.activities.map((a) => a.id),
+    suggested_activities_json: activities.map((a) => a.id),
     created_at: now.toISOString(),
   });
   if (!urgent && painLevel >= 6) schedulePainCheck(store, profile.id, id, turn.created_at);
@@ -136,7 +153,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     audioType: speech?.contentType ?? null,
     safetyLevel: safety.level,
     safety,
-    suggestedActivities: response.activities,
+    suggestedActivities: activities,
     memoryCitations,
     recordCitations: visibleRecords,
     memorySynced,

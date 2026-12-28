@@ -3,13 +3,15 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterEach, beforeEach, it, expect, describe } from 'vitest';
+import { CompanionModel } from '../src/connectors/llm.js';
+import { vi, afterEach, beforeEach, it, expect, describe } from 'vitest';
 import { z } from 'zod';
 import { openDatabase } from '../src/storage/db.js';
 import { repositories, schemas } from '../src/storage/repositories.js';
 import { loadConfig } from '../src/config.js';
 import { createApp } from '../src/server/app.js';
 import { sampleRecordPdf } from '../src/vault/pdf.js';
+import { evaluateClinicalSafety } from '../src/domain/safety-rules.js';
 import { now } from './fixtures.js';
 
 let db: ReturnType<typeof openDatabase>, app: ReturnType<typeof createApp>;
@@ -89,6 +91,75 @@ const turn = z.object({
 });
 
 describe('HTTP service', () => {
+  it('uses the device rules before provider work and accepts only upward severity changes', async () => {
+    await state();
+    const store = repositories(db);
+    const before = store.traces.list().length;
+    for (const text of [
+      'Recent birth? I gave birth two weeks ago. I have vision changes',
+      'Severe headache postpartum',
+      'I might kill myself',
+      'I am pregnant and spotting',
+      'I am soaking through pads',
+    ]) {
+      const expected = evaluateClinicalSafety({ mode: 'cycle', text });
+      expect(expected.level, text).toBe('urgent');
+      expect(await request('companion/chat', { text, minimumLevel: 'normal' })).toMatchObject({
+        safety: expected,
+        audioBase64: null,
+        suggestedActivities: [],
+        memoryCitations: [],
+        memorySynced: false,
+      });
+    }
+    expect(
+      await request('companion/chat', { text: 'I have a new concern', minimumLevel: 'urgent' }),
+    ).toMatchObject({ safetyLevel: 'urgent', audioBase64: null });
+    const result = await request('logs', {
+      currentOrRecentPregnancy: true,
+      symptoms: ['vision_changes'],
+      pain_level: 7,
+    });
+    expect(result).toMatchObject({ safetyLevel: 'urgent', memorySynced: false });
+    expect(store.traces.list()).toHaveLength(before);
+    await request('cron/tick', {});
+    expect(store.reminders.list({ profile_id: 'amara', kind: 'relief_checkin' })).toEqual([]);
+    const voice = new FormData();
+    voice.set('audio', new Blob(['voice'], { type: 'audio/webm' }), 'speech.webm');
+    voice.set('previewTranscript', 'I am pregnant and my baby is moving less');
+    const count = store.traces.list().length;
+    expect(await request('companion/voice', voice)).toMatchObject({
+      safetyLevel: 'urgent',
+      audioBase64: null,
+      memorySynced: false,
+    });
+    expect(store.traces.list()).toHaveLength(count + 1);
+    expect(store.traces.list()[0]?.gateway_path).toContain('/listen');
+  });
+
+  it('checks a final reply before synthesis, memory storage or displaying activities', async () => {
+    await state();
+    const spy = vi
+      .spyOn(CompanionModel.prototype, 'reply')
+      .mockResolvedValueOnce({ text: 'I have sudden severe abdominal pain', activities: [] });
+    const calls = repositories(db).traces.list({ provider: 'deepgram' }).length;
+    try {
+      expect(await request('companion/chat', { text: 'Can we write a note?' })).toMatchObject({
+        safetyLevel: 'urgent',
+        audioBase64: null,
+        memorySynced: false,
+        memoryCitations: [],
+        recordCitations: [],
+        suggestedActivities: [],
+        replyText: expect.stringContaining('emergency services'),
+      });
+      expect(spy).toHaveBeenCalledOnce();
+      expect(repositories(db).traces.list({ provider: 'deepgram' })).toHaveLength(calls);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('serves the app fallback, typed health and state, and an honest environment audit', async () => {
     writeFileSync(join(dir, 'index.html'), '<main>Home</main>');
     expect(await (await fetch(origin + '/friend')).text()).toContain('Home');

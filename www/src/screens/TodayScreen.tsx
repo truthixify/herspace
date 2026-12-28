@@ -13,20 +13,21 @@ import {
 } from 'lucide-react';
 import { api, errorMessage, shortDate, type State, type Activity } from '../api';
 import { CycleRing } from '../components/CycleRing';
-import { CheckIn } from '../components/CheckIn';
 import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
 
 interface Props {
   data: State;
   alert?: ReactNode;
+  checkIn: () => void;
+  draft: boolean;
   refresh: () => Promise<void>;
   talk: () => void;
   care: (activity?: Activity) => void;
   vault: () => void;
 }
-export function TodayScreen({ data, refresh, talk, care, vault, alert }: Props) {
-  const [dialog, setDialog] = useState<'check' | 'dates'>();
+export function TodayScreen({ data, refresh, talk, care, vault, alert, checkIn, draft }: Props) {
+  const [dialog, setDialog] = useState<'dates'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { profile, cycle, pregnancy } = data;
@@ -81,15 +82,16 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert }: Props) 
         </div>
       )}
       <div className="action-pair">
-        <button type="button" className="primary" onClick={() => setDialog('check')}>
+        <button type="button" className="primary" onClick={checkIn}>
           <Plus size={19} />
-          Quick check-in
+          {draft ? 'Resume check-in' : 'Quick check-in'}
         </button>
         <button type="button" className="secondary" onClick={talk}>
           <Mic size={18} />
           Talk to HerSpace
         </button>
       </div>
+      {draft && <p role="status">Check-in unsaved. Resume before leaving this page.</p>}
       {!alert &&
         (reminder ? (
           <article className="nudge" aria-label="Current reminder">
@@ -160,7 +162,7 @@ export function TodayScreen({ data, refresh, talk, care, vault, alert }: Props) 
           </button>
         </section>
       )}
-      {dialog === 'check' && <CheckIn data={data} close={close} refresh={refresh} />}
+
       {dialog === 'dates' && (
         <Sheet title={pregnancy ? 'This week' : 'Your cycle'} onClose={close}>
           {pregnancy ? (

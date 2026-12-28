@@ -112,7 +112,10 @@ export function createApp(options: Options) {
         return sendJson(res, await saveLog(scope, await jsonBody(req)));
       case 'POST /api/companion/chat': {
         const input = z
-          .strictObject({ text: z.string().trim().min(1).max(4000) })
+          .strictObject({
+            text: z.string().trim().min(1).max(4000),
+            minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
+          })
           .parse(await jsonBody(req));
         return sendJson(res, await companionTurn(scope, profile, input, now));
       }

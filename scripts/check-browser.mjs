@@ -1,3 +1,4 @@
+import { checkSafety } from './check-safety.mjs';
 import { auditScreen, checkKeyboard, installAccessibilityChecks } from './check-accessibility.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -511,6 +512,10 @@ try {
     headless: true,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
+  for (const denied of [false, true])
+    await withPreview('safety-' + denied, (preview) =>
+      checkSafety(browser, directory, preview, denied),
+    );
   for (const [width, height] of [
     [1440, 900],
     [375, 812],

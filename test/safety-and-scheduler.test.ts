@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { evaluateClinicalSafety, sanitizeCompanionReply } from '../src/domain/safety.js';
+import {
+  safetyVersion,
+  higherSafety,
+  evaluateClinicalSafety,
+  sanitizeCompanionReply,
+} from '../src/domain/safety.js';
 import { isQuiet, runSchedulerTick } from '../src/domain/scheduler.js';
 import { EventBus, type CareEvent } from '../src/domain/events.js';
 import { openDatabase } from '../src/storage/db.js';
@@ -8,6 +13,16 @@ import { log, profile, now } from './fixtures.js';
 
 describe('safety escalation', () => {
   it.each([
+    'I’m bleeding, no pain',
+    'Spotting',
+    'Sudden severe headache',
+    'A persistent headache',
+    'My vision changed',
+    'Visual changes',
+    'I am seeing double',
+    'I cannot keep down liquids',
+    'Changed fetal movement',
+    'A change in my baby’s movements',
     'I have vaginal bleeding and cramps',
     'Heavy bleeding',
     'spotting with pain',
@@ -42,6 +57,14 @@ describe('safety escalation', () => {
     );
   });
   it.each([
+    'I gave birth last month and my vision is blurry',
+    'Postpartum, with a severe headache',
+    '38 degrees C since delivery',
+    'My hands are swollen after giving birth',
+    'Severe pain on my left side',
+    'Rapidly soaking pads',
+    'Bleeding heavily',
+    'I have thoughts of hurting my baby',
     'I passed out',
     'passing out',
     'I’m fainting',
@@ -65,6 +88,44 @@ describe('safety escalation', () => {
     expect(result.level).toBe('urgent');
     expect(result.bannerBody).toMatch(/emergency services/);
     expect(result.reasons.length).toBeGreaterThan(0);
+  });
+  it.each([
+    'No chest pain or bleeding',
+    'No changes in fetal movement',
+    'No vision changes',
+    'I am not bleeding',
+    'I do not want to hurt myself',
+    'Mild cramps and a little fatigue',
+    'My baby is kicking normally',
+    '37.9°C',
+  ])('keeps a negated or routine report distinct: %s', (text) => {
+    expect(evaluateClinicalSafety({ mode: 'pregnancy', text })).toMatchObject({
+      rulesVersion: safetyVersion,
+      level: 'normal',
+    });
+  });
+  it('fails towards help and keeps the stronger result across versions', () => {
+    const local = evaluateClinicalSafety({
+      mode: 'cycle',
+      text: 'No chest pain but my vision changed',
+      currentOrRecentPregnancy: true,
+    });
+    const remote = evaluateClinicalSafety({ mode: 'cycle', text: 'My vision changed' });
+    expect(local.level).toBe('urgent');
+    expect(remote.level).toBe('normal');
+    expect(higherSafety(local, remote)).toBe(local);
+    expect(higherSafety(remote, local)).toBe(local);
+    expect(
+      evaluateClinicalSafety({
+        mode: 'cycle',
+        get text(): string {
+          throw new Error('Unavailable');
+        },
+      }),
+    ).toMatchObject({
+      level: 'urgent',
+      bannerBody: expect.stringContaining('could not be assessed'),
+    });
   });
   it('recognises structured symptoms and respects ordinary cramps', () => {
     for (const symptom of [

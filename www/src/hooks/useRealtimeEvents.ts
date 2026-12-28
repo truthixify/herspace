@@ -1,3 +1,4 @@
+import { readSetting } from '../storage';
 import { useEffect, useState, useRef } from 'react';
 import type { CareEvent, Reminder } from '../api';
 import { TIMING } from '../motion';
@@ -9,7 +10,7 @@ function enabled(profileId: string) {
   return (
     'Notification' in window &&
     Notification.permission === 'granted' &&
-    localStorage.getItem(notificationKey(profileId)) === 'on'
+    readSetting(notificationKey(profileId)) === 'on'
   );
 }
 

@@ -86,6 +86,8 @@ const logSchema = schemas.daily_logs
   .omit({ id: true, profile_id: true, created_at: true, symptoms_json: true })
   .partial()
   .extend({
+    currentOrRecentPregnancy: z.boolean().optional(),
+    minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
     symptoms: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
     free_text: notes,
   })
@@ -101,6 +103,8 @@ export async function saveLog(scope: Scope, body: unknown) {
   const safety = evaluateClinicalSafety({
     mode: profile.mode,
     text: data.free_text,
+    currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+    minimumLevel: data.minimumLevel,
     symptoms: data.symptoms,
     painLevel: data.pain_level,
   });

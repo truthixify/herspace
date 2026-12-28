@@ -70,7 +70,11 @@ function planDay(now: Date, store: Store, profile: Profile) {
       symptoms: log.symptoms_json,
       text: log.free_text,
     });
-    if (safety.level !== 'urgent') schedulePainCheck(store, profile.id, log.id, log.created_at);
+    if (
+      safety.level !== 'urgent' &&
+      store.conversations.get('checkin-' + log.id)?.safety_level !== 'urgent'
+    )
+      schedulePainCheck(store, profile.id, log.id, log.created_at);
   }
 
   if (quiet) return [];

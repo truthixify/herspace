@@ -209,6 +209,8 @@ Use JSON unless multipart is specified. Check ownership on every resource includ
 | `GET /api/sprite/inspect`           | Authorized diagnostics include runtime identity, SQLite path, bytes and counts, mode, environment name audit and up to 40 redacted traces.                                                                                            |
 | `POST /api/sprite/verify-box-guard` | Authorized fixed sentinel probe in a dedicated test environment. No user-supplied file ID. Identify live refusal, unconfirmed result or simulation separately.                                                                        |
 
+The shared [safety rules](clinical-safety.md) return `rulesVersion` in the safety object. A check-in may include a transient `currentOrRecentPregnancy` boolean to apply maternal warnings without recording an outcome. Logs and typed turns may supply a `minimumLevel` of `normal`, `caution` or `urgent`. It can only raise the server assessment.
+
 A turn includes `id`, `transcript`, `replyText`, `safetyLevel`, `safety`, `audioType`, `audioBase64`, `suggestedActivities`, `memoryCitations`, `recordCitations` and `memorySynced`. Audio may be null. Return citations only for evidence actually used and still authorized. An urgent turn has no audio, activities or external citations. Show spoken replies as text even if playback fails.
 
 Local preview defaults to fictional profiles, a sample transcript, silent audio and fixture providers. Display **Local Preview Connectors**. All simulated traces, including a simulated Box refusal, stay `preview_mock`. Keep the live service setting independent of whether an environment is a synthetic demonstration. Never present sample output as a personal result.

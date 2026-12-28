@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { evaluateClinicalSafety, higherSafety } from '../../../src/domain/safety-rules';
+import { useEffect, type ReactNode, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowUp,
   AudioLines,
@@ -14,16 +15,26 @@ import {
 } from 'lucide-react';
 
 import { previewSilence } from '../../../src/domain/preview-audio';
-import { api, errorMessage, shortDate, type Activity, type State, type Turn } from '../api';
+import {
+  api,
+  errorMessage,
+  shortDate,
+  type Activity,
+  type State,
+  type Safety,
+  type Turn,
+} from '../api';
 import { useVoice } from '../hooks/useVoice';
 
+import { HelpButton } from '../components/Sheet';
 import { Urgent } from '../components/Urgent';
 import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
-  activeAlert?: string;
-  acknowledge: () => void;
+  alert?: ReactNode;
+  warn: (safety: Safety) => void;
+  checkIn: () => void;
   data: State;
   refresh: () => Promise<void>;
   care: (activity: Activity) => void;
@@ -64,11 +75,12 @@ function Sources({
   );
 }
 
-export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: Props) {
+export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Props) {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ message: string; previous?: string }>();
   const [latest, setLatest] = useState<Turn>();
+  const [unassessed, setUnassessed] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
   const mounted = useRef(true);
   const thread = useRef<HTMLDivElement>(null);
@@ -82,12 +94,26 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
   const prompt = data.pregnancy
     ? 'What can I ask at my next visit?'
     : 'What helped my cramps last time?';
-  const voice = useVoice((audio) => void send(audio), setError);
+  const voice = useVoice(
+    (audio) => void send(audio),
+    (reason) => {
+      setUnassessed(!!reason && !reason.includes('Replay'));
+      setError(reason);
+    },
+  );
   const speaking = voice.phase === 'speaking';
   const listening = voice.phase === 'listening';
   const recording = listening || voice.phase === 'asking';
   const last = data.conversations.at(-1);
-  const empty = !last && !pending;
+  const empty = !last && !pending && !alert;
+  const blocked = useRef(false);
+  useEffect(() => {
+    blocked.current = !!alert;
+    if (alert) {
+      voice.stopPlayback();
+      voice.cancel();
+    }
+  }, [!!alert]);
 
   useEffect(() => {
     mounted.current = true;
@@ -98,10 +124,12 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
   useEffect(() => {
     const box = thread.current;
     if (!box) return;
-    if (last?.safety_level === 'urgent' && !pending) {
+    if (alert) {
+      box.scrollTop = 0;
+    } else if (last?.safety_level === 'urgent' && !pending) {
       box.querySelector('article:last-of-type .urgent')?.scrollIntoView({ block: 'center' });
     } else box.scrollTop = box.scrollHeight;
-  }, [last?.id, last?.safety_level, pending, latest?.id]);
+  }, [last?.id, last?.safety_level, pending, latest?.id, !!alert]);
 
   async function toggleVoice() {
     setSavingVoice(true);
@@ -121,14 +149,24 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
     if (pending) return;
     const message = typeof body === 'string' ? body.trim() : preview ? sample : 'Voice message';
     if (!message) return;
+    const local = evaluateClinicalSafety({
+      mode: data.profile.mode,
+      text: typeof body === 'string' ? message : undefined,
+    });
+    warn(local);
+    if (alert && local.level !== 'urgent') {
+      setError('Read the urgent guidance before continuing the conversation.');
+      return;
+    }
+    setUnassessed(false);
     setPending({ message, previous: last?.id });
     setError('');
     voice.stopPlayback();
-    if (voiceEnabled) voice.prepareAudio();
+    if (voiceEnabled && local.level !== 'urgent') voice.prepareAudio();
     try {
       let turn: Turn;
       if (typeof body === 'string') {
-        turn = await api<Turn>('companion/chat', { text: message });
+        turn = await api<Turn>('companion/chat', { text: message, minimumLevel: local.level });
         setText('');
       } else {
         const form = new FormData();
@@ -137,11 +175,31 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
         if (preview) form.set('previewTranscript', sample);
         turn = await api<Turn>('companion/voice', form);
       }
+      const checked = higherSafety(
+        local,
+        higherSafety(
+          turn.safety,
+          evaluateClinicalSafety({ mode: data.profile.mode, text: turn.transcript }),
+        ),
+      );
+      const safety = higherSafety(
+        checked,
+        evaluateClinicalSafety({ mode: data.profile.mode, text: turn.replyText }),
+      );
+      warn(safety);
       if (!mounted.current) return;
-      setLatest(turn);
-      if (turn.audioBase64 && voiceEnabled && !document.hidden) void voice.play(turn);
+      setLatest(safety.level === 'urgent' ? undefined : turn);
+      if (
+        safety.level !== 'urgent' &&
+        !blocked.current &&
+        turn.audioBase64 &&
+        voiceEnabled &&
+        !document.hidden
+      )
+        void voice.play(turn);
       await refresh();
     } catch (e) {
+      setUnassessed(typeof body !== 'string');
       setError(errorMessage(e));
     } finally {
       setPending(undefined);
@@ -202,71 +260,66 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
             </button>
           </div>
         )}
-        {data.conversations.map((c) => {
-          const turn = latest?.id === c.id ? latest : undefined;
-          const urgent = c.safety_level === 'urgent';
-          const showCare = !urgent && !activeAlert && last?.safety_level !== 'urgent';
-          return (
-            <article key={c.id} className="turn">
-              <div className="my-message">
-                {c.input_mode === 'voice' && (
-                  <span>
-                    <AudioLines size={15} />
-                    {preview ? 'Sample transcript' : 'Voice message'}
-                  </span>
-                )}
-                <p>{c.transcript}</p>
-              </div>
-              {urgent ? (
-                <>
-                  <Urgent message={c.reply_text} />
-                  {activeAlert === c.id && (
-                    <button className="secondary" onClick={acknowledge}>
-                      I’ve read this alert
-                    </button>
+        {alert && <article className="turn">{alert}</article>}
+        {!alert &&
+          data.conversations.map((c) => {
+            const turn = latest?.id === c.id ? latest : undefined;
+            const urgent = c.safety_level === 'urgent';
+            const showCare = !urgent && last?.safety_level !== 'urgent';
+            return (
+              <article key={c.id} className="turn">
+                <div className="my-message">
+                  {c.input_mode === 'voice' && (
+                    <span>
+                      <AudioLines size={15} />
+                      {preview ? 'Sample transcript' : 'Voice message'}
+                    </span>
                   )}
-                </>
-              ) : (
-                <div className="reply">
-                  <p>{c.reply_text}</p>
-                  <Sources data={data} conversation={c} turn={turn} />
-                  {turn && playback && (
-                    <button
-                      className="text-btn replay"
-                      disabled={recording || busy}
-                      onClick={() => (speaking ? voice.stopPlayback() : void voice.play(turn))}
-                    >
-                      {speaking ? <Square size={15} /> : <Play size={15} />}
-                      {speaking ? 'Stop audio' : 'Replay'}
-                      {preview ? ' · silent preview' : ''}
-                    </button>
-                  )}
-                  {showCare &&
-                    c.suggested_activities_json.map((id) => {
-                      const activity = data.care.find((a) => a.id === id);
-                      return (
-                        activity && (
-                          <button key={id} className="launch-care" onClick={() => care(activity)}>
-                            <Timer size={18} />
-                            <span>
-                              {activity.title} <small>· {activity.durationMinutes} min</small>
-                            </span>
-                            <ChevronRight size={17} />
-                          </button>
-                        )
-                      );
-                    })}
+                  <p>{c.transcript}</p>
                 </div>
-              )}
-            </article>
-          );
-        })}
+                {urgent ? (
+                  <Urgent message={c.reply_text} announce={false} />
+                ) : (
+                  <div className="reply">
+                    <p>{c.reply_text}</p>
+                    <Sources data={data} conversation={c} turn={turn} />
+                    {turn && playback && (
+                      <button
+                        className="text-btn replay"
+                        disabled={recording || busy}
+                        onClick={() => (speaking ? voice.stopPlayback() : void voice.play(turn))}
+                      >
+                        {speaking ? <Square size={15} /> : <Play size={15} />}
+                        {speaking ? 'Stop audio' : 'Replay'}
+                        {preview ? ' · silent preview' : ''}
+                      </button>
+                    )}
+                    {showCare &&
+                      c.suggested_activities_json.map((id) => {
+                        const activity = data.care.find((a) => a.id === id);
+                        return (
+                          activity && (
+                            <button key={id} className="launch-care" onClick={() => care(activity)}>
+                              <Timer size={18} />
+                              <span>
+                                {activity.title} <small>· {activity.durationMinutes} min</small>
+                              </span>
+                              <ChevronRight size={17} />
+                            </button>
+                          )
+                        );
+                      })}
+                  </div>
+                )}
+              </article>
+            );
+          })}
         {pending && pending.previous === last?.id && (
           <div className="my-message">
             <p>{pending.message}</p>
           </div>
         )}
-        {pending && (
+        {pending && !alert && (
           <p className="muted" role="status">
             Preparing your reply…
           </p>
@@ -275,10 +328,19 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
       <div className="compose">
         {error && (
           <p className="muted" role="alert">
-            {error}
+            {error}{' '}
+            {unassessed && 'The recording could not be assessed. Type a message or use a check-in.'}
           </p>
         )}
-        {preview && (
+        {unassessed && (
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="text-btn" onClick={checkIn}>
+              Quick check-in
+            </button>
+            <HelpButton label />
+          </div>
+        )}
+        {!alert && preview && (
           <div className="sample-control">
             <button
               className="text-btn"
@@ -295,7 +357,9 @@ export function FriendScreen({ data, refresh, care, activeAlert, acknowledge }: 
           <button
             type="button"
             className="primary record"
-            {...voice.controls}
+            {...(alert
+              ? { onClick: () => setError('Read the urgent guidance before recording.') }
+              : voice.controls)}
             aria-pressed={recording}
             disabled={busy}
             onContextMenu={(e) => e.preventDefault()}
