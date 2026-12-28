@@ -5,7 +5,7 @@ const names = ['PATH', 'HOME', 'LANG', 'TZ', 'PORT', 'HERSPACE_DB_PATH', 'HERSPA
 const env = Object.fromEntries(
   names.filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
 );
-const server = spawn(
+const service = spawn(
   process.execPath,
   [resolve('node_modules/tsx/dist/cli.mjs'), 'watch', 'src/server/index.ts'],
   {
@@ -13,7 +13,18 @@ const server = spawn(
     stdio: 'inherit',
   },
 );
-for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => server.kill(signal));
-server.once('exit', (code) => {
-  process.exitCode = code ?? 0;
+const web = spawn(process.execPath, [resolve('www/node_modules/vite/bin/vite.js')], {
+  cwd: resolve('www'),
+  env,
+  stdio: 'inherit',
 });
+const stop = () => {
+  service.kill('SIGTERM');
+  web.kill('SIGTERM');
+};
+for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, stop);
+for (const child of [service, web])
+  child.once('exit', (code) => {
+    if (code) process.exitCode = code;
+    stop();
+  });

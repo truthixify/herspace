@@ -7,10 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && npm run build --prefix www",
     "dev": "node scripts/dev.mjs",
     "test": "vitest run",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && npm run lint --prefix www",
     "fmt": "prettier --write .",
     "fmt-check": "prettier --check .",
     "start": "node dist/server/index.js"
@@ -23,6 +23,7 @@
   "devDependencies": {
     "@types/node": "24.19.5",
     "@types/pdfkit": "0.17.7",
+    "playwright-core": "1.66.1",
     "prettier": "3.10.3",
     "tsx": "4.23.16",
     "typescript": "5.9.3",

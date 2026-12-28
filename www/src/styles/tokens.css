@@ -1,0 +1,88 @@
+@import 'tailwindcss';
+@font-face {
+  font-family: Newsreader;
+  src: url('/fonts/newsreader.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: Newsreader;
+  src: url('/fonts/newsreader-italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url('/fonts/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --font-serif: 'Newsreader', 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --font-sans:
+    'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, monospace;
+  --radius-card: 16px;
+  --radius-control: 12px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --gutter: clamp(16px, 5.3vw, 24px);
+}
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f7f3ee;
+  --surface: #fffdf9;
+  --surface-2: #efe8df;
+  --surface-hover: #e7ddd1;
+  --border: rgba(31, 26, 23, 0.1);
+  --border-strong: rgba(31, 26, 23, 0.22);
+  --ink: #1f1a17;
+  --ink-secondary: #5c524b;
+  --ink-muted: #786d65;
+  --accent-primary: #b85d43;
+  --accent-primary-soft: rgba(184, 93, 67, 0.12);
+  --accent-sage: #3f6250;
+  --accent-sage-soft: rgba(63, 98, 80, 0.12);
+  --accent-amber: #a86a24;
+  --accent-luteal: #6b5b73;
+  --danger-bg: #fdf1ef;
+  --danger-border: #b42318;
+  --danger-ink: #8a1c13;
+  --action: #a94e36;
+  --action-text: #9f4932;
+  --on-action: #fffdf9;
+  --outline: #8f7767;
+  --desk: #efe8dd;
+  --wash: #f7e8dd;
+  --glass: #e7ede4;
+  --shadow: 0 4px 16px rgba(31, 26, 23, 0.05);
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #161311;
+  --surface: #1f1a17;
+  --surface-2: #29231f;
+  --surface-hover: #332c27;
+  --border: rgba(247, 243, 238, 0.1);
+  --border-strong: rgba(247, 243, 238, 0.22);
+  --ink: #f5efe8;
+  --ink-secondary: #c4b8ad;
+  --ink-muted: #9a8d82;
+  --accent-primary: #d97a5e;
+  --accent-primary-soft: rgba(217, 122, 94, 0.14);
+  --accent-sage: #78a88e;
+  --accent-sage-soft: rgba(120, 168, 142, 0.13);
+  --accent-amber: #dca055;
+  --accent-luteal: #a594ad;
+  --danger-bg: #2c1614;
+  --danger-border: #f06a5e;
+  --danger-ink: #ffd4d0;
+  --action: #d97a5e;
+  --action-text: #f1997a;
+  --on-action: #161311;
+  --outline: #a59382;
+  --desk: #211b17;
+  --wash: #33221d;
+  --glass: #1c2a22;
+  --shadow: none;
+}

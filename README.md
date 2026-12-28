@@ -6,6 +6,8 @@ HerSpace is a personal cycle, pregnancy and everyday care companion designed for
 
 Use Node.js 24 or later, npm and Make. Run `make setup` to install locked dependencies, `make dev` to start the local preview service, and `make ci` for formatting checks, strict type checking, tests and the production build. Run a single suite with `make test TEST=test/storage.test.ts`.
 
+Open [the local phone app](http://127.0.0.1:5173) after starting development. The production build serves the same React app directly from Node. [Newsreader](https://fontsource.org/fonts/newsreader) and [Inter](https://fontsource.org/fonts/inter) are bundled locally with their licenses, so viewing the app requires no third-party font requests.
+
 The store opens `./data/herspace.db` by default. On a Sprite, set `HERSPACE_DB_PATH=/data/herspace.db`. Keep the database private and outside the web root. Preview mode is the default. Live configuration accepts connector identifiers and a model name. Keep provider credentials out of the service environment and disk.
 
 HerSpace supports tracking and preparing questions for a clinician. It does not diagnose or prescribe medication.

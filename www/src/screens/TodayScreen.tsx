@@ -1,0 +1,236 @@
+import { useState, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Clock3,
+  Droplets,
+  Mic,
+  Plus,
+  Timer,
+  CalendarDays,
+  Leaf,
+} from 'lucide-react';
+import { api, errorMessage, shortDate, type State, type Activity } from '../api';
+import { CycleRing } from '../components/CycleRing';
+import { CheckIn } from '../components/CheckIn';
+import { Sheet } from '../components/Sheet';
+import { Sprig } from '../components/Botanical';
+
+interface Props {
+  data: State;
+  refresh: () => Promise<void>;
+  talk: () => void;
+  care: (activity?: Activity) => void;
+  vault: () => void;
+}
+export function TodayScreen({ data, refresh, talk, care, vault }: Props) {
+  const [dialog, setDialog] = useState<'check' | 'dates'>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { profile, cycle, pregnancy } = data;
+  const reminder = data.reminders[0];
+  const activity = data.suggestions[0];
+  const hour = Number(data.time.slice(0, 2));
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const date = new Date(data.date + 'T12:00:00Z').toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+  async function submit(path: string, body: object) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(path, body);
+      await refresh();
+      setDialog(undefined);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void submit('periods', {
+      start_date: form.get('date'),
+      end_date: form.get('end') || null,
+      flow_intensity: form.get('flow'),
+    });
+  }
+  const close = () => {
+    setDialog(undefined);
+    setError('');
+  };
+  const ReminderIcon = reminder?.kind === 'hydration' ? Droplets : Leaf;
+  return (
+    <div className="today">
+      <div className="welcome">
+        <p className="eyebrow">{date}</p>
+        <h1>
+          {greeting}, <em>{profile.display_name}.</em>
+        </h1>
+      </div>
+      <div className="ring-stage">
+        <CycleRing data={data} open={() => setDialog('dates')} />
+      </div>
+      <div className="action-pair">
+        <button type="button" className="primary" onClick={() => setDialog('check')}>
+          <Plus size={19} />
+          Quick check-in
+        </button>
+        <button type="button" className="secondary" onClick={talk}>
+          <Mic size={18} />
+          Talk to HerSpace
+        </button>
+      </div>
+      {reminder ? (
+        <article className="nudge" aria-label="Current reminder">
+          <ReminderIcon size={23} className="nudge-symbol" />
+          <div>
+            <h2>{reminder.title}</h2>
+            <p>{reminder.message}</p>
+          </div>
+          <div className="nudge-controls">
+            <button
+              type="button"
+              title="Snooze for 30 minutes"
+              aria-label="Snooze for 30 minutes"
+              className="icon-btn"
+              disabled={busy}
+              onClick={() =>
+                submit('reminders/' + encodeURIComponent(reminder.id) + '/ack', {
+                  snoozeMinutes: 30,
+                })
+              }
+            >
+              <Clock3 size={18} />
+            </button>
+            <button
+              type="button"
+              title="Mark as done"
+              aria-label="Mark as done"
+              className="icon-btn"
+              disabled={busy}
+              onClick={() => submit('reminders/' + encodeURIComponent(reminder.id) + '/ack', {})}
+            >
+              <Check size={19} />
+            </button>
+          </div>
+        </article>
+      ) : (
+        <button className="nudge text-left" onClick={() => setDialog('dates')}>
+          <CalendarDays className="nudge-symbol" size={23} />
+          <span>
+            {pregnancy?.milestone.comfort ??
+              cycle?.guidance ??
+              'Add your period dates to see your cycle.'}
+          </span>
+          <ChevronRight size={18} />
+        </button>
+      )}
+      {!dialog && error && <p role="alert">{error}</p>}
+      {activity && (
+        <section className="today-care">
+          <div className="section-head">
+            <h2>Care for today</h2>
+            <button type="button" className="text-btn" onClick={() => care()}>
+              See all <ArrowRight size={16} />
+            </button>
+          </div>
+          <button className="care-feature" onClick={() => care(activity)}>
+            <span className="care-art">
+              <Sprig />
+            </span>
+            <span>
+              <span className="care-title">{activity.title}</span>
+              <span className="care-meta">
+                <Timer size={15} />
+                {activity.durationMinutes} min · {activity.category}
+              </span>
+            </span>
+            <ChevronRight size={20} />
+          </button>
+        </section>
+      )}
+      {dialog === 'check' && <CheckIn data={data} close={close} refresh={refresh} />}
+      {dialog === 'dates' && (
+        <Sheet title={pregnancy ? 'This week' : 'Your cycle'} onClose={close}>
+          {pregnancy ? (
+            <div className="form-stack">
+              <h3>
+                Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
+              </h3>
+              <p>{pregnancy.milestone.bodyChanges}</p>
+              <p>{pregnancy.milestone.comfort}</p>
+              <p>Estimated due date · {shortDate(pregnancy.estimatedDueDate, true)}</p>
+              <button
+                className="primary"
+                onClick={() => {
+                  close();
+                  vault();
+                }}
+              >
+                Pregnancy details
+              </button>
+            </div>
+          ) : (
+            <form className="form-stack" onSubmit={save}>
+              {cycle && (
+                <>
+                  <p>{cycle.guidance}</p>
+                  <dl className="facts">
+                    <div>
+                      <dt>Average length</dt>
+                      <dd>{cycle.cycleLength} days</dd>
+                    </div>
+                    <div>
+                      <dt>Next period estimate</dt>
+                      <dd>{shortDate(cycle.nextPeriodDate, true)}</dd>
+                    </div>
+                    <div>
+                      <dt>Fertile window</dt>
+                      <dd>
+                        {shortDate(cycle.fertileWindow.start)} –{' '}
+                        {shortDate(cycle.fertileWindow.end)}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="muted">
+                    Calendar estimates can shift. Don’t use them as contraception.
+                  </p>
+                </>
+              )}
+              <h3>Log a period</h3>
+              <label>
+                First day
+                <input name="date" type="date" required defaultValue={data.date} max={data.date} />
+              </label>
+              <label>
+                Last day, if it’s ended
+                <input name="end" type="date" max={data.date} />
+              </label>
+              <label>
+                Flow
+                <select name="flow" defaultValue="medium">
+                  {['spotting', 'light', 'medium', 'heavy'].map((f) => (
+                    <option key={f} value={f}>
+                      {f[0]!.toUpperCase() + f.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {error && <p role="alert">{error}</p>}
+              <button className="primary" disabled={busy}>
+                {busy ? 'Saving…' : 'Save period'}
+              </button>
+            </form>
+          )}
+        </Sheet>
+      )}
+    </div>
+  );
+}

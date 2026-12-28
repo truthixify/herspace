@@ -1,0 +1,243 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  ArrowUpRight,
+  Check,
+  CircleDot,
+  Flower2,
+  FolderLock,
+  Heart,
+  MessageCircle,
+  Moon,
+  ShieldCheck,
+  Sun,
+  SunMedium,
+  Leaf,
+} from 'lucide-react';
+import { api, errorMessage, type State, type Tab, type Activity } from '../api';
+import { useRealtimeEvents } from '../hooks/useRealtimeEvents';
+import { useCalmMotion } from '../motion';
+import { TodayScreen } from '../screens/TodayScreen';
+import { FriendScreen } from '../screens/FriendScreen';
+import { CareScreen } from '../screens/CareScreen';
+import { VaultScreen } from '../screens/VaultScreen';
+import { InspectSpriteDrawer } from './InspectSpriteDrawer';
+import { Garden, Mark, Blossom, Sprig } from './Botanical';
+
+const tabs = { Today: SunMedium, Friend: MessageCircle, Care: Heart, Vault: FolderLock };
+const personas = [
+  { id: 'amara', name: 'Amara', detail: 'Cycle', icon: Flower2 },
+  { id: 'nadia', name: 'Nadia', detail: 'Pregnancy · Week 18', icon: Leaf },
+];
+
+export function AppShell() {
+  const [data, setData] = useState<State>();
+  const [tab, setTab] = useState<Tab>('Today');
+  const [activity, setActivity] = useState<Activity>();
+  const [dark, setDark] = useState(() => localStorage.getItem('herspace-theme') === 'dark');
+  const [inspecting, setInspecting] = useState(false);
+  const [error, setError] = useState('');
+  const [switching, setSwitching] = useState(false);
+  const sequence = useRef(0);
+  const content = useRef<HTMLElement>(null);
+  const { spring, reduced } = useCalmMotion();
+
+  const refresh = useCallback(async () => {
+    const ticket = ++sequence.current;
+    try {
+      const next = await api<State>('state');
+      if (ticket === sequence.current) {
+        setData(next);
+        setError('');
+      }
+    } catch (e) {
+      if (ticket === sequence.current) setError(errorMessage(e));
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  useRealtimeEvents(data?.profile.id, refresh);
+  useEffect(() => {
+    const theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('herspace-theme', theme);
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
+      meta.setAttribute(
+        'content',
+        getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+      );
+  }, [dark]);
+  useEffect(() => {
+    document.title = 'HerSpace · ' + tab;
+    content.current?.scrollTo({ top: 0 });
+  }, [tab, data?.profile.id]);
+  const navigate = (next: Tab, selected?: Activity) => {
+    setActivity(selected);
+    setTab(next);
+  };
+  const care = (selected?: Activity) => navigate('Care', selected);
+  async function choose(persona: string) {
+    if (switching || persona === data?.profile.id) return;
+    setSwitching(true);
+    try {
+      const next = await api<State>('demo/load-persona', { persona });
+      ++sequence.current;
+      setData(next);
+      setError('');
+      navigate('Today');
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSwitching(false);
+    }
+  }
+  const inspect = () => setInspecting(true);
+  const notice = error && (
+    <div className="error-note" role="alert">
+      {error}
+      <button className="text-btn" onClick={refresh}>
+        Try again
+      </button>
+    </div>
+  );
+  return (
+    <div className="stage">
+      <Garden />
+      <div className="workspace">
+        <div className="handset">
+          <header className="app-head">
+            <span className="wordmark">
+              <Mark />
+              HerSpace
+            </span>
+            <div className="flex items-center">
+              <button
+                className="icon-btn"
+                aria-label={dark ? 'Use light theme' : 'Use evening dark theme'}
+                title="Change theme"
+                onClick={() => setDark((value) => !value)}
+              >
+                {dark ? <Sun size={20} /> : <Moon size={20} />}
+              </button>
+              <button
+                className="icon-btn"
+                title="Inspect Sprite"
+                aria-label="Inspect Sprite"
+                onClick={inspect}
+              >
+                <ShieldCheck size={21} />
+              </button>
+            </div>
+          </header>
+          <main className="content" ref={content} aria-label={tab}>
+            {notice}
+            {!data && !error && (
+              <div className="skeleton" role="status">
+                <span className="sr-only">Loading your space</span>
+                <div />
+                <div />
+                <div />
+              </div>
+            )}
+            {data && (
+              <>
+                {tab === 'Today' && (
+                  <TodayScreen
+                    data={data}
+                    refresh={refresh}
+                    talk={() => navigate('Friend')}
+                    care={care}
+                    vault={() => navigate('Vault')}
+                  />
+                )}
+                {tab === 'Friend' && <FriendScreen data={data} refresh={refresh} />}
+                {tab === 'Care' && <CareScreen data={data} selected={activity} />}
+                {tab === 'Vault' && <VaultScreen data={data} choose={choose} />}
+              </>
+            )}
+          </main>
+          <nav className="dock" aria-label="Main">
+            {(Object.keys(tabs) as Tab[]).map((name) => {
+              const Icon = tabs[name];
+              return (
+                <button
+                  key={name}
+                  aria-current={name === tab ? 'page' : undefined}
+                  onClick={() => navigate(name)}
+                >
+                  {name === tab && (
+                    <motion.span
+                      className="tab-line"
+                      layoutId={reduced ? undefined : 'current-tab'}
+                      transition={spring}
+                    />
+                  )}
+                  <Icon size={22} strokeWidth={1.75} />
+                  {name}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+        {data && (
+          <aside className="rail" aria-label="Companion overview">
+            <div className="rail-intro">
+              <div className="rail-floral">
+                <Sprig />
+                <Blossom />
+              </div>
+              <h2>HerSpace</h2>
+              <p>Cycle, pregnancy &amp; everyday care</p>
+            </div>
+            {data.demo && (
+              <section className="rail-section">
+                <h3 className="eyebrow">Preview profiles</h3>
+                {personas.map(({ id, name, detail, icon: Icon }) => (
+                  <button
+                    className="persona"
+                    key={id}
+                    onClick={() => choose(id)}
+                    disabled={switching}
+                    aria-pressed={data.profile.id === id}
+                  >
+                    <span className={'identity ' + id}>
+                      <Icon size={21} />
+                    </span>
+                    <span className="persona-name">{name}</span>
+                    <span className="persona-detail">{detail}</span>
+                    {data.profile.id === id && <Check size={17} />}
+                  </button>
+                ))}
+              </section>
+            )}
+            <section className="rail-section">
+              <h3 className="eyebrow">Today’s reminders</h3>
+              {data.reminders.length ? (
+                data.reminders.slice(0, 3).map((r) => (
+                  <p key={r.id} className="rail-nudge">
+                    <CircleDot size={15} />
+                    {r.title}
+                  </p>
+                ))
+              ) : (
+                <p className="muted">You’re all caught up.</p>
+              )}
+            </section>
+            <button className="inspect-link" onClick={inspect}>
+              <ShieldCheck size={22} />
+              <span>
+                Inspect Sprite
+                <small>
+                  {data.mode === 'preview' ? 'Local Preview Connectors' : 'Live Fly Sprite'}
+                </small>
+              </span>
+              <ArrowUpRight size={18} />
+            </button>
+          </aside>
+        )}
+      </div>
+      {inspecting && <InspectSpriteDrawer close={() => setInspecting(false)} />}
+    </div>
+  );
+}
