@@ -890,3 +890,50 @@ input[type='range'] {
     max-height: none;
   }
 }
+
+.declined summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--action-text);
+}
+.declined summary::before {
+  content: '+';
+  margin-right: 8px;
+}
+.declined[open] summary::before {
+  content: '−';
+}
+.declined p {
+  margin-bottom: 10px;
+}
+.today-observations {
+  flex-basis: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.today-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  margin-top: 6px;
+}
+.today-progress .today-status {
+  margin: 0;
+  min-width: 0;
+}
+.today-progress .history-link {
+  margin: 0;
+  flex-shrink: 0;
+}
+.today-progress + .nudge {
+  margin-top: 6px;
+}
+@media (max-width: 355px) {
+  .today-progress {
+    flex-wrap: wrap;
+  }
+}

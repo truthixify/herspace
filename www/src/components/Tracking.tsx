@@ -298,7 +298,13 @@ export function Tracking({ data, refresh }: Options) {
             <strong>
               {data.kicksToday} {data.kicksToday === 1 ? 'movement' : 'movements'} today
             </strong>
-            <button className="text-btn" disabled={busy} onClick={movement}>
+            <button
+              className="text-btn"
+              disabled={busy}
+              onClick={(event) => {
+                if (event.detail < 2) void movement();
+              }}
+            >
               <Plus size={16} />
               Log a movement
             </button>

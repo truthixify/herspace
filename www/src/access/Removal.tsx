@@ -27,6 +27,11 @@ export function entryLabel({ kind, value }: HistoryItem) {
       value.free_text ||
       [
         value.mood,
+        value.cravings,
+        value.energy_level != null ? 'energy ' + value.energy_level + '/5' : '',
+        value.sleep_hours != null ? value.sleep_hours + ' h sleep' : '',
+        value.hydration_glasses != null ? value.hydration_glasses + ' glasses' : '',
+        value.declined_json?.length ? 'Preferences recorded' : '',
         ...value.symptoms_json.map((s) => s.replaceAll('_', ' ')),
         value.pain_level != null ? 'pain ' + value.pain_level + '/10' : '',
         value.fetal_kicks != null ? value.fetal_kicks + ' movements' : '',

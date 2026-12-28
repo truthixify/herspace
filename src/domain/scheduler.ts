@@ -1,3 +1,4 @@
+import { observationText } from './check-in.js';
 import { openNotice } from '../storage/notices.js';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -212,7 +213,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
       currentOrRecentPregnancy: tracking.currentOrRecentPregnancy,
       painLevel: log.pain_level,
       symptoms: log.symptoms_json,
-      text: log.free_text,
+      text: observationText(log),
     });
     if (
       safety.level !== 'urgent' &&
@@ -276,7 +277,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
               currentOrRecentPregnancy: tracking.currentOrRecentPregnancy,
               painLevel: log.pain_level,
               symptoms: log.symptoms_json,
-              text: log.free_text,
+              text: observationText(log),
             }).level === 'urgent'))
       ) {
         if (stored) store.reminders.delete(reminder.id);

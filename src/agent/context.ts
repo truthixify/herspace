@@ -1,3 +1,4 @@
+import { hasObservation } from '../domain/check-in.js';
 import { openNotice } from '../storage/notices.js';
 import { findSource } from '../storage/history.js';
 import { recordView } from '../vault/review.js';
@@ -25,14 +26,9 @@ export function contextFor(
     logs.find(
       (log) =>
         log.fetal_kicks === null ||
-        log.symptoms_json.length > 0 ||
-        log.free_text.trim() ||
-        [log.mood, log.pain_level, log.sleep_hours, log.hydration_glasses, log.energy_level].some(
-          (value) => value !== null,
-        ),
-    ) ??
-    logs[0] ??
-    null;
+        log.declined_json?.length ||
+        hasObservation({ ...log, symptoms: log.symptoms_json, fetal_kicks: null }),
+    ) ?? null;
   const recentSessions = store.sessions.list(scope);
   const currentSessions = recentSessions.filter((s) =>
     sourceMatches(store, profile.id, s.id, tracking, true),

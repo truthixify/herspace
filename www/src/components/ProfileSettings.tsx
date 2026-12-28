@@ -245,7 +245,13 @@ export function ModeSettings({ data, refresh }: Props) {
             <span aria-live="polite">
               <strong>{data.kicksToday}</strong> {data.kicksToday === 1 ? 'kick' : 'kicks'} today
             </span>
-            <button className="text-btn" disabled={saving} onClick={kick}>
+            <button
+              className="text-btn"
+              disabled={saving}
+              onClick={(event) => {
+                if (event.detail < 2) void kick();
+              }}
+            >
               <Plus size={17} />
               Log a kick
             </button>

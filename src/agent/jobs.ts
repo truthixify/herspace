@@ -77,7 +77,8 @@ function source(scope: JobContext, job: Job): Memory | null {
       store.conversations.get('checkin-' + id)?.safety_level === 'urgent'
     )
       return null;
-    return logMemory(value, !!row.episode_id || profile.mode === 'pregnancy');
+    const memory = logMemory(value, !!row.episode_id || profile.mode === 'pregnancy');
+    return memory.text.trim() ? memory : null;
   }
   if (row.kind === 'care') {
     const value = store.sessions.get(id);

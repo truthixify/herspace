@@ -1,3 +1,4 @@
+import { processing } from '../logReceipt';
 import { History } from '../components/History';
 import { timeLabel } from '../access/Account';
 import { useWrite } from '../hooks/useWrite';
@@ -51,6 +52,24 @@ export function TodayScreen({
   const [error, setError] = useState('');
   const { profile, cycle, pregnancy } = data;
   const reminder = data.reminders[0];
+  const memory = data.consents.find((choice) => choice.purpose === 'memory')?.latestJob;
+  const progress =
+    memory?.kind === 'memory-write' && memory.currentGrant ? processing(memory.stage) : '';
+  const log = data.todayLog;
+  const observed = log
+    ? [
+        log.pain_level != null ? 'Pain ' + log.pain_level + '/10' : '',
+        log.energy_level != null ? 'Energy ' + log.energy_level + '/5' : '',
+        log.sleep_hours != null ? log.sleep_hours + ' h sleep' : '',
+        log.hydration_glasses != null ? log.hydration_glasses + ' glasses' : '',
+        log.symptoms_json.map((s) => s.replaceAll('_', ' ')).join(', '),
+        log.cravings ? 'Cravings recorded' : '',
+        log.free_text ? 'Note recorded' : '',
+        log.declined_json?.length ? 'Preferences recorded' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   const activity = data.suggestions[0];
   const hour = Number(data.time.slice(0, 2));
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -121,23 +140,25 @@ export function TodayScreen({
         </button>
       </div>
       {!data.demo && (
-        <div className="today-status" role="status">
-          {data.todayLog && (
-            <span>
-              <Check size={15} />
-              Check-in saved{data.todayLog.mood ? ' · ' + data.todayLog.mood : ''}
-            </span>
-          )}
-          <small>
-            {!connected ? 'Reconnecting · ' : ''}Last sync {timeLabel(data.syncedAt)}
-          </small>
+        <div className="today-progress">
+          <div className="today-status" role="status">
+            {data.todayLog && (
+              <span>
+                <Check size={15} />
+                Check-in saved{data.todayLog.mood ? ' · ' + data.todayLog.mood : ''}
+              </span>
+            )}
+            {progress && <small>{progress}</small>}
+            {observed && <small className="today-observations">{observed}</small>}
+            <small>
+              {!connected ? 'Reconnecting · ' : ''}Last sync {timeLabel(data.syncedAt)}
+            </small>
+          </div>
+          <button className="text-btn history-link" onClick={() => setDialog('history')}>
+            <CalendarDays size={17} />
+            History <ChevronRight size={15} />
+          </button>
         </div>
-      )}
-      {!data.demo && (
-        <button className="text-btn history-link" onClick={() => setDialog('history')}>
-          <CalendarDays size={17} />
-          History <ChevronRight size={15} />
-        </button>
       )}
       {dialog === 'history' && (
         <History

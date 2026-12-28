@@ -24,16 +24,19 @@ export function logMemory(l: DailyLog, pregnancy: boolean): Memory {
     id: l.id,
     profileId: l.profile_id,
     kind: pregnancy ? 'pregnancy_note' : 'symptom_episode',
-    text:
-      [
-        ...l.symptoms_json.map((s) => s.replaceAll('_', ' ')),
-        l.mood,
-        l.free_text,
-        l.pain_level !== null ? 'pain ' + l.pain_level : null,
-        l.fetal_kicks !== null ? 'movements ' + l.fetal_kicks : null,
-      ]
-        .filter(Boolean)
-        .join(', ') || 'Daily check-in',
+    text: [
+      ...l.symptoms_json.map((s) => s.replaceAll('_', ' ')),
+      l.mood,
+      l.free_text,
+      l.cravings ? 'Craving ' + l.cravings : null,
+      l.energy_level !== null ? 'energy ' + l.energy_level : null,
+      l.sleep_hours !== null ? 'sleep hours ' + l.sleep_hours : null,
+      l.hydration_glasses !== null ? 'glasses of water ' + l.hydration_glasses : null,
+      l.pain_level !== null ? 'pain ' + l.pain_level : null,
+      l.fetal_kicks !== null ? 'movements ' + l.fetal_kicks : null,
+    ]
+      .filter(Boolean)
+      .join(', '),
     metadata: { recordedDate: l.log_date },
   };
 }

@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useApi, type Safety, type State } from '../api';
+import type { SavedLog } from '../logReceipt';
 import { useWrite } from '../hooks/useWrite';
 import { delivery, option } from './phoneEffects';
 import type { DraftFile, DraftQueue, LogInput } from './queue';
@@ -44,10 +45,10 @@ export async function prepareWrites(owner: { scope: string; deviceId: string }, 
 export function useLog(state: State) {
   const queue = useContext(Drafts);
   const write = useWrite(state);
-  return async (payload: LogInput) => {
+  const saving = useRef<Promise<SavedLog | undefined> | null>(null);
+  const save = async (payload: LogInput) => {
     if (!phone.installed) {
-      const result = await write<{ safety: Safety }>('logs', payload);
-      return result.safety;
+      return write<SavedLog>('logs', payload);
     }
     if (!queue || phone.platform === 'web' || !phone.paired || phone.suspended)
       throw new Error('Unlock and reconnect before saving.');
@@ -61,6 +62,10 @@ export function useLog(state: State) {
     });
     delivery.cue('save');
   };
+  return (payload: LogInput) =>
+    (saving.current ??= save(payload).finally(() => {
+      saving.current = null;
+    }));
 }
 
 export function useDraftSync(

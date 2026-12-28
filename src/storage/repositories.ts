@@ -1,3 +1,4 @@
+import { declinedAnswers, cravings } from '../domain/check-in.js';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { z } from 'zod';
 
@@ -57,6 +58,8 @@ export const schemas = {
     sleep_hours: z.number().min(0).max(24).nullable(),
     hydration_glasses: z.int().nonnegative().nullable(),
     symptoms_json: ids,
+    declined_json: declinedAnswers.optional(),
+    cravings: cravings.optional(),
     fetal_kicks: z.int().nonnegative().nullable(),
     free_text: z.string(),
     created_at,

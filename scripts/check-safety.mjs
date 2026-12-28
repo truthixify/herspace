@@ -114,8 +114,24 @@ export async function checkSafety(browser, directory, { base, store, clock }, de
     await page.route('**/api/logs', async (route) => {
       waiting.resolve();
       await gate.promise;
+      const response = await route.fetch();
+      const actual = await response.json();
+      assert.equal(actual.receipt.entryId, actual.log.id);
       await route.fulfill({
-        json: { safety: { level: 'normal', actionAdvice: [] }, safetyLevel: 'normal' },
+        response,
+        json: {
+          ...actual,
+          safety: {
+            ...actual.safety,
+            level: 'normal',
+            actionAdvice: [],
+            reasons: [],
+            guidance: undefined,
+            bannerBody: undefined,
+            bannerTitle: undefined,
+          },
+          safetyLevel: 'normal',
+        },
       });
     });
     await click('Save check-in');

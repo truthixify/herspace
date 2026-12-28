@@ -1,3 +1,4 @@
+import { fieldName, type Answer } from '../../../src/domain/check-in';
 import { useContext, useState } from 'react';
 import { CloudOff, RefreshCw } from 'lucide-react';
 import { Sheet } from '../components/Sheet';
@@ -8,6 +9,8 @@ import { Drafts, RetrySync, usePending } from './drafts';
 
 function details(info: {
   symptoms: string[];
+  declined?: Answer[];
+  cravings?: string | null;
   pain_level: number | null;
   mood: string | null;
   free_text: string;
@@ -22,6 +25,10 @@ function details(info: {
     info.energy_level != null ? 'Energy ' + info.energy_level + '/5' : '',
     info.hydration_glasses != null ? info.hydration_glasses + ' glasses' : '',
     info.sleep_hours != null ? info.sleep_hours + ' hours asleep' : '',
+    info.cravings ? 'Cravings · ' + info.cravings : '',
+    info.declined?.length
+      ? 'Prefer not to say · ' + info.declined.map((key) => fieldName[key]).join(', ')
+      : '',
     info.free_text,
   ]
     .filter(Boolean)
@@ -60,7 +67,11 @@ function Comparison({ entry }: { entry: Draft }) {
               ' · ' +
               (value.fetal_kicks !== null
                 ? value.fetal_kicks + ' movement'
-                : details({ ...value, symptoms: value.symptoms_json })),
+                : details({
+                    ...value,
+                    declined: value.declined_json,
+                    symptoms: value.symptoms_json,
+                  })),
           );
           return;
         }

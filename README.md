@@ -103,6 +103,8 @@ The [export and removal API](docs/access.md#export-and-removal) lets a paired ow
 
 A check-in, movement, period, care action or reminder response carries a stable [event ID and capture time](docs/spec.md#53-repeat-safe-writes-and-schedule-reconciliation). Retrying the same request after a lost response recovers its original receipt. Local saves survive a failed optional memory transfer.
 
+A new check-in starts blank. You can record zero, leave a question unanswered or use **Prefer not to say** for specific questions. The ring opens optional date entry. **History** shows each check-in separately with its capture time, even if you add several on the same day. If a receipt is missing, keep the same details and retry to recover the original entry.
+
 A web check-in remains in memory when you close the sheet. Resume and retry it before reloading or leaving. Only an alert marker and an opaque acknowledgement ID are kept in tab storage when available. A failed voice request cannot assess the recording. See [CDC maternal warning signs](https://www.cdc.gov/hearher/maternal-warning-signs/index.html) and [NHS guidance on changes in movement](https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/).
 
 - Cycle estimates use the intervals between up to six recent period starts. Dates can shift. Do not rely on this calendar for contraception. See [Johns Hopkins Medicine on the fertile window](https://www.hopkinsmedicine.org/health/wellness-and-prevention/calculating-your-monthly-fertility-window).

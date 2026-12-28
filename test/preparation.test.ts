@@ -118,7 +118,7 @@ it('migrates an occupied prior store and preserves the original version if a wak
     store.profiles.create(profile);
     store.logs.create(log);
     db.exec(
-      'DROP TABLE safety_notices;DROP TABLE audit_events;DROP TABLE wake_policy;DROP TABLE preparations;DROP TABLE wake_runs;PRAGMA user_version=10;CREATE TABLE wake_runs(block INTEGER)',
+      'DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; DROP TABLE audit_events;DROP TABLE wake_policy;DROP TABLE preparations;DROP TABLE wake_runs;PRAGMA user_version=10;CREATE TABLE wake_runs(block INTEGER)',
     );
     db.close();
     expect(() => openDatabase(path)).toThrow(/already exists/);
@@ -130,7 +130,11 @@ it('migrates an occupied prior store and preserves the original version if a wak
     db.exec('DROP TABLE wake_runs');
     db.close();
     db = openDatabase(path);
-    expect(repositories(db).logs.get(log.id)).toEqual(log);
+    expect(repositories(db).logs.get(log.id)).toEqual({
+      ...log,
+      declined_json: [],
+      cravings: null,
+    });
     expect(db.prepare('SELECT count(*) n FROM preparations').get()?.n).toBe(0);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     db.close();

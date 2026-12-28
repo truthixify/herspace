@@ -1,3 +1,5 @@
+import { fieldName, observationText, checkAnswers } from '../../../src/domain/check-in';
+import { DeclinedAnswers, declinedFields } from './DeclinedAnswers';
 import { useState, useRef, useLayoutEffect, type FormEvent } from 'react';
 import type { HistoryItem } from '../../../src/server/history';
 import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
@@ -24,7 +26,9 @@ export function EntryFacts({ item }: { item: HistoryItem }) {
       ['Hydration', v.hydration_glasses === null ? null : v.hydration_glasses + ' glasses'],
       ['Symptoms', v.symptoms_json.map((s) => s.replaceAll('_', ' ')).join(', ')],
       ['Movements', v.fetal_kicks],
+      ['Cravings', v.cravings],
       ['Notes', v.free_text],
+      ['Prefer not to say', v.declined_json?.map((key) => fieldName[key]).join(', ')],
     );
   else if ('activity_id' in v)
     rows.push(
@@ -186,7 +190,12 @@ function Fields({ item, date }: { item: HistoryItem; date: string }) {
                 <input type="number" name="fetal_kicks" min="0" defaultValue={v.fetal_kicks} />
               </label>
             )}
+            <label>
+              What are you craving?
+              <input name="cravings" defaultValue={v.cravings ?? ''} maxLength={500} />
+            </label>
             {notes(v.free_text, 'free_text')}
+            <DeclinedAnswers saved={v.declined_json} />
           </>
         )}
       </>
@@ -230,6 +239,7 @@ function fields(form: HTMLFormElement) {
       result[key] = value ? Number(value) : null;
     else result[key] = value || null;
   }
+  if (values.has('free_text')) result.declined = declinedFields(values);
   return result;
 }
 
@@ -271,9 +281,22 @@ export function Correction({
         currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
         symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
         painLevel: typeof patch.pain_level === 'number' ? patch.pain_level : null,
-        text: String(patch.free_text ?? patch.notes ?? ''),
+        text: observationText({
+          free_text: String(patch.free_text ?? patch.notes ?? ''),
+          cravings: String(patch.cravings ?? ''),
+        }),
       });
       warn(safety);
+      if ('free_text' in patch) {
+        const invalid = checkAnswers({
+          ...patch,
+          declined: declinedFields(new FormData(e.currentTarget)),
+        });
+        if (invalid) {
+          report(invalid);
+          return;
+        }
+      }
       show(patch);
       return;
     }

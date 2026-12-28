@@ -1,3 +1,10 @@
+import {
+  declinedAnswers,
+  checkAnswers,
+  observationText,
+  observationLabel,
+  hasObservation,
+} from '../domain/check-in.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { sharedSources, type RemovalLedger } from '../access/removals.js';
 import { createHash } from 'node:crypto';
@@ -212,8 +219,12 @@ const period = schemas.cycle_periods
   .partial()
   .strict();
 const checkIn = schemas.daily_logs
-  .omit({ id: true, profile_id: true, created_at: true, symptoms_json: true })
-  .extend({ free_text: notes, symptoms: z.array(z.string().trim().min(1).max(64)).max(32) })
+  .omit({ id: true, profile_id: true, created_at: true, symptoms_json: true, declined_json: true })
+  .extend({
+    declined: declinedAnswers,
+    free_text: notes,
+    symptoms: z.array(z.string().trim().min(1).max(64)).max(32),
+  })
   .partial()
   .strict();
 const movement = z.strictObject({
@@ -249,7 +260,7 @@ function reassess(scope: Scope, source: Source, entry: DailyLog) {
     currentOrRecentPregnancy: !!source.episode_id || tracking.currentOrRecentPregnancy,
     symptoms: entry.symptoms_json,
     painLevel: entry.pain_level,
-    text: entry.free_text,
+    text: observationText(entry),
   });
   if (!scope.consent.demonstration) requireReading(db, profile.id, safety);
   removeSafetyNote(scope, entry.id);
@@ -260,8 +271,7 @@ function reassess(scope: Scope, source: Source, entry: DailyLog) {
       profile_id: profile.id,
       role: 'companion',
       input_mode: 'text',
-      transcript:
-        entry.free_text || entry.symptoms_json.join(', ') || 'Pain ' + entry.pain_level + '/10',
+      transcript: observationLabel(entry, entry.symptoms_json),
       reply_text: safety.bannerBody ?? safety.actionAdvice.join(' '),
       safety_level: safety.level,
       created_at: entry.created_at,
@@ -403,14 +413,22 @@ export async function changeHistory(
       store.periods.update(id, updated);
       refreshLastPeriod(scope, existing.start_date);
     } else if ('log_date' in existing) {
-      const { symptoms, ...fields } =
+      const { symptoms, declined, ...fields } =
         source.kind === 'movement' ? checkIn.parse(movement.parse(data)) : checkIn.parse(data);
       if (fields.fetal_kicks != null && !source.episode_id)
         throw new HTTPError(409, 'Movement history belongs to its original pregnancy.');
       localDate = fields.log_date ?? localDate;
       if (localDate > today) throw new HTTPError(422, 'Choose today or an earlier date.');
+      const issue = checkAnswers({
+        ...existing,
+        ...fields,
+        symptoms: symptoms ?? existing.symptoms_json,
+        declined: declined ?? existing.declined_json,
+      });
+      if (issue) throw new HTTPError(422, issue);
       revisedLog = store.logs.update(id, {
         ...fields,
+        ...(declined ? { declined_json: declined.sort() } : {}),
         ...(symptoms ? { symptoms_json: [...new Set(symptoms)].sort() } : {}),
       });
     } else if ('activity_id' in existing) {
@@ -426,6 +444,7 @@ export async function changeHistory(
     const cleanup = retireRevision(db, source, now, existing, localDate);
     if (revisedLog) safety = reassess(scope, source, revisedLog);
     const index =
+      (!revisedLog || hasObservation({ ...revisedLog, symptoms: revisedLog.symptoms_json })) &&
       !openNotice(db, profile.id) &&
       !!previous &&
       previous.grant_id === scope.consent.grant('memory') &&

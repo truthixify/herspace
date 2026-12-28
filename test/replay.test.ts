@@ -219,7 +219,7 @@ it('retains all eight original tables and rolls back a migration interrupted aft
     const expected = {
       profiles: profile,
       periods: period,
-      logs: log,
+      logs: { ...log, declined_json: [], cravings: null },
       sessions: session,
       conversations: conversation,
       records: record,
@@ -441,7 +441,7 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   const path = legacy();
   let db = openDatabase(path);
   db.exec(`
-   DROP TABLE safety_notices;DROP TABLE audit_events;
+   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; DROP TABLE audit_events;
    DROP TABLE wake_policy;
    DROP TABLE wake_runs;
    DROP TABLE preparations;
@@ -478,6 +478,6 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   db.close();
   db = openDatabase(path);
   expect(db.prepare('SELECT * FROM provider_jobs').get()).toEqual(job);
-  expect(repositories(db).logs.get(log.id)).toEqual(log);
+  expect(repositories(db).logs.get(log.id)).toEqual({ ...log, declined_json: [], cravings: null });
   db.close();
 });

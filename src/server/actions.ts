@@ -1,3 +1,10 @@
+import {
+  declinedAnswers,
+  checkAnswers,
+  observationText,
+  observationLabel,
+  hasObservation,
+} from '../domain/check-in.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { transaction } from '../storage/db.js';
 import { trackingFor, sourceMatches } from '../storage/episodes.js';
@@ -108,9 +115,10 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
 }
 
 const logSchema = schemas.daily_logs
-  .omit({ id: true, profile_id: true, created_at: true, symptoms_json: true })
+  .omit({ id: true, profile_id: true, created_at: true, symptoms_json: true, declined_json: true })
   .partial()
   .extend({
+    declined: declinedAnswers.optional(),
     currentOrRecentPregnancy: z.boolean().optional(),
     minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
     symptoms: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
@@ -121,6 +129,9 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   const { store, profile, now, events } = scope;
   const data = logSchema.parse(body);
   data.symptoms = [...new Set(data.symptoms)].sort();
+  if (data.declined) data.declined.sort();
+  const issue = checkAnswers(data);
+  if (issue) throw new HTTPError(422, issue);
   const created_at = capture?.occurredAt ?? now.toISOString();
   const capturedDay = localTime(new Date(created_at), capture?.timeZone ?? profile.timezone).date;
   const log_date = data.log_date ?? capturedDay;
@@ -128,7 +139,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   const tracking = trackingFor(store, profile, localTime(now, profile.timezone).date);
   const safety = evaluateClinicalSafety({
     mode: profile.mode,
-    text: data.free_text,
+    text: observationText(data),
     currentOrRecentPregnancy: tracking.currentOrRecentPregnancy || data.currentOrRecentPregnancy,
     minimumLevel: data.minimumLevel,
     symptoms: data.symptoms,
@@ -152,20 +163,23 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
         sleep_hours: data.sleep_hours ?? null,
         hydration_glasses: data.hydration_glasses ?? null,
         symptoms_json: data.symptoms,
+        declined_json: data.declined ?? [],
+        cravings: data.cravings ?? null,
         fetal_kicks: data.fetal_kicks ?? null,
         free_text: data.free_text,
         created_at,
       });
+      if (entry.fetal_kicks !== null && (entry.declined_json?.length || entry.cravings))
+        scope.db
+          .prepare("UPDATE entry_sources SET kind='log' WHERE profile_id=? AND source_id=?")
+          .run(profile.id, id);
       if (safety.level !== 'normal')
         store.conversations.create({
           id: 'checkin-' + id,
           profile_id: profile.id,
           role: 'companion',
           input_mode: 'text',
-          transcript:
-            data.free_text ||
-            data.symptoms.map((s) => s.replaceAll('_', ' ')).join(', ') ||
-            `Pain ${data.pain_level}/10`,
+          transcript: observationLabel(data, data.symptoms),
           reply_text: safety.bannerBody ?? safety.actionAdvice.join(' '),
           safety_level: safety.level,
           created_at,
@@ -183,7 +197,7 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
           Date.parse(created_at) + 7200000 > now.getTime()
         )
           schedulePainCheck(store, profile.id, id, created_at);
-        enqueueMemory(scope, id, created_at);
+        if (hasObservation(data)) enqueueMemory(scope, id, created_at);
       }
       return { id, value: entry };
     },

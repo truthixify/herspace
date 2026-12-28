@@ -66,7 +66,9 @@ const response = (clientEventId: string) => {
       revision: 1,
       replayed: false,
     },
-    log: { id },
+    log: { id, created_at: original.occurredAt, log_date: '2026-12-27' },
+    memoryStatus: 'off',
+    safetyLevel: 'urgent',
     safety: localSafety({ ...original, review: false }),
   };
 };
@@ -459,4 +461,57 @@ it('cancels a stalled connection without dropping the pending event or requiring
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('reopens unanswered ratings, explicit choices and zero measurements exactly, retaining urgent craving text', async () => {
+  const storage = new DeviceFile();
+  const queue = await new DraftFile(storage).open(target);
+  const blank = {
+    ...original,
+    payload: {
+      ...original.payload,
+      symptoms: [],
+      pain_level: null,
+      minimumLevel: 'normal' as const,
+    },
+  };
+  expect(() => queue.append(blank)).toThrow(/Choose/);
+  expect(() =>
+    queue.append({
+      ...blank,
+      payload: { ...blank.payload, pain_level: 0, declined: ['pain_level'] },
+    }),
+  ).toThrow(/Clear/);
+  const entry: Omit<Draft, 'review'> = {
+    ...blank,
+    payload: {
+      ...blank.payload,
+      hydration_glasses: 0,
+      declined: ['energy_level'],
+      cravings: 'I have chest pain',
+    },
+  };
+  await queue.append(entry);
+  queue.close();
+  const reopened = await new DraftFile(storage).open(target);
+  expect(reopened.read().book.alert).toBe(true);
+  expect(reopened.read().book.items).toEqual([{ ...entry, review: false }]);
+  const service = {
+    verify: async () => target,
+    send: async () => {
+      const reply = response(entry.clientEventId);
+      return {
+        ...reply,
+        log: {
+          ...reply.log,
+          created_at: new Date(Date.parse(entry.occurredAt) + 1000).toISOString(),
+        },
+      };
+    },
+    accepted: vi.fn(),
+  };
+  await reopened.sync(service);
+  expect(reopened.read().status).toBe('unverified');
+  expect(service.accepted).not.toHaveBeenCalled();
+  expect(reopened.read().book.items).toEqual([{ ...entry, review: false }]);
 });

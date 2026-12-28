@@ -153,7 +153,7 @@ The original eight tables form the migration baseline. Migrate existing database
    (`'spotting' | 'light' | 'medium' | 'heavy'`), `notes`, `created_at`.
 3. `daily_logs`: `id`, `profile_id`, `log_date`, `mood` (`'calm' | 'happy' | 'sensitive' | 'anxious'
 | 'low' | 'exhausted'`), `energy_level` (`1..5`), `pain_level` (`0..10`), `sleep_hours`,
-   `hydration_glasses`, `symptoms_json`, `fetal_kicks` (nullable int, Pregnancy Mode), `free_text`,
+   `hydration_glasses`, `symptoms_json`, `declined_json`, `cravings`, `fetal_kicks` (nullable int, Pregnancy Mode), `free_text`,
    `created_at`.
 4. `relief_sessions`: `id`, `profile_id`, `activity_id`, `activity_title`, `phase_or_trimester`,
    `started_at`, `completed_at`, `pain_before`, `pain_after`, `helped` (`-1 | 0 | 1`), `notes`.
@@ -296,6 +296,8 @@ Fetch a single current entry with `GET /api/history/:kind/:id` when comparing co
 The [access contract](access.md) also defines `GET /api/session`, `POST /api/session/refresh`, the separate sample routes, the verification header, scope checks and the synthetic identity adapter. Owner sessions and provider grants have independent lifetimes.
 
 ### 5.3 Repeat-safe writes and schedule reconciliation
+
+For `POST /api/logs` and check-in corrections, `declined` lists unique unanswered field names drawn from `mood`, `energy_level`, `pain_level`, `sleep_hours`, `hydration_glasses`, `symptoms`, `cravings` and `free_text`. The stored log returns this list as `declined_json`. A blank field carries no measurement. An explicit zero remains a measurement where allowed. Reject empty submissions and conflicting choices. Accept up to 500 characters of craving text and evaluate it with the notes for urgent signals. Return the optional processing state in `memoryStatus`. Verify the event, source, time, date and safety level before confirming a receipt.
 
 A check-in includes an opaque `clientEventId` generated once, `occurredAt` with offset, `timeZone` and `episodeId` when relevant. Send the same ID as `Idempotency-Key` on every retry. During migration, accept a legacy online submission without this envelope only from an explicitly supported older client. Never queue or automatically retry an unkeyed write. After migration require keys for all replayable mutations.
 

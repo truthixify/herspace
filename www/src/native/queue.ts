@@ -1,15 +1,23 @@
+import {
+  checkAnswers,
+  declinedAnswers,
+  cravings,
+  observationText,
+} from '../../../src/domain/check-in.js';
+import { confirmedLog } from '../logReceipt.js';
 import { z } from 'zod';
 import {
   evaluateClinicalSafety,
   higherSafety,
-  guidanceKeys,
   type Safety,
 } from '../../../src/domain/safety-rules.js';
 
 const level = z.enum(['normal', 'caution', 'urgent']);
 const checkIn = z.strictObject({
   log_date: z.iso.date().optional(),
-  pain_level: z.int().min(0).max(10),
+  pain_level: z.int().min(0).max(10).nullable(),
+  declined: declinedAnswers.optional(),
+  cravings: cravings.optional(),
   mood: z
     .string()
     .refine((m) => ['calm', 'happy', 'sensitive', 'anxious', 'low', 'exhausted'].includes(m))
@@ -52,27 +60,6 @@ const current = z.strictObject({
   alert: z.boolean(),
   read: z.string().max(128).optional(),
 });
-const ack = z.object({
-  receipt: z.object({
-    clientEventId: z.string(),
-    entryId: z.string().min(1),
-    receivedAt: z.iso.datetime(),
-    revision: z.int().positive(),
-    replayed: z.boolean(),
-  }),
-  log: z.object({ id: z.string().min(1) }),
-  safety: z.object({
-    level,
-    rulesVersion: z.string(),
-    reasons: z.array(z.string()),
-    guidance: z.enum(guidanceKeys).optional(),
-    actionAdvice: z.array(z.string()),
-    addToVisitBrief: z.boolean(),
-    bannerTitle: z.string().optional(),
-    bannerBody: z.string().optional(),
-  }),
-});
-
 type Book = z.infer<typeof current>;
 export type Draft = z.infer<typeof item>;
 export type LogInput = z.infer<typeof log>;
@@ -103,7 +90,7 @@ export function localSafety(draft: Draft): Safety {
     mode: draft.episodeId ? 'pregnancy' : 'cycle',
     ...('symptoms' in info
       ? {
-          text: info.free_text,
+          text: observationText(info),
           symptoms: info.symptoms,
           minimumLevel: info.minimumLevel,
           painLevel: info.pain_level,
@@ -256,6 +243,8 @@ export class DraftQueue {
   append(capture: z.input<typeof record>) {
     const parsed = record.safeParse(capture);
     if (!parsed.success) throw new Error('Review the date and check-in values before saving.');
+    const invalid = checkAnswers(parsed.data.payload);
+    if (invalid) throw new Error(invalid);
     const draft = { ...parsed.data, review: false };
     return this.update((book) => {
       if (book.items.length >= 100)
@@ -318,14 +307,13 @@ export class DraftQueue {
           this.show('unverified');
           return;
         }
-        reply = ack.parse(
+        reply = confirmedLog(
           await this.transfer((signal) => service.send({ ...capture, ...payload }, signal)),
+          capture,
+          payload,
         );
         this.guard();
-        if (
-          reply.receipt.clientEventId !== first.clientEventId ||
-          reply.receipt.entryId !== reply.log.id
-        ) {
+        if (!reply) {
           this.show('unverified');
           return;
         }

@@ -68,11 +68,13 @@ describe('SQLite store', () => {
       expect(() => store.profiles.delete(profile.id)).toThrow(/foreign key/i);
       expect(() => store.logs.update(log.id, { pain_level: 11 })).toThrow();
       expect(store.logs.list({ profile_id: 'someone-else' })).toEqual([]);
-      expect(store.logs.list({ profile_id: profile.id })).toEqual([log]);
+      expect(store.logs.list({ profile_id: profile.id })).toEqual([
+        { ...log, declined_json: [], cravings: null },
+      ]);
       const expected = {
         profiles: { ...profile, display_name: 'Ada' },
         periods: { ...period, notes: 'updated' },
-        logs: { ...log, symptoms_json: ['fatigue'] },
+        logs: { ...log, declined_json: [], cravings: null, symptoms_json: ['fatigue'] },
         sessions: { ...session, pain_after: 2 },
         conversations: { ...conversation, cited_record_ids_json: ['record'] },
         records: { ...record, pinecone_synced: 1 },
