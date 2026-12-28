@@ -328,3 +328,10 @@ html[data-private-cover] #root dialog {
 .access-note p + p {
   margin-top: 8px;
 }
+
+.privacy-info.service-facts > div + div {
+  margin-top: 12px;
+}
+.service-facts dd {
+  overflow-wrap: anywhere;
+}

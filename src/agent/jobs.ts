@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { recordView } from '../vault/review.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -37,10 +38,10 @@ export function enqueueMemory(
   const extra = document ? consent.atCapture('document-memory', occurredAt) : null;
   if (!grant || extra === 0) return;
   db.prepare(
-    `INSERT OR IGNORE INTO provider_jobs(profile_id,source_id,revision,destination,grant_id,document_grant_id,status)
-    SELECT profile_id,source_id,revision,'memory',?,?,'pending' FROM entry_sources
+    `INSERT OR IGNORE INTO provider_jobs(profile_id,source_id,revision,destination,grant_id,document_grant_id,status,operation_id,support_reference,updated_at,evidence)
+    SELECT profile_id,source_id,revision,'memory',?,?,'pending',?,?,?,'none' FROM entry_sources
     WHERE profile_id=? AND source_id=? AND removed_at IS NULL`,
-  ).run(grant, extra, profile.id, sourceId);
+  ).run(grant, extra, randomUUID(), randomUUID(), scope.now.toISOString(), profile.id, sourceId);
 }
 function jobFor(scope: JobContext, sourceId: string) {
   const row = scope.db
@@ -126,25 +127,29 @@ export async function processMemory(scope: JobContext, sourceId: string) {
   const args = [profile.id, sourceId, job.revision];
   const claimed = db
     .prepare(
-      "UPDATE provider_jobs SET status='sending',attempts=attempts+1,lease_until=?,next_at=NULL " +
+      "UPDATE provider_jobs SET status='sending',attempts=attempts+1,lease_until=?,next_at=NULL,updated_at=?,evidence=CASE WHEN status IN ('sending','uncertain') THEN 'unknown' ELSE evidence END " +
         condition +
         ' AND status=? AND attempts=?',
     )
-    .run(lease, ...args, job.status, job.attempts);
+    .run(lease, timestamp, ...args, job.status, job.attempts);
   if (!claimed.changes) return jobFor(scope, sourceId)?.status ?? 'cancelled';
-  function finish(state: Job['status'], retry = false) {
+  function finish(
+    state: Job['status'],
+    retry = false,
+    evidence: 'confirmed' | 'accepted' | 'unknown' | 'refused' | 'none' = 'unknown',
+  ) {
     const next = retry
       ? new Date(now.getTime() + (attempts === 0 ? 30000 : 120000)).toISOString()
       : null;
     db.prepare(
-      'UPDATE provider_jobs SET status=?,next_at=?,lease_until=NULL ' +
+      'UPDATE provider_jobs SET status=?,next_at=?,lease_until=NULL,evidence=?,updated_at=? ' +
         condition +
         " AND status='sending' AND lease_until=?",
-    ).run(state, next, ...args, lease);
+    ).run(state, next, evidence, timestamp, ...args, lease);
     return jobFor(scope, sourceId)?.status ?? 'cancelled';
   }
   const current = source(scope, job);
-  if (!current) return finish('cancelled');
+  if (!current) return finish('cancelled', false, attempts ? 'unknown' : 'none');
   try {
     const uncertain = job.status === 'uncertain' || job.status === 'sending';
     const lookup = () => memory.hasRevision(profile.id, sourceId, job.revision);
@@ -161,19 +166,25 @@ export async function processMemory(scope: JobContext, sourceId: string) {
       });
     if (!source(scope, job)) return finish('cancelled');
     if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
-    return finish('complete');
+    return finish('complete', false, received ? 'confirmed' : 'accepted');
   } catch (error) {
     if (!source(scope, job)) return finish('cancelled');
-    if (
-      job.attempts >= 2 ||
-      !(error instanceof GatewayError) ||
-      (error.status > 0 && error.status < 500 && ![408, 429].includes(error.status))
-    )
-      return finish('failed');
-    return finish(
-      error.status === 429 && ['pending', 'retry'].includes(job.status) ? 'retry' : 'uncertain',
-      true,
-    );
+    const refused =
+      error instanceof GatewayError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      ![408, 429].includes(error.status);
+    const limited =
+      error instanceof GatewayError &&
+      error.status === 429 &&
+      ['pending', 'retry'].includes(job.status);
+    const evidence =
+      (refused || limited) && !['uncertain', 'sending'].includes(job.status)
+        ? 'refused'
+        : 'unknown';
+    if (job.attempts >= 2 || !(error instanceof GatewayError) || refused)
+      return finish('failed', false, evidence);
+    return finish(limited ? 'retry' : 'uncertain', true, evidence);
   }
 }
 

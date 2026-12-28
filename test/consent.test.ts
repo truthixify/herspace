@@ -343,3 +343,57 @@ it('rejects mismatched Box bindings and unavailable live features without mockin
   expect(await saveLog(owner, { mood: 'calm' })).toMatchObject({ memorySynced: false });
   expect(transport).not.toHaveBeenCalled();
 });
+
+it('distinguishes an explicit decline from a failed request and a withdrawal from an earlier response', async () => {
+  const transport = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const scope = await services(transport);
+  const { consent } = scope;
+  const status = () => consent.list().find((x) => x.purpose === 'box');
+  expect(status()).toMatchObject({
+    availability: 'configured',
+    permission: 'undecided',
+    enabled: false,
+    latestJob: null,
+  });
+  consent.decide('box', false, 1);
+  expect(status()).toMatchObject({
+    availability: 'configured',
+    permission: 'declined',
+    enabled: false,
+    status: 'off',
+    latestJob: null,
+  });
+  await expect(scope.box.ensureFolderStructure()).rejects.toThrow();
+  expect(transport).not.toHaveBeenCalled();
+  expect(status()?.latestJob).toBeNull();
+  consent.decide('box', true, 1);
+  await expect(scope.box.ensureFolderStructure()).rejects.toThrow();
+  expect(status()).toMatchObject({
+    availability: 'degraded',
+    permission: 'allowed',
+    enabled: true,
+    latestJob: { stage: 'refused', currentGrant: true },
+  });
+  const request = status()!.latestJob!;
+  expect(consent.inspectOperation(request.id)).toEqual({ ...request, affectedRecord: null });
+  consent.decide('box', false, 1);
+  expect(status()).toMatchObject({
+    availability: 'configured',
+    permission: 'withdrawn',
+    status: 'off',
+    enabled: false,
+    latestJob: { stage: 'refused', currentGrant: false },
+  });
+  consent.decide('box', true, 1);
+  expect(status()).toMatchObject({ status: 'on', latestJob: { currentGrant: false } });
+  scope.gate.providers!.box = { ...terms('unassigned'), version: 2 };
+  expect(status()).toMatchObject({
+    availability: 'unavailable',
+    permission: 'review',
+    enabled: false,
+    latestJob: null,
+  });
+  expect(consent.inspectOperation(request.id)).toBeNull();
+});

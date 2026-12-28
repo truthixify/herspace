@@ -1,3 +1,4 @@
+import { ownerSchema } from '../storage/version.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { z } from 'zod';
@@ -33,6 +34,7 @@ const routes = new Set([
   'POST /api/exports',
 ]);
 const variable = [
+  /^GET \/api\/operations\/[a-f0-9-]{36}$/,
   /^(?:PATCH|GET|DELETE) \/api\/history\/[a-z-]+\/[^/]+$/,
   /^PATCH \/api\/pregnancies\/[a-f0-9-]+$/,
   /^PUT \/api\/consents\/[a-z-]+$/,
@@ -158,7 +160,7 @@ export async function verifyDestination(
     environment: z.literal(row.environment),
     private: z.literal(true),
     ready: z.literal(true),
-    schema: z.literal(9),
+    schema: z.literal(ownerSchema),
   });
   if (!result.safeParse(await smallResult(reply)).success) throw unavailable();
 }

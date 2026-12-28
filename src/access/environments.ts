@@ -221,6 +221,7 @@ export class LocalEnvironments implements Environments {
           'memory_sources',
           'provider_accounts',
           'provider_jobs',
+          'provider_requests',
           'write_receipts',
           'entry_sources',
           'medical_records',

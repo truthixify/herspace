@@ -8,7 +8,7 @@ import { useCalmMotion } from '../motion';
 import { PainScale } from './CheckIn';
 import { Sheet } from './Sheet';
 
-type Result = { session: ReliefSession; memorySynced: boolean };
+type Result = { session: ReliefSession; memoryStatus: string };
 
 function Countdown({ activity, remaining }: { activity: Activity; remaining: number }) {
   const { reduced } = useCalmMotion();
@@ -163,9 +163,13 @@ export function ActivityTimer({ activity, data, refresh, close }: Props) {
               Pain before {result.session.pain_before}/10 · after {result.session.pain_after}/10
             </p>
             <p className="muted">
-              {result.memorySynced
+              {result.memoryStatus === 'complete'
                 ? 'Your feedback will help shape future suggestions.'
-                : 'Saved on your device’s server. Memory sync was unavailable.'}
+                : result.memoryStatus === 'off'
+                  ? 'Saved to your space. No memory transfer was requested.'
+                  : result.memoryStatus === 'cancelled'
+                    ? 'Saved to your space. Memory transfer stopped.'
+                    : 'Saved to your space. Check memory delivery in Sharing choices.'}
             </p>
             <button className="primary" onClick={close}>
               Back to Care

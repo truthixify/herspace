@@ -290,6 +290,18 @@ it('reports a saved entry while the single authorized transfer is still in fligh
   await called.promise;
   try {
     const replay = await saveLog(scope, request, captured);
+    expect(scope.consent.list().find((x) => x.purpose === 'memory')).toMatchObject({
+      permission: 'allowed',
+      availability: 'configured',
+      latestJob: {
+        kind: 'memory-write',
+        stage: 'sending',
+        destinationState: 'pending',
+        retryEligible: false,
+        revision: 1,
+      },
+      recentRequest: { stage: 'sending', destinationState: 'pending' },
+    });
     expect(replay).toMatchObject({
       receipt: { replayed: true },
       memorySynced: false,
@@ -302,6 +314,10 @@ it('reports a saved entry while the single authorized transfer is still in fligh
     delivery.resolve(Response.json({ upserted_count: 1 }));
   }
   const result = await first;
+  expect(scope.consent.list().find((x) => x.purpose === 'memory')).toMatchObject({
+    latestJob: { stage: 'complete', destinationState: 'accepted' },
+    recentRequest: { stage: 'response', destinationState: 'response' },
+  });
   expect(result.memorySynced).toBe(true);
   expect(await saveLog(scope, request, captured)).toMatchObject({
     log: result.log,
@@ -318,6 +334,25 @@ it('recovers an unknown outcome by fetching its specific revision before any rep
   const first = await saveLog(scope, body, captured);
   const id = first.log.id;
   expect(first).toMatchObject({ memorySynced: false, memoryStatus: 'uncertain' });
+  const activity = () => scope.consent.list().find((x) => x.purpose === 'memory')!;
+  const before = scope.store.logs.get(id);
+  const opaque = activity().latestJob!;
+  expect(opaque).toMatchObject({
+    stage: 'uncertain',
+    destinationState: 'unknown',
+    attempts: 1,
+    retryEligible: false,
+    recipient: 'Pinecone',
+  });
+  expect(z.uuid().parse(opaque.reference)).not.toBe(opaque.id);
+  expect(scope.consent.inspectOperation(opaque.id)).toMatchObject({
+    ...opaque,
+    affectedRecord: id,
+  });
+  expect(JSON.stringify(opaque)).not.toContain(id);
+  expect(JSON.stringify(activity())).not.toMatch(
+    /memory1|pain_level|documents\/upsert|one\b.*Pinecone.*user:/,
+  );
   expect((await saveLog(scope, body, captured)).receipt.replayed).toBe(true);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
   fetchImpl.mockResolvedValueOnce(
@@ -325,6 +360,15 @@ it('recovers an unknown outcome by fetching its specific revision before any rep
   );
   const later = { ...scope, now: new Date(Date.parse(now) + 30000) };
   await drainMemory(later);
+  expect(activity().latestJob).toMatchObject({
+    id: opaque.id,
+    reference: opaque.reference,
+    stage: 'complete',
+    destinationState: 'confirmed',
+    attempts: 2,
+    retryEligible: false,
+  });
+  expect(scope.store.logs.get(id)).toEqual(before);
   expect(await saveLog(later, body, captured)).toMatchObject({
     memorySynced: true,
     memoryStatus: 'complete',
@@ -391,4 +435,45 @@ it('bounds attempts and suppresses a retry on permanent failure or source remova
     await processMemory({ ...scope, now: new Date(Date.parse(now) + 500000) }, removed.log.id),
   ).toBe('cancelled');
   expect(fetchImpl).toHaveBeenCalledTimes(5);
+});
+
+it('retains preexisting jobs without inventing earlier receipts and rolls back a blocked evidence upgrade', () => {
+  const path = legacy();
+  let db = openDatabase(path);
+  db.exec(`
+   DROP TABLE provider_requests;
+   DROP INDEX operation_id;
+   DROP INDEX latest_job;
+   ALTER TABLE provider_jobs DROP COLUMN operation_id;
+   ALTER TABLE provider_jobs DROP COLUMN support_reference;
+   ALTER TABLE provider_jobs DROP COLUMN evidence;
+   ALTER TABLE provider_jobs DROP COLUMN updated_at;
+   PRAGMA user_version=9;
+   CREATE TABLE provider_requests(collision INTEGER);
+ `);
+  db.prepare(
+    "INSERT INTO provider_jobs(profile_id,source_id,revision,destination,grant_id,status)VALUES(?,?,1,'memory',1,'complete')",
+  ).run(profile.id, log.id);
+  db.close();
+  expect(() => openDatabase(path)).toThrow(/already exists/);
+  db = new DatabaseSync(path);
+  expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
+  expect(db.prepare('SELECT * FROM provider_jobs').get()).not.toHaveProperty('operation_id');
+  expect(repositories(db).logs.get(log.id)).toEqual(log);
+  db.exec('DROP TABLE provider_requests');
+  db.close();
+  db = openDatabase(path);
+  const job = db.prepare('SELECT * FROM provider_jobs').get()!;
+  expect(z.uuid().parse(job.operation_id)).not.toBe(z.uuid().parse(job.support_reference));
+  expect(job).toMatchObject({
+    source_id: log.id,
+    evidence: null,
+    updated_at: null,
+    status: 'complete',
+  });
+  db.close();
+  db = openDatabase(path);
+  expect(db.prepare('SELECT * FROM provider_jobs').get()).toEqual(job);
+  expect(repositories(db).logs.get(log.id)).toEqual(log);
+  db.close();
 });

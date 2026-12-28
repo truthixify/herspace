@@ -66,6 +66,25 @@ function tracePath(provider: string, path: string) {
   return [provider, ':connection', ...safe].join('/');
 }
 
+export function publicTrace(trace: Trace): Trace {
+  if (globalThis.__HERSPACE_DEV__ && trace.outcome === 'preview_mock') return trace;
+  const outcome = trace.status_code >= 200 && trace.status_code < 300 ? 'ok' : 'error';
+  const path = trace.gateway_path.split('/');
+  const method = ['GET', 'POST', 'DELETE'].includes(trace.method) ? trace.method : '—';
+  return {
+    ...trace,
+    method,
+    gateway_path: tracePath(trace.provider, path.slice(2).join('/')),
+    outcome,
+    note:
+      outcome === 'ok'
+        ? 'HTTP response only'
+        : trace.status_code === 0
+          ? 'No response'
+          : 'Request failed',
+  };
+}
+
 export class GatewayError extends Error {
   constructor(
     readonly provider: Provider,
@@ -125,6 +144,7 @@ export class SpritesConnectorClient {
     }
     const base = this.config.HERSPACE_GATEWAY_BASE_URL;
     const url = `${base}/${gatewayProvider}/${connection}/${path}`;
+    const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000);
     const started = performance.now();
     let response: Response | undefined;
     try {
@@ -146,7 +166,9 @@ export class SpritesConnectorClient {
       throw new GatewayError(provider, 0);
     } finally {
       const status = response?.status ?? 0;
-      this.consent?.report(provider, !!response?.ok);
+      finish?.(status);
+      if (globalThis.__HERSPACE_DEV__ && this.preview)
+        this.consent?.report(provider, !!response?.ok);
       const refused = status === 403 || status === 405;
       recordTrace(this.db, {
         id: randomUUID(),
@@ -158,7 +180,7 @@ export class SpritesConnectorClient {
         outcome:
           globalThis.__HERSPACE_DEV__ && this.preview
             ? 'preview_mock'
-            : refused
+            : globalThis.__HERSPACE_DEV__ && refused
               ? 'blocked_by_gateway'
               : response?.ok
                 ? 'ok'

@@ -34,6 +34,8 @@ const check = z.object({
           'audit',
         ]),
         fixture: z.literal(false),
+        availability: z.enum(['unavailable', 'configured', 'degraded']),
+        permission: z.enum(['undecided', 'declined', 'withdrawn', 'review', 'allowed']),
         status: z.enum(['unavailable', 'off', 'waiting', 'degraded', 'on']),
         enabled: z.boolean(),
         granted: z.boolean(),

@@ -1,3 +1,4 @@
+import { ServiceState, permissionLabel, serviceLabel } from '../access/ServiceState';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Database, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useApi, errorMessage, type Inspection } from '../api';
@@ -87,18 +88,31 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
   const [testing, setTesting] = useState(false);
   const [probeError, setProbeError] = useState('');
   const sequence = useRef(0);
+  const pending = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const refresh = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
     const current = ++sequence.current;
     try {
-      const next = await api<Inspection>('sprite/inspect');
+      const next = await api<Inspection>(
+        'sprite/inspect',
+        undefined,
+        'GET',
+        {},
+        AbortSignal.timeout(12000),
+      );
       if (current === sequence.current) {
         setData(next);
         setError('');
       }
     } catch (e) {
-      if (current === sequence.current) setError(errorMessage(e));
+      if (current === sequence.current) {
+        setData(undefined);
+        setError(errorMessage(e));
+      }
     }
+    pending.current = false;
   }, [api]);
   useEffect(() => {
     void refresh();
@@ -108,6 +122,7 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
     return () => {
       clearInterval(timer);
       sequence.current++;
+      pending.current = false;
     };
   }, [refresh]);
   async function verify() {
@@ -143,7 +158,7 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
       {data && (
         <div ref={panel} className="diagnostics">
           <div className="runtime-line">
-            <strong>{preview ? 'Local Preview Connectors' : 'Live Fly Sprite'}</strong>
+            <strong>{preview ? 'Local Preview Connectors' : 'Server mode · Live'}</strong>
             <button
               aria-label="Refresh inspection"
               title="Refresh inspection"
@@ -153,6 +168,23 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
               <RefreshCw size={17} />
             </button>
           </div>
+          {!preview && (
+            <>
+              <p>
+                Checked {new Date(data.observedAt).toLocaleString()}. A running server can have
+                unavailable connections.
+              </p>
+              {data.services.map((service) => (
+                <details key={service.purpose}>
+                  <summary>
+                    {service.recipient} · {service.purpose} · {permissionLabel(service)} ·{' '}
+                    {serviceLabel(service)}
+                  </summary>
+                  <ServiceState technical service={service} />
+                </details>
+              ))}
+            </>
+          )}
           <details className="runtime" open>
             <summary>Runtime identity</summary>
             <dl>
@@ -197,12 +229,12 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
               <AuditIcon size={20} />
               <strong>
                 {verified
-                  ? '0 raw provider API keys in process.env'
+                  ? 'No provider key names detected in process.env'
                   : 'Possible credentials in process.env'}
               </strong>
             </div>
             <p>zeroKeysVerified: {String(verified)}</p>
-            {verified ? (
+            {verified && preview ? (
               <ul>
                 {Object.values(providers).map((provider) => (
                   <li key={provider}>
@@ -212,13 +244,13 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
                 ))}
               </ul>
             ) : (
-              <p>{data.leakedKeyNames.join(', ')}</p>
+              data.leakedKeyNames.length > 0 && <p>{data.leakedKeyNames.join(', ')}</p>
             )}
-            <p>Checks variable names only. No values are shown.</p>
+            <p>Checks variable names only. Values and other storage are outside this check.</p>
           </section>
           <div className="connector-info">
             <p>
-              {preview ? 'Preview adapters' : 'Configured connectors'} ·{' '}
+              {preview ? 'Preview adapters' : 'Connector identifiers set'} ·{' '}
               {data.configuredConnectors
                 .map((c) => providers[c.provider as keyof typeof providers])
                 .join(', ') || 'none'}

@@ -20,6 +20,8 @@
 
 **Entry capabilities.** [Personal entry](managed.md#personal-entry) uses a validated `GET /api/session` response. A signed-out offer distinguishes new reservations from existing-account access. Show personal setup only after confirming the same device, scope and live owner state.
 
+**Operation evidence.** [Service status](managed.md#service-status) adds owner-scoped job and transfer evidence in SQLite schema 10. `GET /api/operations/:id` returns authorized metadata for a particular operation. No HTTP acknowledgment can stand in for an independently reconciled destination receipt.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

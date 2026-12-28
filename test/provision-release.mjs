@@ -117,7 +117,7 @@ function provider(config, mode = {}) {
       const report = {
         owner: body.env.HERSPACE_OWNER_ID,
         environment: body.env.HERSPACE_ENVIRONMENT_ID,
-        schema: 9,
+        schema: mode.schema ?? 10,
         private: true,
         empty: !mode.seed,
         ready: body.argv.at(-1) === '--check-service',
@@ -354,7 +354,7 @@ test('compiled owner initialization is idempotent and never reassigns an existin
   assert.deepEqual(JSON.parse(one.stdout), {
     owner: env.HERSPACE_OWNER_ID,
     environment: env.HERSPACE_ENVIRONMENT_ID,
-    schema: 9,
+    schema: 10,
     private: true,
     empty: true,
     ready: false,
@@ -389,4 +389,15 @@ test('the worker rejects unknown operating modes before opening any database', (
   );
   assert.equal(run.status, 1);
   assert.doesNotMatch(run.stderr, /Error:|at .*\.js:/);
+});
+
+test('an older image with matching install and probe versions cannot become active', async (t) => {
+  const { config, storage } = environment(t);
+  const ledger = storage();
+  ledger.reserve(secret(), 'a');
+  const transport = provider(config, { schema: 9 });
+  const result = await advance(ledger, transport.fly);
+  assert.equal(result.reason, 'schema_mismatch');
+  assert.equal(result.status, 'suspended');
+  assert.equal(result.active_at, null);
 });

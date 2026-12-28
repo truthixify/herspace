@@ -1,3 +1,5 @@
+import { ownerSchema } from './version.js';
+import { createOperations } from './operations.js';
 import { createHistory } from './history.js';
 import { createEpisodes } from './episodes.js';
 import { registerLocalDate, createSourceSchema } from './source-schema.js';
@@ -157,7 +159,7 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
     registerLocalDate(db);
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version > 9)
+      if (typeof version !== 'number' || version > ownerSchema)
         throw new Error('Unsupported database schema version');
       if (version === 0) db.exec(initialSchema);
       if (version < 2) db.exec(consentSchema);
@@ -206,7 +208,8 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
             AND (updated_at<>created_at OR EXISTS(SELECT 1 FROM entry_sources WHERE profile_id='owner')
               OR EXISTS(SELECT 1 FROM pregnancies WHERE profile_id='owner'));
         `);
-      db.exec('PRAGMA user_version = 9');
+      if (version < 10) createOperations(db);
+      db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;
   } catch (error) {

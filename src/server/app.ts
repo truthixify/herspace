@@ -19,6 +19,7 @@ import { indexRecord } from '../agent/memory.js';
 import { companionTurn } from '../agent/orchestrator.js';
 import { maxBoxUpload } from '../connectors/box.js';
 import { audioLimit } from '../connectors/deepgram.js';
+import { publicTrace } from '../connectors/gateway.js';
 import { auditSpriteEnvironment } from '../connectors/telemetry.js';
 import { streamEvents } from '../domain/events.js';
 import { runSchedulerTick } from '../domain/scheduler.js';
@@ -210,6 +211,13 @@ export function createApp(options: Options) {
       }
       throw new HTTPError(404, 'Export unavailable.');
     }
+    if (req.method === 'GET' && path.startsWith('/api/operations/')) {
+      const id = z.uuid().safeParse(path.slice('/api/operations/'.length));
+      const detail =
+        authority && id.success && !searchParams.size ? consent.inspectOperation(id.data) : null;
+      if (!detail) throw new HTTPError(404, 'Operation unavailable.');
+      return sendJson(res, { operation: detail });
+    }
     if (key === 'GET /api/sprite/inspect') {
       const counts = Object.fromEntries(
         Object.keys(schemas).map((table) => [
@@ -219,11 +227,47 @@ export function createApp(options: Options) {
       );
       const pages = Number(db.prepare('PRAGMA page_count').get()?.page_count);
       const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size);
+      const audit = inspect();
+      const services = consent
+        .list()
+        .map(
+          ({
+            purpose,
+            recipient,
+            availability,
+            permission,
+            enabled,
+            version,
+            recentRequest,
+            latestJob,
+          }) => ({
+            purpose,
+            recipient,
+            availability,
+            permission,
+            enabled,
+            version,
+            recentRequest,
+            latestJob,
+          }),
+        );
       return sendJson(res, {
-        ...inspect(),
+        mode: audit.mode,
+        spriteHost: audit.spriteHost,
+        spriteId: audit.spriteId,
+        region: audit.region,
+        dbPath: audit.dbPath,
+        zeroKeysVerified: audit.zeroKeysVerified,
+        leakedKeyNames: globalThis.__HERSPACE_DEV__ && !gate ? audit.leakedKeyNames : [],
+        configuredConnectors: audit.configuredConnectors.map(({ provider, mode }) => ({
+          provider,
+          mode,
+        })),
+        observedAt: clock().toISOString(),
+        services,
         counts,
         dbBytes: pages * pageSize,
-        connector_traces: store.traces.list({}, 40),
+        connector_traces: store.traces.list({}, 40).map(publicTrace),
       });
     }
     if (globalThis.__HERSPACE_DEV__ && key === 'POST /api/demo/load-persona') {

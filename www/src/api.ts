@@ -20,7 +20,23 @@ export type State = ReturnType<typeof dashboard> & {
   setup: ReturnType<typeof setupFor>;
 };
 export type Turn = Awaited<ReturnType<typeof companionTurn>>;
-export type Inspection = ReturnType<typeof auditSpriteEnvironment> & {
+export type ServiceStatus = Pick<
+  State['consents'][number],
+  | 'purpose'
+  | 'recipient'
+  | 'availability'
+  | 'permission'
+  | 'enabled'
+  | 'version'
+  | 'recentRequest'
+  | 'latestJob'
+>;
+export type Operation = NonNullable<ServiceStatus['latestJob']> & { affectedRecord: string | null };
+type Environment = ReturnType<typeof auditSpriteEnvironment>;
+export type Inspection = Omit<Environment, 'gatewayBaseUrl' | 'configuredConnectors'> & {
+  configuredConnectors: Pick<Environment['configuredConnectors'][number], 'provider' | 'mode'>[];
+  observedAt: string;
+  services: ServiceStatus[];
   counts: Record<string, number>;
   dbBytes: number;
   connector_traces: Trace[];

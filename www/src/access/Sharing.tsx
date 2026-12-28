@@ -1,3 +1,4 @@
+import { ServiceState, permissionLabel, serviceLabel } from './ServiceState';
 import { useState } from 'react';
 import { ChevronRight, Link2Off, ShieldCheck } from 'lucide-react';
 import { errorMessage, useApi, type State } from '../api';
@@ -69,10 +70,14 @@ export function Sharing({ data, reload, cleanup }: Props) {
         <div className="form-stack">
           <div>
             <small className="eyebrow">
-              {grant.recipient} · {labels[grant.status]}
+              {grant.recipient} ·{' '}
+              {__HERSPACE_DEV__ && grant.fixture ? labels[grant.status] : permissionLabel(grant)}
             </small>
             <h3>{grant.title}</h3>
           </div>
+          {!grant.fixture && (
+            <ServiceState key={grant.latestJob?.id ?? grant.purpose} service={grant} />
+          )}
           <dl className="privacy-info">
             <dt>What goes to {grant.recipient}</dt>
             <dd>{grant.fields}</dd>
@@ -90,7 +95,7 @@ export function Sharing({ data, reload, cleanup }: Props) {
             )}
             {grant.withdrawnAt && (
               <>
-                <dt>Turned off</dt>
+                <dt>{grant.permission === 'declined' ? 'Declined' : 'Turned off'}</dt>
                 <dd>{readableTime(grant.withdrawnAt)}</dd>
               </>
             )}
@@ -156,6 +161,11 @@ export function Sharing({ data, reload, cleanup }: Props) {
       ) : (
         <>
           <h3>Optional sharing</h3>
+          {data.mode === 'live' && (
+            <p className="access-note">
+              Server mode · Live. Each service has its own availability and permission.
+            </p>
+          )}
           <p>
             Keep tracking, reviewing your history and preparing a visit with everything off. Choose
             each use separately.
@@ -169,7 +179,10 @@ export function Sharing({ data, reload, cleanup }: Props) {
                 <span>
                   {item.title}
                   <small>
-                    {item.recipient} · {labels[item.status]}
+                    {item.recipient} ·{' '}
+                    {__HERSPACE_DEV__ && item.fixture
+                      ? labels[item.status]
+                      : permissionLabel(item) + ' · ' + serviceLabel(item)}
                   </small>
                 </span>
                 <ChevronRight size={17} />

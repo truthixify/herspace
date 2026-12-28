@@ -5,6 +5,7 @@ import { digest, type PersonalGate } from '../access/sessions.js';
 import { connectorIds } from '../connectors/telemetry.js';
 import type { Config } from '../config.js';
 import type { Trace } from '../storage/repositories.js';
+import { beginExchange, serviceActivity, operationDetails } from '../storage/operations.js';
 import { transaction } from '../storage/db.js';
 
 export const consentPurpose = z.enum([
@@ -125,7 +126,8 @@ export class ConsentLedger {
       globalThis.__HERSPACE_DEV__ && this.config.HERSPACE_CONNECTOR_MODE === 'preview';
     const connection = connectorIds(this.config)[provider];
     const terms = this.gate?.providers?.[provider];
-    const recipient = provider === 'llm' ? this.config.HERSPACE_LLM_PROVIDER : recipients[provider];
+    const recipient =
+      provider === 'llm' && connection ? this.config.HERSPACE_LLM_PROVIDER : recipients[provider];
     const pin =
       provider === 'box'
         ? this.db.prepare("SELECT account_digest FROM provider_accounts WHERE provider='box'").get()
@@ -229,6 +231,52 @@ export class ConsentLedger {
     if (extra) this.require(extra);
     this.require(operation[provider]);
   }
+  beginRequest(provider: Provider, timeout: number) {
+    if (
+      globalThis.__HERSPACE_DEV__ &&
+      (this.demonstration || this.config.HERSPACE_CONNECTOR_MODE === 'preview')
+    )
+      return;
+    const purpose = this.extra.getStore() ?? operation[provider];
+    const grant = this.grant(purpose);
+    if (!grant) throw new SharingError(403, 'Review sharing before continuing.');
+    const { recipient, version, destination } = this.disclosure(purpose);
+    const finish = beginExchange(
+      this.db,
+      purpose,
+      recipient,
+      grant,
+      destination,
+      version,
+      timeout,
+      this.clock,
+    );
+    return (status: number) => {
+      finish(status);
+      if (this.current(purpose) === grant) this.report(provider, status >= 200 && status < 300);
+    };
+  }
+  private context(purpose: Purpose, destination: string) {
+    const parent = policies[purpose].requires;
+    return {
+      db: this.db,
+      purpose,
+      destination,
+      grant: this.grant(purpose),
+      parentGrant: parent ? this.grant(parent) : 0,
+      now: this.clock().toISOString(),
+    };
+  }
+  inspectOperation(id: string) {
+    for (const purpose of consentPurpose.options) {
+      const result = operationDetails(
+        this.context(purpose, this.disclosure(purpose).destination),
+        id,
+      );
+      if (result) return result;
+    }
+    return null;
+  }
   report(provider: Provider, success: boolean) {
     if (success) this.failures.delete(provider);
     else this.failures.add(provider);
@@ -237,8 +285,20 @@ export class ConsentLedger {
     return consentPurpose.options.map((purpose) => {
       const { destination, ...info } = this.disclosure(purpose);
       const latest = this.latest(purpose);
+      const { recentRequest, latestJob } = serviceActivity(this.context(purpose, destination));
       const granted = !!this.current(purpose);
       const enabled = granted && (!info.requires || !!this.current(info.requires));
+      const degraded =
+        this.failures.has(info.provider) ||
+        !!(
+          recentRequest?.currentGrant &&
+          ['failed', 'unknown', 'refused'].includes(recentRequest.stage)
+        );
+      const availability = !info.configured
+        ? 'unavailable'
+        : enabled && degraded
+          ? 'degraded'
+          : 'configured';
       const status = !info.configured
         ? 'unavailable'
         : globalThis.__HERSPACE_DEV__ && this.demonstration
@@ -247,7 +307,7 @@ export class ConsentLedger {
             ? 'off'
             : !enabled
               ? 'waiting'
-              : this.failures.has(info.provider)
+              : degraded
                 ? 'degraded'
                 : 'on';
       const issued = this.db
@@ -258,6 +318,18 @@ export class ConsentLedger {
       return {
         ...info,
         purpose,
+        availability,
+        permission: latest?.granted
+          ? granted
+            ? 'allowed'
+            : 'review'
+          : !latest
+            ? 'undecided'
+            : issued
+              ? 'withdrawn'
+              : 'declined',
+        recentRequest,
+        latestJob,
         granted: info.configured && granted,
         enabled: info.configured && enabled,
         status,
@@ -303,9 +375,9 @@ export class ConsentLedger {
         if (purpose === 'memory' || purpose === 'document-memory') {
           this.db
             .prepare(
-              "UPDATE provider_jobs SET status='cancelled',next_at=NULL WHERE destination='memory' AND status NOT IN ('complete','cancelled') AND (document_grant_id IS NOT NULL OR ?='memory')",
+              "UPDATE provider_jobs SET status='cancelled',next_at=NULL,lease_until=NULL,updated_at=?,evidence=CASE WHEN status='sending' THEN 'unknown' ELSE evidence END WHERE destination='memory' AND status NOT IN ('complete','cancelled') AND (document_grant_id IS NOT NULL OR ?='memory')",
             )
-            .run(purpose);
+            .run(this.clock().toISOString(), purpose);
         }
         for (const child of consentPurpose.options)
           if (policies[child].requires === purpose && this.latest(child)?.granted)

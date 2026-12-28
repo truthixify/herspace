@@ -449,7 +449,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   <small>
                     {__HERSPACE_DEV__ && data.mode === 'preview'
                       ? 'Local Preview Connectors'
-                      : 'Live Fly Sprite'}
+                      : 'Server mode · Live'}
                   </small>
                 </span>
                 <ArrowUpRight size={18} />

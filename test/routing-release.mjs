@@ -76,6 +76,9 @@ test('two compiled private processes isolate histories, profiles and sharing whe
       assert.ok(state.body.consents.every((v) => !v.granted && !v.enabled));
       const decision = state.body.consents.find((v) => v.purpose === 'voice');
       assert.equal(Boolean(decision.withdrawnAt), index === 0);
+      assert.equal(decision.permission, index === 0 ? 'declined' : 'undecided');
+      assert.equal(decision.availability, 'unavailable');
+      assert.equal(decision.latestJob, null);
       assert.equal('destination' in decision, false);
       assert.equal(destination(owner) === original, index === 0);
       assert.ok(!state.raw.includes(Buffer.from(records[1 - index])));

@@ -1,3 +1,4 @@
+import { ownerSchema } from '../storage/version.js';
 import { FlyProvisioner, privateOrigin, ProvisionError } from './fly.js';
 import { AllocationLedger } from './ledger.js';
 export async function advance(ledger: AllocationLedger, fly: FlyProvisioner) {
@@ -36,7 +37,8 @@ export async function advance(ledger: AllocationLedger, fly: FlyProvisioner) {
     const first = await fly.install(row);
     ledger.assertHeld(row);
     const service = await fly.register(row, sprite);
-    if (first.schema !== service.schema) throw new ProvisionError('schema_mismatch', 0, true);
+    if (first.schema !== ownerSchema || first.schema !== service.schema)
+      throw new ProvisionError('schema_mismatch', 0, true);
     const confirmed = await fly.find(row);
     if (!confirmed) throw new ProvisionError('destination_missing', 0, true);
     return ledger.ready(row);
