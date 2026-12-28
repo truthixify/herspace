@@ -1,3 +1,4 @@
+import type { DeviceSessions } from './devices.js';
 import { z } from 'zod';
 import type { IncomingMessage } from 'node:http';
 import { HTTPError, jsonBody } from '../server/http.js';
@@ -15,6 +16,7 @@ export async function accountRoute(
   attempts: Attempts,
   provider: HostedIdentity,
   ledger: AllocationLedger,
+  sessions: DeviceSessions,
 ) {
   const data =
     req.method === 'POST'
@@ -39,5 +41,7 @@ export async function accountRoute(
       404,
       'No existing space was found for this account. Check the account or start privately.',
     );
-  return publicStatus(current);
+  const result = publicStatus(current);
+  if (result.status !== 'ready') return result;
+  return { ...result, ...sessions.offer(current, inspect(), client) };
 }

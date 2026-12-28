@@ -9,6 +9,8 @@ The local adapter runs on loopback with fictional data. Anyone using that develo
 | Sample only     | `HERSPACE_SURFACE=sample make dev`                          | Each visitor gets an in-memory sample, with no access to account or personal routes.                                                                                                |
 | Personal        | Inject an owner and device gate into the dedicated service. | The standalone launcher refuses this mode. Deployment must supply verified routing, identity and scheduler authorization.                                                           |
 
+The [release device flow](managed.md#device-sessions) uses verified WorkOS identities and the managed allocation register. The loopback instructions below describe the development adapter. Never use its identity routes or pairing codes on a private account.
+
 ## Sign-in and pairing
 
 `GET /api/session` reports the surface, sample state and current session status without health records. Web mutations use a matching Origin and `X-HerSpace-Request: 1`. Once paired, include the returned scope in `X-HerSpace-Scope` for writes. A mismatched destination is a conflict. Scope only constrains routing. Access always depends on a current session.

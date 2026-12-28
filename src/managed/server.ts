@@ -1,3 +1,4 @@
+import { DeviceSessions } from './devices.js';
 import { DeviceAccess } from './authorization.js';
 import { PersonalRoutes, personalRoute } from './routing.js';
 import { AllocationLedger } from '../provisioning/ledger.js';
@@ -37,20 +38,32 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
   let ledger: AllocationLedger;
   let attempts: Attempts;
   let accounts: DeviceAccess;
+  let sessions: DeviceSessions;
+  let routes: PersonalRoutes;
   try {
     attempts = new Attempts(db, c, provider);
     ledger = new AllocationLedger(db, c.offer);
     accounts = new DeviceAccess(ledger, attempts, provider, c.routes);
+    routes = new PersonalRoutes(accounts);
+    sessions = new DeviceSessions(accounts, routes);
   } catch (error) {
     db.close();
     throw error;
   }
-  const routes = new PersonalRoutes(accounts);
-  const expiry = setInterval(() => attempts.expire(), 60_000).unref();
+  const prune = () => {
+    attempts.expire();
+    sessions.prune();
+    void sessions.revocations.flush().catch(() => {
+      console.error('Session cancellation needs review.');
+    });
+  };
+  const expiry = setInterval(prune, 30000).unref();
+  prune();
   const server = createServer(async (req, res) => {
     setResponsePolicy(res);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    let client: Client = 'web';
     try {
       const url = checkedUrl(req, c);
       const { pathname: path } = url;
@@ -92,11 +105,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
       }
       const native = nativeRequest(req, res);
       if (res.writableEnded) return;
-      const client: Client = native
-        ? req.headers.origin === 'https://localhost'
-          ? 'android'
-          : 'ios'
-        : 'web';
+      client = native ? (req.headers.origin === 'https://localhost' ? 'android' : 'ios') : 'web';
       const browser =
         req.method === 'GET' &&
         (path === '/api/identity/open' || path === '/api/identity/callback');
@@ -118,15 +127,38 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         const current = scoped ? (await accounts.authorize(req, client)).current : undefined;
         return await identityRoute(c, attempts, req, res, url, client, current);
       }
+      if (!url.search) {
+        const key = req.method + ' ' + path;
+        if (key === 'POST /api/devices/pair')
+          return sendJson(res, await sessions.pair(req, res, client));
+        if (key === 'GET /api/devices')
+          return sendJson(res, sessions.list(await accounts.authorize(req, client)));
+        if (key === 'POST /api/session/refresh')
+          return sendJson(res, await sessions.refresh(req, res, client));
+        if (key === 'POST /api/session/logout')
+          return sendJson(res, await sessions.remove(req, res, client));
+        const remove = path.match(/^\/api\/devices\/([0-9a-f-]{36})$/);
+        if (req.method === 'DELETE' && remove)
+          return sendJson(res, await sessions.remove(req, res, client, remove[1]!));
+      }
       if (personalRoute(req.method, path)) return await routes.forward(req, res, client, url);
       if (
         !url.search &&
         ['POST /api/account/start', 'GET /api/account/status'].includes(req.method + ' ' + path)
       ) {
-        return sendJson(res, await accountRoute(req, client, attempts, provider, ledger));
+        return sendJson(res, await accountRoute(req, client, attempts, provider, ledger, sessions));
       }
       if (req.method === 'GET' && path === '/api/session' && !url.search) {
         const access = canSignIn(c, client);
+        const device = await sessions.session(req, res, client);
+        if (device)
+          return sendJson(res, {
+            surface: 'managed',
+            synthetic: false,
+            ...device,
+            capabilities: { verify: access, devices: true, personal: true },
+            next: 'open',
+          });
         return sendJson(res, {
           surface: 'managed',
           synthetic: false,
@@ -138,6 +170,8 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
       }
       throw new HTTPError(404, 'Request unavailable.');
     } catch (error) {
+      if (!res.headersSent && error instanceof HTTPError && error.status === 401)
+        sessions.markFailure(req, res, client);
       sendError(res, error);
     }
   });

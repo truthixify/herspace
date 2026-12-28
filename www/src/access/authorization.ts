@@ -76,14 +76,18 @@ async function load(): Promise<State> {
 export async function pendingIdentity() {
   return (await load()).pending;
 }
-export async function cancelIdentity() {
+export async function cancelIdentity(client = api) {
   incoming = undefined;
   const { installation, pending } = await load();
   await protect({ installation });
   if (pending)
-    await api('identity/cancel', { attempt: pending.attempt, verifier: pending.verifier });
+    await client('identity/cancel', { attempt: pending.attempt, verifier: pending.verifier });
 }
-export async function beginIdentity(purpose: Purpose, operation: string = crypto.randomUUID()) {
+export async function beginIdentity(
+  purpose: Purpose,
+  operation: string = crypto.randomUUID(),
+  client = api,
+) {
   if (!uuid.test(operation)) throw invalid();
   const { installation } = await load();
   const verifier = secret();
@@ -95,7 +99,7 @@ export async function beginIdentity(purpose: Purpose, operation: string = crypto
   if (exchanging) throw invalid();
   incoming = undefined;
   await protect({ installation });
-  const { attempt, ticket, expires } = await api<{
+  const { attempt, ticket, expires } = await client<{
     attempt: string;
     ticket: string;
     expires: number;
@@ -116,12 +120,12 @@ export async function beginIdentity(purpose: Purpose, operation: string = crypto
     try {
       await nativeDevice.openIdentity({ origin: service, ticket });
     } catch {
-      await cancelIdentity();
+      await cancelIdentity(client);
       throw new Error('Open your phone’s browser to continue.');
     }
   } else location.assign(service + '/api/identity/open?ticket=' + ticket);
 }
-async function exchange(): Promise<Return | undefined> {
+async function exchange(client: typeof api): Promise<Return | undefined> {
   if (!incoming || phone.suspended) return;
   const { installation, pending } = await load();
   const url = incoming;
@@ -132,7 +136,7 @@ async function exchange(): Promise<Return | undefined> {
     : location.origin + '/app/return';
   incoming = undefined;
   if (!pending || url !== target + '#' + reply || !opaque.test(reply)) throw invalid();
-  const response = await api<Return>('identity/complete', {
+  const response = await client<Return>('identity/complete', {
     attempt: pending.attempt,
     verifier: pending.verifier,
     reply,
@@ -153,8 +157,8 @@ async function exchange(): Promise<Return | undefined> {
     throw invalid();
   return response;
 }
-export function finishIdentity() {
-  exchanging ??= exchange().finally(() => {
+export function finishIdentity(client = api) {
+  exchanging ??= exchange(client).finally(() => {
     exchanging = undefined;
   });
   return exchanging;

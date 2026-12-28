@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { errorMessage, useApi, type State } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
+import { useVerification } from './FreshVerification';
 import { proofFor } from './verification';
 import { Sharing } from './Sharing';
 import { Removal, EntryList } from './Removal';
@@ -57,6 +58,9 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
   const api = useApi();
   const [devices, list] = useState<Device[]>();
   const [removing, remove] = useState<Device>();
+  const verification = useVerification();
+  const action = verification?.action?.purpose === 'revoke' ? verification.action : undefined;
+  const confirmed = action && action.operation === removing?.id ? action.verified : undefined;
   const [leaving, confirm] = useState(false);
   const [identity, select] = useState<Identity | ''>('');
   const [error, report] = useState('');
@@ -74,14 +78,39 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useEffect(() => {
+    if (!action || !devices) return;
+    const target = devices.find((d) => !d.current && d.id === action.operation);
+    if (!target) {
+      verification?.clear();
+      report('This device is no longer available.');
+      return;
+    }
+    remove(target);
+  }, [devices, action, verification?.clear]);
   async function disconnect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || !identity || !removing) return;
+    if (busy || (__HERSPACE_DEV__ && !identity) || !removing) return;
     pause(true);
     report('');
     try {
-      await api('devices/' + removing.id, undefined, 'DELETE', await proofFor(identity));
-      say(removing.name + ' was disconnected.');
+      if (!__HERSPACE_DEV__ && !confirmed) {
+        if (!verification) throw new Error('Reopen your account to verify this change.');
+        await verification.start('revoke', removing.id);
+        return;
+      }
+      const result = await api<{ confirmationPending?: boolean }>(
+        'devices/' + removing.id,
+        undefined,
+        'DELETE',
+        await proofFor(__HERSPACE_DEV__ ? identity : confirmed!.proof),
+      );
+      verification?.clear();
+      say(
+        removing.name +
+          ' was disconnected.' +
+          (result.confirmationPending ? ' Sign-out confirmation is still pending.' : ''),
+      );
       select('');
       remove(undefined);
       await refresh();
@@ -120,6 +149,7 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
     }
   }
   function back() {
+    verification?.clear();
     confirm(false);
     select('');
     remove(undefined);
@@ -258,8 +288,19 @@ export function Account({ data, close, inspect, signOut, draft, closeAccount, re
               only when it reconnects. Unsynced entries on it may be lost.
             </p>
             {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
-            <button disabled={busy || !identity} className="primary">
-              Verify and remove
+            {action?.message && <p role="alert">{action.message}</p>}
+            {action?.pending && (
+              <p role="status">Finish verification in your browser, then return here.</p>
+            )}
+            <button
+              disabled={busy || (__HERSPACE_DEV__ ? !identity : action?.pending)}
+              className="primary"
+            >
+              {__HERSPACE_DEV__
+                ? 'Verify and remove'
+                : confirmed
+                  ? 'Remove device'
+                  : 'Verify to remove'}
             </button>
             <button disabled={busy} className="text-btn" type="button" onClick={back}>
               <ArrowLeft size={16} />

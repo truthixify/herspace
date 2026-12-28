@@ -297,3 +297,24 @@
 .form-stack.access-note {
   overflow-wrap: anywhere;
 }
+
+html[data-private-cover] #root,
+html[data-private-cover] #root dialog {
+  display: none !important;
+}
+.session-cover {
+  margin: auto;
+  color: var(--ink);
+  background: var(--surface);
+  width: min(24rem, calc(100% - 2rem));
+  padding: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 1.5rem;
+}
+.session-cover::backdrop {
+  background: var(--bg);
+}
+.session-cover section {
+  align-items: center;
+  text-align: center;
+}

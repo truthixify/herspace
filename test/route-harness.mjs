@@ -156,7 +156,12 @@ export async function privateServices(t) {
           path: '/api/' + path,
           headers: {
             host: new URL(config.HERSPACE_ACCESS_ORIGIN).host,
-            origin: config.HERSPACE_ACCESS_ORIGIN,
+            origin:
+              client.channel === 'ios'
+                ? 'capacitor://localhost'
+                : client.channel === 'android'
+                  ? 'https://localhost'
+                  : config.HERSPACE_ACCESS_ORIGIN,
             'x-forwarded-proto': 'https',
             'x-herspace-request': '1',
             ...client.headers,
@@ -217,4 +222,86 @@ export async function privateServices(t) {
     trusted,
     elevated,
   };
+}
+
+export async function verifiedClient(s, client = 'web', purpose = 'start', user = 'user_' + uid()) {
+  const operation = randomUUID(),
+    verifier = secret();
+  const session = 'session_' + uid();
+  Object.assign(s.fields, { user, session, active: true });
+  s.trusted.set(session, user);
+  const result = await s.perform('/api/identity/start', {
+    client,
+    body: { operation, installation: secret(), challenge: challenge(verifier), purpose },
+  });
+  assert.equal(result.status, 200);
+  const open = await s.perform('/api/identity/open?ticket=' + result.body.ticket, {
+    navigation: true,
+  });
+  assert.equal(open.status, 303);
+  const state = new URL(open.headers.location).searchParams.get('state');
+  const reply = await s.perform('/api/identity/callback?state=' + state + '&code=' + secret(), {
+    navigation: true,
+    headers: { cookie: open.headers['set-cookie'][0].split(';')[0] },
+  });
+  assert.equal(reply.status, 303);
+  const result2 = await s.perform('/api/identity/complete', {
+    client,
+    body: {
+      attempt: result.body.attempt,
+      verifier,
+      reply: new URL(reply.headers.location).hash.slice(1),
+    },
+  });
+  assert.equal(result2.body.result, 'verified');
+  const headers = { 'x-herspace-verification': result2.body.proof, 'idempotency-key': operation };
+  const reconnect = purpose === 'reconnect';
+  const start = () =>
+    s.perform('/api/account/start', {
+      client,
+      headers,
+      body: reconnect ? { reconnect: true } : { terms: 'active' },
+    });
+  const status = () =>
+    s.perform('/api/account/status', {
+      client,
+      headers: { ...headers, ...(reconnect ? { 'x-herspace-client': 'reconnect' } : {}) },
+    });
+  const pair = (code, changes = {}) =>
+    s.perform('/api/devices/pair', {
+      client,
+      headers: { ...headers, ...changes },
+      body: { pairingToken: code, name: 'My ' + client, reconnect },
+    });
+  return {
+    client,
+    user,
+    session,
+    operation,
+    headers,
+    start,
+    status,
+    pair,
+    subject: s.attempts.subject(user),
+  };
+}
+export function pairedClient(s, verification, paired) {
+  const channel = verification.client;
+  const { deviceId, scope, token } = paired.body;
+  assert.equal(paired.status, 200);
+  assert.equal(paired.body.authenticated, true);
+  const headers = {
+    'x-herspace-device': deviceId,
+    'x-herspace-scope': scope,
+    ...(channel === 'web'
+      ? { cookie: paired.headers['set-cookie'][0].split(';')[0] }
+      : { authorization: 'Bearer ' + token }),
+  };
+  const send = (path, opts = {}) =>
+    s.perform('/api/' + path, {
+      ...opts,
+      client: channel,
+      headers: { ...headers, ...opts.headers },
+    });
+  return { id: deviceId, headers, send, identity: verification.session, channel };
 }

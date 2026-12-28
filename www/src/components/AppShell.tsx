@@ -2,6 +2,7 @@ import { PhoneControls } from '../native/PhoneControls';
 import { phone } from '../native/runtime';
 import { phoneNavigation } from '../native/lifecycle';
 import type { CloseAccount } from '../access/RemovalReceipt';
+import { useVerification } from '../access/FreshVerification';
 import { Account } from '../access/Account';
 import { RetrySync, useDraftSync } from '../native/drafts';
 import { PendingEntries } from '../native/PendingEntries';
@@ -57,6 +58,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const api = useApi();
   const [data, setData] = useState<State | undefined>(initial);
   const [account, showAccount] = useState(showDevices);
+  const verification = useVerification();
+  useEffect(() => {
+    if (verification?.action) showAccount(true);
+  }, [verification?.action]);
   const outstanding = useMemo(
     () => new Map<string, import('../../../src/server/receipts').Capture>(),
     [data?.profile.id],
@@ -462,7 +467,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             reload={refresh}
             draft={draft}
             inspect={inspect}
-            close={() => showAccount(false)}
+            close={() => {
+              verification?.clear();
+              showAccount(false);
+            }}
           />
         </RetrySync.Provider>
       )}

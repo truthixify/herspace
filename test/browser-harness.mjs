@@ -1,0 +1,120 @@
+import { createHash, X509Certificate } from 'node:crypto';
+import { request } from 'node:http';
+import { createServer } from 'node:https';
+import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { harness, secret } from './identity-harness.mjs';
+
+export async function browserService(t, service, standalone = false) {
+  service ??= await harness(t);
+  const { server, config, root } = service;
+  const host = new URL(config.HERSPACE_ACCESS_ORIGIN).hostname;
+  const key = join(root, 'test-key.pem'),
+    cert = join(root, 'test-cert.pem');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-days',
+      '1',
+      '-subj',
+      '/CN=' + host,
+      '-keyout',
+      key,
+      '-out',
+      cert,
+    ],
+    { stdio: 'ignore' },
+  );
+  const calls = [];
+  const front = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+    const url = new URL(req.url, config.HERSPACE_ACCESS_ORIGIN);
+    if (url.host === 'api.workos.com' || req.headers.host === 'api.workos.com') {
+      if (
+        url.pathname !== '/user_management/authorize' ||
+        url.searchParams.get('redirect_uri') !==
+          config.HERSPACE_ACCESS_ORIGIN + '/api/identity/callback'
+      ) {
+        res.writeHead(400).end();
+        return;
+      }
+      const target = new URL(url.searchParams.get('redirect_uri'));
+      target.searchParams.set('state', url.searchParams.get('state'));
+      const cancel = new URL(target);
+      cancel.searchParams.set('error', 'access_denied');
+      target.searchParams.set('code', secret());
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      return res.end(
+        '<!doctype html><a href="' + cancel + '">Cancel</a><a href="' + target + '">Approve</a>',
+      );
+    }
+    if (url.pathname.startsWith('/api/')) calls.push(url.pathname);
+    const proxy = request(
+      {
+        hostname: '127.0.0.1',
+        port: server.address().port,
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, 'x-forwarded-proto': 'https' },
+      },
+      (response) => {
+        res.writeHead(response.statusCode, response.headers);
+        response.pipe(res);
+        response.on('error', () => res.destroy());
+      },
+    );
+    proxy.on('error', () => res.destroy());
+    res.once('close', () => {
+      if (!res.writableFinished) proxy.destroy();
+    });
+    req.pipe(proxy);
+  });
+  front.listen(0, '127.0.0.1');
+  await once(front, 'listening');
+  const local = '127.0.0.1:' + front.address().port;
+  if (standalone) {
+    t.after(async () => {
+      front.closeAllConnections();
+      await new Promise((resolve) => front.close(resolve));
+    });
+    const publicKey = new X509Certificate(readFileSync(cert)).publicKey.export({
+      type: 'spki',
+      format: 'der',
+    });
+    const pin = createHash('sha256').update(publicKey).digest('base64');
+    return {
+      ...service,
+      calls,
+      args: [
+        '--ignore-certificate-errors-spki-list=' + pin,
+        '--host-resolver-rules=MAP ' + host + ' ' + local + ', MAP * ~NOTFOUND',
+      ],
+    };
+  }
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    args: [
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP ' +
+        host +
+        ' ' +
+        local +
+        ', MAP api.workos.com ' +
+        local +
+        ', MAP * ~NOTFOUND',
+    ],
+  });
+  t.after(async () => {
+    await browser.close();
+    front.closeAllConnections();
+    await new Promise((resolve) => front.close(resolve));
+  });
+  return { ...service, calls, browser };
+}

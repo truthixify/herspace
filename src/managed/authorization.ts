@@ -102,7 +102,7 @@ export class DeviceAccess {
     });
     if (!active) throw denied();
   }
-  async authorize(req: IncomingMessage, client: Client, scoped = true): Promise<Access> {
+  local(req: IncomingMessage, client: Client, scoped = true): Access {
     const secret = requestToken(req, client);
     if (!secret) throw denied();
     const hash = digest(secret);
@@ -164,12 +164,6 @@ export class DeviceAccess {
       await this.confirm(identity);
       check();
     };
-    await verify();
-    const now = Date.now();
-    if (now - device.lastUsed >= 60000)
-      db.prepare(
-        'UPDATE managed_devices SET lastUsed=? WHERE id=? AND session=? AND revoked IS NULL',
-      ).run(now, device.id, device.session);
     return {
       device,
       current: { device: device.id, subject },
@@ -178,6 +172,19 @@ export class DeviceAccess {
       check,
       verify,
     };
+  }
+  async authorize(req: IncomingMessage, client: Client, scoped = true): Promise<Access> {
+    const grant = this.local(req, client, scoped);
+    await grant.verify();
+    const { device } = grant,
+      now = Date.now();
+    if (now - device.lastUsed >= 60000)
+      this.ledger.db
+        .prepare(
+          'UPDATE managed_devices SET lastUsed=? WHERE id=? AND session=? AND revoked IS NULL',
+        )
+        .run(now, device.id, device.session);
+    return grant;
   }
   async reverify(req: IncomingMessage, grant: Access, purpose: Purpose, operation: string) {
     grant.check();

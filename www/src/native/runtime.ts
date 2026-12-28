@@ -105,6 +105,8 @@ function readGrant(value: object, origin: string): Grant {
 
 export class PhoneTransport {
   private grant?: Grant;
+  private renewal?: Promise<Response>;
+  private generation = 0;
   private sample?: string;
   private ready?: Promise<void>;
   private endpoint = '';
@@ -257,8 +259,35 @@ export class PhoneTransport {
     ]).then(() => {});
     await this.cleanup;
   }
-  async send(path: string, init: RequestInit, owner?: Device) {
-    if (!this.installed) return fetch('/api/' + path, init);
+  async send(path: string, init: RequestInit, owner?: Device): Promise<Response> {
+    if (this.renewal) {
+      const completed = await this.renewal;
+      if (path === 'session/refresh') return completed.clone();
+    }
+    if (path !== 'session/refresh') return this.exchange(path, init, owner);
+    this.renewal = this.exchange(path, init, owner);
+    try {
+      const result = await this.renewal;
+      if (result.ok) this.generation++;
+      return result;
+    } finally {
+      this.renewal = undefined;
+    }
+  }
+  private async exchange(path: string, init: RequestInit, owner?: Device) {
+    const versionAtStart = this.generation;
+    const checkRenewal = async (res: Response) => {
+      if (
+        path !== 'session/refresh' &&
+        (res.status === 401 || res.headers.get('X-HerSpace-Session') === 'expired')
+      ) {
+        if (this.renewal) await this.renewal.catch(() => {});
+        if (versionAtStart !== this.generation)
+          throw new Error('Your session renewed. Check for the latest changes before retrying.');
+      }
+      return res;
+    };
+    if (!this.installed) return checkRenewal(await fetch('/api/' + path, init));
     await this.cleanup;
     if (this.suspended && path !== 'session') throw new Error('Unlock this phone to continue.');
     await this.prepare();
@@ -289,6 +318,7 @@ export class PhoneTransport {
       redirect: 'error',
       referrerPolicy: 'no-referrer',
     });
+    await checkRenewal(res);
     if (version !== this.version) throw new Error('This phone session ended.');
     if (__HERSPACE_DEV__) {
       const sample = res.headers.get('X-HerSpace-Sample');

@@ -53,7 +53,7 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
       {
         method,
         cache: 'no-store',
-        signal: signal ?? lifetime.signal,
+        signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
         headers: {
           ...headers,
           'X-HerSpace-Request': '1',

@@ -291,7 +291,14 @@ export class Attempts {
       )
         throw denied();
       if (consume) this.db.prepare('DELETE FROM identity_attempts WHERE id=?').run(a.id);
-      return { subject: a.account, identity: identityFor(a), expires: a.expires, attempt: a.id };
+      return {
+        subject: a.account,
+        identity: identityFor(a),
+        issued: a.issued,
+        expires: a.expires,
+        attempt: a.id,
+        pairing: this.mac('pair', a.id, a.account, a.operation, a.client, value),
+      };
     });
   }
 }

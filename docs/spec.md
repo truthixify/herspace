@@ -16,6 +16,8 @@
 
 **Private routing.** The [managed router](managed.md#private-routing) verifies each client against `managed_devices` and its existing assignment. A private binding probe precedes any personal request. The assigned service prepares device-scoped exports in its own `exports` ledger. No client may choose the routing URL. Terminate in-progress transfers when access ends.
 
+**Device register.** A ready owner may obtain a short-lived pairing bound to the same verification operation. [Device sessions](managed.md#device-sessions) use a digest-only pairing record in `managed_pairings`, credential rotation history in `retired_credentials` and durable cancellation work in `session_revocations`. Check active access before showing protected content after backgrounding.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

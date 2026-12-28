@@ -9,6 +9,8 @@ import { api, clientFor, Requests, errorMessage, type State, type PairedDevice }
 import { FirstUse } from './FirstUse';
 import { ReceiptChecker, type CloseAccount, type ReceiptLink } from './RemovalReceipt';
 import type { RemovalStatus } from '../../../src/access/removals';
+import { SessionCover } from './SessionCover';
+import { FreshVerification } from './FreshVerification';
 import { AccountEntry } from './AccountEntry';
 import { IdentityForm } from './Identity';
 import { proofFor } from './verification';
@@ -202,15 +204,18 @@ function Private({
   }
   return (
     <Requests.Provider value={client}>
+      {!__HERSPACE_DEV__ && !phone.installed && <SessionCover end={clear} />}
       {first ? (
         first.setup ? (
           <Drafts.Provider value={queue}>
-            <AppShell
-              initial={first}
-              showDevices={recover}
-              signOut={signOut}
-              closeAccount={closeAccount}
-            />
+            <FreshVerification>
+              <AppShell
+                initial={first}
+                showDevices={recover}
+                signOut={signOut}
+                closeAccount={closeAccount}
+              />
+            </FreshVerification>
           </Drafts.Provider>
         ) : (
           <Frame>

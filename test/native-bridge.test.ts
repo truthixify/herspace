@@ -213,3 +213,47 @@ it('denies credentialed or unsupported cross-origin calls and isolates ephemeral
   ).toBe(200);
   expect((await fetch(base + '/api/sample/state', { headers: sampleHeaders })).status).toBe(401);
 });
+
+it.each(['ios', 'android'] as const)(
+  'does not clear a renewed %s credential when an old response arrives late',
+  async (platform) => {
+    const bridge = storage();
+    const origin = 'https://app.invalid';
+    const device = {
+      origin,
+      deviceId: crypto.randomUUID(),
+      scope: crypto.randomUUID(),
+      token: 'a'.repeat(43),
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+    };
+    bridge.open.mockResolvedValue({ origin, debug: false, session: JSON.stringify(device) });
+    const phone = new PhoneTransport(platform, bridge);
+    await phone.prepare();
+    const stale = Promise.withResolvers<Response>();
+    const begun = Promise.withResolvers<void>();
+    const renewal = Promise.withResolvers<Response>();
+    const network = vi.fn(async (url: URL) => {
+      if (url.pathname === '/api/session/refresh') return renewal.promise;
+      begun.resolve();
+      return stale.promise;
+    });
+    vi.stubGlobal('fetch', network);
+    const read = phone.send('state', {}, device);
+    await begun.promise;
+    const a = phone.send('session/refresh', { method: 'POST' }, device);
+    const b = phone.send('session/refresh', { method: 'POST' }, device);
+    stale.resolve(
+      new Response(null, { status: 401, headers: { 'X-HerSpace-Session': 'expired' } }),
+    );
+    const response = Response.json({ ...device, token: 'b'.repeat(43) });
+    renewal.resolve(response);
+    await expect(read).rejects.toThrow(/session renewed/);
+    expect((await a).ok).toBe(true);
+    expect((await b).ok).toBe(true);
+    expect(phone.paired).toBe(true);
+    expect(
+      network.mock.calls.filter(([url]) => url.pathname === '/api/session/refresh'),
+    ).toHaveLength(1);
+    expect(bridge.store).toHaveBeenCalledTimes(1);
+  },
+);
