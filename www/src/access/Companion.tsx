@@ -2,7 +2,9 @@ import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } fro
 import { ArrowRight, Moon, Sun, LockKeyhole, Flower2 } from 'lucide-react';
 import { api, clientFor, Requests, errorMessage, type State, type PairedDevice } from '../api';
 import { FirstUse } from './FirstUse';
-import { IdentityForm } from './Identity';
+import { ReceiptChecker, type CloseAccount, type ReceiptLink } from './RemovalReceipt';
+import type { RemovalStatus } from '../../../src/access/removals';
+import { IdentityForm, proofFor } from './Identity';
 import { Mark, Garden, Sprig, Blossom } from '../components/Botanical';
 import { AppShell } from '../components/AppShell';
 import { HelpButton } from '../components/Sheet';
@@ -16,7 +18,7 @@ type Session = {
   synthetic: boolean;
   sample?: boolean;
 } & ({ authenticated: false } | ({ authenticated: true } & PairedDevice));
-type Route = 'start' | 'reconnect' | 'sample' | 'welcome';
+type Route = 'start' | 'reconnect' | 'sample' | 'welcome' | 'receipt';
 
 function Frame({ children }: { children: ReactNode }) {
   const { dark, setDark } = useTheme();
@@ -53,17 +55,17 @@ function Private({
 }: {
   device: PairedDevice;
   recover: boolean;
-  leave: (notice: string) => void;
+  leave: (notice: string, receipt?: ReceiptLink) => void;
 }) {
   const [first, ready] = useState<State>();
   const [error, report] = useState('');
   const [expires, expireAt] = useState(device.expiresAt);
   const ending = useRef(false);
   const clear = useCallback(
-    (notice: string) => {
+    (notice: string, receipt?: ReceiptLink) => {
       saveSetting('herspace-notice-' + device.deviceId, null, true);
       saveSetting('herspace-reminders-' + device.deviceId, null);
-      leave(notice);
+      leave(notice, receipt);
     },
     [device.deviceId, leave],
   );
@@ -127,6 +129,30 @@ function Private({
       clearTimeout(timer);
     };
   }, [client, clear, expires]);
+  const closeAccount: CloseAccount = async (operationId, identity, cleanup) => {
+    const headers = { ...(await proofFor(identity)), 'Idempotency-Key': operationId };
+    ending.current = true;
+    try {
+      const receipt = await client<RemovalStatus>(
+        'account/closure',
+        { operationId, confirm: true, cleanup },
+        'POST',
+        headers,
+      );
+      client.close();
+      clear('Account closed. Access has ended on all devices.', { reference: receipt.id, receipt });
+    } catch (e) {
+      if (e instanceof Error && 'status' in e && Number(e.status) < 500) {
+        ending.current = false;
+        throw e;
+      }
+      client.close();
+      clear(
+        'The closing response was interrupted. Keep this ID and verify to check whether the request reached the service.',
+        { reference: operationId },
+      );
+    }
+  };
   async function signOut() {
     ending.current = true;
     try {
@@ -147,7 +173,12 @@ function Private({
     <Requests.Provider value={client}>
       {first ? (
         first.setup ? (
-          <AppShell initial={first} showDevices={recover} signOut={signOut} />
+          <AppShell
+            initial={first}
+            showDevices={recover}
+            signOut={signOut}
+            closeAccount={closeAccount}
+          />
         ) : (
           <Frame>
             <FirstUse done={ready} signOut={signOut} />
@@ -179,6 +210,7 @@ function Private({
 }
 
 export default function Companion() {
+  const [receipt, setReceipt] = useState<ReceiptLink>();
   const [session, update] = useState<Session>();
   const [screen, go] = useState<Route>('welcome');
   const [failure, report] = useState('');
@@ -217,12 +249,17 @@ export default function Companion() {
     }
   }, []);
   const leave = useCallback(
-    (notice: string) => {
+    (notice: string, receipt?: ReceiptLink) => {
       ended.current = true;
       enter(undefined);
       say(notice);
-      go('welcome');
       update(undefined);
+      setReceipt(receipt);
+      if (receipt) {
+        go('receipt');
+        return;
+      }
+      go('welcome');
       void refresh();
     },
     [refresh],
@@ -248,12 +285,23 @@ export default function Companion() {
   }
   const home = () => {
     say('');
+    setReceipt(undefined);
     go('welcome');
     void refresh();
   };
   return (
     <Frame>
-      {failure ? (
+      {screen === 'receipt' ? (
+        <>
+          <h1>Check a request</h1>
+          {notice && (
+            <p className="access-note" role="status">
+              {notice}
+            </p>
+          )}
+          <ReceiptChecker initial={receipt} done={home} />
+        </>
+      ) : failure ? (
         <>
           <h1>Can’t reach HerSpace</h1>
           <p role="alert">{failure}</p>
@@ -327,6 +375,17 @@ export default function Companion() {
                 </p>
               </details>
             </div>
+          )}
+          {managed && (
+            <button
+              className="text-btn"
+              onClick={() => {
+                say('');
+                go('receipt');
+              }}
+            >
+              Check removal status
+            </button>
           )}
           <a href="/privacy" className="text-btn">
             How privacy works

@@ -1,3 +1,4 @@
+import { checkRights } from './check-rights.mjs';
 import { checkAccess } from './check-access.mjs';
 import { checkSite } from './check-site.mjs';
 import { checkSafety } from './check-safety.mjs';
@@ -517,6 +518,7 @@ try {
     headless: true,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
+  await checkRights(browser, directory);
   await checkAccess(browser, directory);
   await withPreview('site', ({ base }) => checkSite(browser, directory, base));
   for (const denied of [false, true])

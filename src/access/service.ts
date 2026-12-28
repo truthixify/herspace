@@ -267,13 +267,14 @@ export function createLocalAccess(options: Options) {
 
     const receiptPath = path.match(/^\/api\/removals\/([a-f0-9-]+)(\/retry)?$/);
     if (receiptPath && (receiptPath[2] ? req.method === 'POST' : req.method === 'GET')) {
-      const id = receiptPath[1]!;
+      const reference = receiptPath[1]!;
       const retry = !!receiptPath[2];
       if (retry) z.strictObject({ confirm: z.literal(true) }).parse(await jsonBody(req));
       const subject = await verified(req, true);
       const entry = registry.lookup(subject);
       if (!entry || (active && active.environment !== entry.environment)) throw requireIdentity();
-      const receipt = removals.status(entry.environment, id);
+      const receipt = removals.receipt(entry.environment, reference);
+      const id = receipt.id;
       if (!retry) return sendJson(res, receipt);
       if (receipt.active === 'blocked' && removals.closed().some((r) => r.id === id))
         await erase(entry.environment, id);
@@ -313,6 +314,7 @@ export function createLocalAccess(options: Options) {
       throw new HTTPError(409, 'Your active space changed. Reopen the app.');
     registry.touch(device);
     const authority = grantFor(req, device);
+    if (key === 'GET /api/exports') return sendJson(res, { copies: exports.copies(authority) });
     if (key === 'POST /api/exports') {
       const body = await jsonBody(req);
       await authority.reverify();

@@ -95,6 +95,15 @@ export class RemovalLedger {
   status(environment: string, id: string) {
     return status(this.get(environment, id), this.registry.now);
   }
+  receipt(environment: string, reference: string) {
+    const item = this.registry.db
+      .prepare(
+        'SELECT id FROM removals WHERE environment=? AND (id=? OR operation=?) ORDER BY id=? DESC LIMIT 1',
+      )
+      .get(environment, reference, digest(reference), reference);
+    if (!item) throw new HTTPError(404, 'Removal receipt unavailable.');
+    return this.status(environment, String(item.id));
+  }
   prior(environment: string, kind: Request['kind'], operation: string, authorized: boolean) {
     const row = this.registry.db
       .prepare('SELECT * FROM removals WHERE environment=? AND operation=?')

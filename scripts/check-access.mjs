@@ -12,6 +12,7 @@ export async function withAccountService(directory, label, run, options = {}) {
   try {
     await run(base);
   } finally {
+    app.server.closeAllConnections();
     await app.close();
   }
 }

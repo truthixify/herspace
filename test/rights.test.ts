@@ -155,6 +155,10 @@ it('requires fresh owner verification and exports origin, units, time zone and v
     .poll(async () => descriptor.parse(await client.request(url)).status)
     .toBe('retrieved');
   await client.request(url + '/download', undefined, 410);
+  expect(await paired.request('exports')).toEqual({
+    copies: [{ format: 'json', createdAt: now, status: 'retrieved' }],
+  });
+  expect(await different.request('exports')).toEqual({ copies: [] });
   expect(await prepare('json', operationId)).toMatchObject({ id: first.id, status: 'retrieved' });
   const plain = await prepare('text');
   const text = await (await client.raw('exports/' + plain.id + '/download')).text();
@@ -472,6 +476,7 @@ it('stops ordinary access and pending setup on closure, permits only a reverifie
     keyed(key),
   );
   const closed = await requestClosure(key, true);
+  expect(await status(key)).toEqual(closed);
   expect(closed).toMatchObject({
     active: 'removed',
     memory: 'verified-removed',

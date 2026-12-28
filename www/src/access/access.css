@@ -192,3 +192,112 @@
     height: 53px;
   }
 }
+.rights-menu {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.rights-menu button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  color: var(--ink);
+  font-weight: 520;
+  min-height: 52px;
+}
+.rights-menu button + button,
+.copy-row + .copy-row {
+  border-top: 1px solid var(--border);
+}
+.rights-menu button span {
+  flex: 1;
+}
+.rights-menu button svg,
+.rights-menu button:hover,
+.rights-back {
+  color: var(--accent-sage);
+}
+.rights-menu button small,
+.copy-row small,
+.status-receipt small,
+.reference small {
+  display: block;
+  font-size: 13px;
+  margin-top: 4px;
+  font-weight: 430;
+}
+.rights-back {
+  justify-self: start;
+  align-self: flex-start;
+  margin-block: -8px;
+}
+.privacy-info,
+.reference,
+.status-receipt dl {
+  padding: 16px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.privacy-info dt,
+.status-receipt dt {
+  font-weight: 600;
+}
+.privacy-info dd + dt,
+.status-receipt dd + dt {
+  margin-top: 13px;
+}
+.privacy-info dd,
+.status-receipt dd {
+  margin-top: 4px;
+}
+.copy-row {
+  padding: 8px 0;
+}
+.reference span {
+  display: block;
+  user-select: all;
+  margin-top: 6px;
+}
+.remove-action {
+  color: var(--accent-primary);
+}
+.form-stack label.agreement {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 44px;
+}
+.agreement input[type='checkbox'] {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.agreement input[type='checkbox']::before {
+  content: '';
+  display: grid;
+  place-items: center;
+  color: var(--on-action);
+  font-size: 16px;
+  width: 22px;
+  height: 22px;
+  line-height: 18px;
+  border: 1.5px solid var(--outline);
+  border-radius: 6px;
+}
+.agreement input[type='checkbox']:checked::before {
+  content: '✓';
+  background: var(--accent-sage);
+  border-color: var(--accent-sage);
+}

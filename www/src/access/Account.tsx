@@ -2,6 +2,19 @@ import { useEffect, useState, useCallback, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { errorMessage, useApi, type State } from '../api';
 import { IdentityPicker, proofFor, type Identity } from './Identity';
+import { Sharing } from './Sharing';
+import { Removal, EntryList } from './Removal';
+import { Support, ReceiptChecker, type CloseAccount } from './RemovalReceipt';
+import { CopiesList, Export } from './Export';
+import {
+  SlidersHorizontal,
+  Files,
+  ArrowDownToLine,
+  Trash2,
+  LifeBuoy,
+  UserRoundMinus,
+  ListChecks,
+} from 'lucide-react';
 import { Sheet } from '../components/Sheet';
 
 type Device = { id: string; name: string; current: boolean; lastUsed: string };
@@ -13,14 +26,27 @@ export function timeLabel(value: string) {
     minute: '2-digit',
   });
 }
+const menu = [
+  ['sharing', 'Sharing choices', SlidersHorizontal],
+  ['copies', 'Box files & downloads', Files],
+  ['export', 'Export my history', ArrowDownToLine],
+  ['entry', 'Remove an entry', Trash2],
+  ['status', 'Check removal status', ListChecks],
+  ['support', 'Get help', LifeBuoy],
+  ['closure', 'Close my account', UserRoundMinus],
+] as const;
+type Panel = (typeof menu)[number][0] | 'memory';
 interface Props {
+  closeAccount: CloseAccount;
+  reload: () => Promise<void>;
   data: State;
   close: () => void;
   inspect: () => void;
   signOut: () => Promise<void>;
   draft: boolean;
 }
-export function Account({ data, close, inspect, signOut, draft }: Props) {
+export function Account({ data, close, inspect, signOut, draft, closeAccount, reload }: Props) {
+  const [panel, open] = useState<Panel>();
   const api = useApi();
   const [devices, list] = useState<Device[]>();
   const [removing, remove] = useState<Device>();
@@ -73,6 +99,40 @@ export function Account({ data, close, inspect, signOut, draft }: Props) {
     report('');
     say('');
   }
+  const done = () => open(undefined);
+  if (panel)
+    return (
+      <Sheet key={panel} title="Account & privacy" onClose={close}>
+        <div className="form-stack account-panel">
+          <button className="text-btn rights-back" onClick={done}>
+            <ArrowLeft size={16} />
+            Back to account
+          </button>
+          {panel === 'sharing' ? (
+            <Sharing data={data} reload={reload} cleanup={() => open('memory')} />
+          ) : panel === 'copies' ? (
+            <CopiesList data={data} />
+          ) : panel === 'export' ? (
+            <Export />
+          ) : panel === 'entry' ? (
+            <EntryList reload={reload} done={done} />
+          ) : panel === 'support' ? (
+            <Support reference={api.reference()} />
+          ) : panel === 'status' ? (
+            <ReceiptChecker done={done} />
+          ) : (
+            <Removal
+              draft={draft}
+              closeAccount={panel === 'closure' ? closeAccount : undefined}
+              data={data}
+              devices={devices?.length}
+              done={done}
+              reload={reload}
+            />
+          )}
+        </div>
+      </Sheet>
+    );
   return (
     <Sheet
       title="Account & privacy"
@@ -162,6 +222,21 @@ export function Account({ data, close, inspect, signOut, draft }: Props) {
                 </div>
               ))}
             </section>
+            <div className="rights-menu">
+              {menu.map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  onClick={() => {
+                    back();
+                    open(id);
+                  }}
+                >
+                  <Icon size={18} />
+                  <span>{label}</span>
+                  <ChevronRight size={17} />
+                </button>
+              ))}
+            </div>
             <details>
               <summary>Advanced connection details</summary>
               <button className="text-btn" onClick={inspect}>

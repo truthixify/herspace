@@ -253,7 +253,7 @@ export class ConsentLedger {
         granted: info.configured && granted,
         enabled: info.configured && enabled,
         status,
-        grantedAt: issued?.effective_at ?? null,
+        grantedAt: issued ? z.iso.datetime().parse(issued.effective_at) : null,
         withdrawnAt: latest && !latest.granted ? latest.effective_at : null,
         reviewRequired: !!latest?.granted && latest.destination !== destination,
       };

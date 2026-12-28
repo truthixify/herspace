@@ -37,6 +37,7 @@ export class ApiFailure extends Error {
 export type PairedDevice = { deviceId: string; scope: string; expiresAt: string };
 export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
   const lifetime = new AbortController();
+  let supportReference: string | undefined;
   async function raw(
     url: string,
     body?: object,
@@ -67,6 +68,14 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
         !lifetime.signal.aborted
       )
         onLoss?.();
+      if (
+        error &&
+        typeof error === 'object' &&
+        'reference' in error &&
+        typeof error.reference === 'string' &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(error.reference)
+      )
+        supportReference = error.reference;
       throw new ApiFailure(
         res.status,
         error && typeof error === 'object' && 'error' in error && typeof error.error === 'string'
@@ -87,7 +96,12 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
     const response = await raw(...args);
     return response.json();
   }
-  return Object.assign(json, { raw, owner, close: () => lifetime.abort() });
+  return Object.assign(json, {
+    raw,
+    owner,
+    reference: () => supportReference,
+    close: () => lifetime.abort(),
+  });
 }
 export const api = clientFor();
 export const Requests = createContext(api);

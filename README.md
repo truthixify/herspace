@@ -22,6 +22,8 @@ Visit `/` for the interactive fictional phone, `/how-it-works` for the [data flo
 
 Select **Open web app** to visit `/app`. Choose **Start privately** for the local pairing rehearsal. Select a fictional identity and give the device a recognizable name. Skip optional preferences to record a first check-in with no dates or estimates. **Reconnect my account** uses the same test identity on a second browser. In **Account & privacy**, review paired devices and their last use, remove a device or sign out. Only entries synced with the service can follow you to another device.
 
+**Account & privacy** also lists each optional recipient and purpose. Turn off future transfers in **Sharing choices**. Removing old memory copies requires separate confirmation. **Export my history** prepares one private download for the requesting device. Choose readable text or JSON. Review **Box files & downloads** for copies that need separate action. Removing a single entry preserves the rest of the account. Closing it signs out all devices. Save the receipt and use **Check removal status** with the same fictional identity to see what remains. Simulated service responses cannot prove external erasure.
+
 **Explore a sample** provides prepared interactions with Amara and Nadia. The sample can be reset or closed. It never accepts your own text, files or recordings. To run the separate editable developer example described below, use `HERSPACE_SURFACE=development make dev` and choose **Explore a sample**. Its database is `./data/herspace.db`.
 
 - **Today** opens on Amara’s second cycle day in a fresh preview. Choose **Quick check-in** to record symptoms or tap the ring to log a period. The bell opts into generic browser reminders while the app is open.

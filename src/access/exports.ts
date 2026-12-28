@@ -154,6 +154,23 @@ export class ExportLedger {
     if (!row) throw new HTTPError(404, 'Export unavailable on this device.');
     return exportRow.parse(row);
   }
+  copies(auth: Authority) {
+    auth.check();
+    this.expire();
+    return this.registry.db
+      .prepare(
+        "SELECT * FROM exports WHERE environment=? AND status IN ('transferring','retrieved') ORDER BY created DESC",
+      )
+      .all(auth.environment)
+      .map((row) => {
+        const item = exportRow.parse(row);
+        return {
+          format: item.format,
+          createdAt: new Date(item.created).toISOString(),
+          status: item.status,
+        };
+      });
+  }
   status(auth: Authority, id: string) {
     const row = this.get(auth, id);
     return {

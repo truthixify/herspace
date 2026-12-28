@@ -1,3 +1,4 @@
+import type { CloseAccount } from '../access/RemovalReceipt';
 import { Account } from '../access/Account';
 import { Writes } from '../hooks/useWrite';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
@@ -44,9 +45,10 @@ const personas = [
 interface Props {
   initial?: State;
   showDevices?: boolean;
+  closeAccount?: CloseAccount;
   signOut?: () => Promise<void>;
 }
-export function AppShell({ initial, showDevices = false, signOut }: Props) {
+export function AppShell({ initial, showDevices = false, signOut, closeAccount }: Props) {
   const api = useApi();
   const [data, setData] = useState<State | undefined>(initial);
   const [account, showAccount] = useState(showDevices);
@@ -419,10 +421,12 @@ export function AppShell({ initial, showDevices = false, signOut }: Props) {
           </aside>
         )}
       </div>
-      {data && account && signOut && (
+      {data && account && signOut && closeAccount && (
         <Account
           data={data}
           signOut={signOut}
+          closeAccount={closeAccount}
+          reload={refresh}
           draft={draft}
           inspect={inspect}
           close={() => showAccount(false)}
