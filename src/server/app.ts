@@ -111,7 +111,20 @@ export function createApp(options: Options) {
     if (profile) return scheduleFor(store, profile, clock(), events, force);
   }
   function tick(id: string) {
-    const delivered = runSchedulerTick(clock(), db, events, id);
+    const delivered = runSchedulerTick(
+      clock(),
+      db,
+      events,
+      id,
+      gate?.active
+        ? {
+            clock,
+            check: () => {
+              if (!gate.active?.()) throw new HTTPError(403, 'Scheduling is unavailable.');
+            },
+          }
+        : undefined,
+    );
     schedule(id);
     return delivered;
   }
@@ -692,12 +705,36 @@ export function createApp(options: Options) {
       !req.url?.startsWith('/internal/'),
     );
   const server = createServer(handle);
+  let dataVersion = db.prepare('PRAGMA data_version').get()?.data_version;
+  const external = !globalThis.__HERSPACE_DEV__
+    ? setInterval(() => {
+        if (!events.size || !gate?.active?.()) return;
+        const now = db.prepare('PRAGMA data_version').get()?.data_version;
+        if (now === dataVersion) return;
+        dataVersion = now;
+        const row = db
+          .prepare("SELECT revision FROM schedule_versions WHERE profile_id='owner'")
+          .get();
+        if (row)
+          events.emit({
+            type: 'schedule_changed',
+            profileId: 'owner',
+            revision: Number(row.revision),
+          });
+        events.emit({ type: 'history_changed', profileId: 'owner' });
+      }, 2000).unref()
+    : undefined;
   const timer = setInterval(() => {
     if (gate?.active && !gate.active()) return;
     const profiles =
       globalThis.__HERSPACE_DEV__ && demo ? (['amara', 'nadia'] as const) : (['owner'] as const);
     for (const id of profiles) {
-      tick(id);
+      try {
+        tick(id);
+      } catch {
+        console.error('Scheduled preparation could not be reconciled.');
+        continue;
+      }
       if (
         store.profiles.get(id) &&
         db
@@ -717,6 +754,7 @@ export function createApp(options: Options) {
   timer.unref();
   async function close() {
     clearInterval(timer);
+    clearInterval(external);
     for (const response of streams) response.end();
     const draining = server.listening
       ? new Promise<void>((resolve, reject) =>

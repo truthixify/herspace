@@ -10,7 +10,7 @@ import { challenge } from '../src/managed/authkit.ts';
 import { openRegistry } from '../src/managed/registry.ts';
 import { readOffer, AllocationLedger, publicStatus } from '../src/provisioning/ledger.ts';
 import { provisionSettings, FlyProvisioner } from '../src/provisioning/fly.ts';
-import { advance, reconcileInventory } from '../src/provisioning/coordinator.ts';
+import { advance, reconcileInventory, retireSchedule } from '../src/provisioning/coordinator.ts';
 
 const offer = (limit = 2, budget = 500) =>
   readOffer({
@@ -113,11 +113,28 @@ function provider(config, mode = {}) {
       return Response.json({
         data: { ...item.services.http, runtime: { running: true, ready: !mode.starting } },
       });
+    if (suffix.join('/') === 'automations/herspace-prepare') {
+      if (method === 'PUT') {
+        item.automation = {
+          id: randomUUID(),
+          name: 'herspace-prepare',
+          ...item.automation,
+          ...body,
+          next_run_at: body.enabled === false ? null : new Date(Date.now() + 600000).toISOString(),
+        };
+        if (mode.lostWake) {
+          mode.lostWake = false;
+          throw new TypeError('Response interrupted');
+        }
+      }
+      if (!item.automation) return new Response(null, { status: 404 });
+      return Response.json({ data: item.automation });
+    }
     if (suffix.join('/') === 'exec') {
       const report = {
         owner: body.env.HERSPACE_OWNER_ID,
         environment: body.env.HERSPACE_ENVIRONMENT_ID,
-        schema: mode.schema ?? 10,
+        schema: mode.schema ?? 11,
         private: true,
         empty: !mode.seed,
         ready: body.argv.at(-1) === '--check-service',
@@ -354,7 +371,7 @@ test('compiled owner initialization is idempotent and never reassigns an existin
   assert.deepEqual(JSON.parse(one.stdout), {
     owner: env.HERSPACE_OWNER_ID,
     environment: env.HERSPACE_ENVIRONMENT_ID,
-    schema: 10,
+    schema: 11,
     private: true,
     empty: true,
     ready: false,
@@ -400,4 +417,70 @@ test('an older image with matching install and probe versions cannot become acti
   assert.equal(result.reason, 'schema_mismatch');
   assert.equal(result.status, 'suspended');
   assert.equal(result.active_at, null);
+});
+
+test('interrupted wake registration resumes by exact readback, checks drift without logs and pauses inactive resources', async (t) => {
+  const { storage, config } = environment(t);
+  const ledger = storage();
+  const first = ledger.reserve(secret(), 'a');
+  const transport = provider(config, { lostWake: true });
+  const initial = await advance(ledger, transport.fly);
+  assert.equal(initial.status, 'retryable');
+  const remote = transport.resources.get(first.name);
+  const { action, when } = remote.automation;
+  assert.deepEqual(when, { type: 'cron', timezone: 'UTC', expression: '*/15 * * * *' });
+  assert.equal(action.after, 'sleep_if_woken');
+  assert.equal(action.timeout, 45);
+  assert.equal(action.argv.at(-1), '--scheduled');
+  assert.ok(action.argv.includes('HERSPACE_WAKE_ALLOCATION=' + first.job));
+  assert.ok(action.argv.includes('HERSPACE_WAKE_RESERVE_CENTS=250'));
+  assert.doesNotMatch(action.argv.join(' '), /TOKEN|PRIVATE_KEY|WORKOS|IMAGE_AUTH/);
+  ledger.db.close();
+  const active = storage();
+  active.db.exec('UPDATE allocations SET next_check=0');
+  assert.equal((await advance(active, transport.fly)).status, 'ready');
+  assert.equal(transport.posts, 1);
+  assert.equal(
+    transport.calls.filter(
+      ([method, path]) => method === 'PUT' && path.endsWith('herspace-prepare'),
+    ).length,
+    1,
+  );
+  assert.equal((await reconcileInventory(active, transport.fly)).wakeIssues, 0);
+  remote.automation.last_error = 'Private provider failure';
+  remote.automation.last_exit_code = 1;
+  const failed = await reconcileInventory(active, transport.fly);
+  assert.equal(failed.wakeIssues, 1);
+  assert.equal(failed.receipts[0].wake.failed, true);
+  assert.ok(!JSON.stringify(failed).includes(remote.automation.last_error));
+  assert.ok(
+    !active.db
+      .prepare('SELECT observation FROM wake_schedules')
+      .get()
+      .observation.includes(remote.automation.last_error),
+  );
+  remote.automation.action.argv.push('invalid');
+  await assert.rejects(reconcileInventory(active, transport.fly));
+  remote.automation.action.argv.pop();
+  active.db.exec("UPDATE allocations SET status='suspended'");
+  const previous = remote.automation.id;
+  remote.automation.id = randomUUID();
+  await assert.rejects(retireSchedule(active, transport.fly));
+  assert.equal(remote.automation.enabled, true);
+  remote.automation.id = previous;
+  active.db.exec('UPDATE wake_schedules SET check_after=0');
+  assert.equal((await retireSchedule(active, transport.fly)).paused, true);
+  assert.equal(remote.automation.enabled, false);
+  assert.equal(await retireSchedule(active, transport.fly), undefined);
+  assert.equal((await reconcileInventory(active, transport.fly)).wakeIssues, 0);
+});
+test('retiring after interrupted registration can still find and pause the assigned wake', async (t) => {
+  const { storage, config } = environment(t);
+  const ledger = storage();
+  const first = ledger.reserve(secret(), 'a');
+  const transport = provider(config, { lostWake: true });
+  await advance(ledger, transport.fly);
+  ledger.db.exec("UPDATE allocations SET status='suspended'");
+  assert.equal((await retireSchedule(ledger, transport.fly)).paused, true);
+  assert.equal(transport.resources.get(first.name).automation.enabled, false);
 });

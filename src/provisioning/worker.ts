@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { openRegistry } from '../managed/registry.js';
 import { AllocationLedger } from './ledger.js';
 import { FlyProvisioner, provisionSettings } from './fly.js';
-import { advance, reconcileInventory } from './coordinator.js';
+import { advance, reconcileInventory, retireSchedule } from './coordinator.js';
 
 async function run() {
   const args = process.argv.slice(2);
@@ -21,7 +21,13 @@ async function run() {
     if (process.argv.includes('--inventory')) {
       const report = await reconcileInventory(ledger, fly);
       console.log(JSON.stringify(report));
-      if (report.unsettled || report.missing || report.aboveBudget || report.unmatched)
+      if (
+        report.wakeIssues ||
+        report.unsettled ||
+        report.missing ||
+        report.aboveBudget ||
+        report.unmatched
+      )
         process.exitCode = 1;
       return;
     }
@@ -29,6 +35,13 @@ async function run() {
     process.once('SIGTERM', () => stop.abort());
     process.once('SIGINT', () => stop.abort());
     do {
+      try {
+        const retired = await retireSchedule(ledger, fly);
+        if (retired) console.log(JSON.stringify(retired));
+      } catch {
+        console.error('An inactive schedule could not be confirmed paused.');
+        if (process.argv.includes('--once')) process.exitCode = 1;
+      }
       const row = await advance(ledger, fly);
       if (row)
         console.log(

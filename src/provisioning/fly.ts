@@ -1,3 +1,4 @@
+import { wakeName, cadenceMinutes, timeoutSeconds } from '../personal/cadence.js';
 import { serviceOrigin, authorityId, organization, pinnedImage } from './destination.js';
 import { z } from 'zod';
 import type { Allocation } from './ledger.js';
@@ -130,6 +131,75 @@ const environment = (a: Allocation, c: ProvisionSettings) => ({
   HERSPACE_BIND_HOST: '0.0.0.0',
   PORT: '8080',
 });
+const wakeEnvironment = (a: Allocation, c: ProvisionSettings) => ({
+  ...environment(a, c),
+  HERSPACE_WAKE_ALLOCATION: a.job,
+  HERSPACE_WAKE_RESERVE_CENTS: String(a.reserved),
+});
+const wakeRoute = (a: Allocation) => path(a) + '/automations/' + wakeName;
+const time = z.iso.datetime({ offset: true }).nullish();
+const scheduleResponse = z.object({
+  data: z.object({
+    id: z.string().min(1).max(128),
+    name: z.literal(wakeName),
+    enabled: z.boolean(),
+    when: z.object({
+      type: z.literal('cron'),
+      timezone: z.literal('UTC'),
+      expression: z.literal('*/' + cadenceMinutes + ' * * * *'),
+    }),
+    action: z.object({
+      type: z.literal('exec'),
+      after: z.literal('sleep_if_woken'),
+      timeout: z.literal(timeoutSeconds),
+      argv: z.array(z.string()),
+    }),
+    next_run_at: time,
+    last_scheduled_at: time,
+    last_triggered_at: time,
+    last_finished_at: time,
+    last_exit_code: z.int().nullish(),
+    last_error: z.string().nullish(),
+    last_skipped_at: time,
+  }),
+});
+function wakeSpec(a: Allocation, c: ProvisionSettings) {
+  const config = wakeEnvironment(a, c);
+  const argv = [
+    '/usr/bin/env',
+    ...Object.entries(config).map(([key, value]) => key + '=' + value),
+    '/usr/local/bin/node',
+    ownerProgram,
+    '--scheduled',
+  ];
+  return {
+    enabled: true,
+    when: { type: 'cron', timezone: 'UTC', expression: '*/' + cadenceMinutes + ' * * * *' },
+    action: { type: 'exec', after: 'sleep_if_woken', timeout: timeoutSeconds, argv },
+  };
+}
+function inspectWake(a: Allocation, c: ProvisionSettings, result: unknown) {
+  const checked = scheduleResponse.safeParse(result);
+  if (
+    !checked.success ||
+    JSON.stringify(checked.data.data.action.argv) !== JSON.stringify(wakeSpec(a, c).action.argv)
+  )
+    throw deny('unexpected_wake');
+  const w = checked.data.data;
+  return {
+    id: w.id,
+    enabled: w.enabled,
+    next: w.next_run_at ?? null,
+    scheduled: w.last_scheduled_at ?? null,
+    triggered: w.last_triggered_at ?? null,
+    finished: w.last_finished_at ?? null,
+    exit: w.last_exit_code ?? null,
+    failed: !!w.last_error || !!w.last_exit_code,
+    skipped: w.last_skipped_at ?? null,
+    checked: Date.now(),
+  };
+}
+export type WakeObservation = ReturnType<typeof inspectWake>;
 const processFor = (a: Allocation, c: ProvisionSettings) => ({
   argv: ['node', ownerProgram],
   cwd: '/opt/herspace',
@@ -328,13 +398,51 @@ export class FlyProvisioner {
       if (!policy.safeParse(await this.request(url)).success) throw deny('policy_mismatch');
     }
   }
+  async wake(row: Allocation) {
+    const value = await this.request(wakeRoute(row));
+    return value === null ? undefined : inspectWake(row, this.config, value);
+  }
+  async registerWake(row: Allocation, check: () => void) {
+    const found = await this.wake(row);
+    if (found && !found.enabled) throw deny('wake_paused');
+    check();
+    const registered =
+      found ??
+      inspectWake(
+        row,
+        this.config,
+        await this.request(wakeRoute(row), 'PUT', wakeSpec(row, this.config)),
+      );
+    const readback = await this.wake(row);
+    if (
+      !readback ||
+      registered.id !== readback.id ||
+      !readback.enabled ||
+      !readback.next ||
+      Date.parse(readback.next) < Date.now() - 60000 ||
+      Date.parse(readback.next) > Date.now() + (cadenceMinutes + 1) * 60000
+    )
+      throw new ProvisionError('wake_unconfirmed', 60000);
+    return readback;
+  }
+  async pauseWake(row: Allocation, id: string | null) {
+    const found = await this.wake(row);
+    if (!found) return;
+    if (id !== null && found.id !== id) throw deny('wake_identity_changed');
+    if (found.enabled)
+      inspectWake(row, this.config, await this.request(wakeRoute(row), 'PUT', { enabled: false }));
+    const checked = await this.wake(row);
+    if (checked && (checked.id !== found.id || checked.enabled || checked.next))
+      throw new ProvisionError('wake_pause_unconfirmed', 60000);
+    return checked;
+  }
   private async command(row: Allocation, argument: string) {
     const data = await this.request(
       path(row) + '/exec',
       'POST',
       {
         argv: ['node', ownerProgram, argument],
-        env: environment(row, this.config),
+        env: wakeEnvironment(row, this.config),
         stream: false,
         max_output_bytes: 2048,
         timeout_ms: 20000,

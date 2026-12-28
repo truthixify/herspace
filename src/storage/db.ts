@@ -1,3 +1,4 @@
+import { createPreparation } from './preparation.js';
 import { ownerSchema } from './version.js';
 import { createOperations } from './operations.js';
 import { createHistory } from './history.js';
@@ -209,6 +210,7 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
               OR EXISTS(SELECT 1 FROM pregnancies WHERE profile_id='owner'));
         `);
       if (version < 10) createOperations(db);
+      if (version < 11) createPreparation(db);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

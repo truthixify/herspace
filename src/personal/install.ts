@@ -1,3 +1,4 @@
+import { bindWake, type wakePolicy } from './wake.js';
 import { bound, installAuthority, type AuthoritySettings } from './authority.js';
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
@@ -9,6 +10,7 @@ export function verifyFreshStore(
   binding: Binding,
   create: boolean,
   keys: AuthoritySettings,
+  wake?: ReturnType<typeof wakePolicy>,
 ) {
   const path = config.HERSPACE_DB_PATH;
   if (create && !existsSync(path)) initializeOwnerStore(path, binding);
@@ -35,6 +37,7 @@ export function verifyFreshStore(
     )
       throw new Error('Private storage must be empty and healthy.');
     if (create) installAuthority(db, keys);
+    if (wake) bindWake(db, wake, create);
     if (!bound(db, keys)) throw new Error('Invalid service assignment.');
     const schema = z.int().positive().parse(db.prepare('PRAGMA user_version').get()?.user_version);
     return { ...binding, schema, private: true, empty };

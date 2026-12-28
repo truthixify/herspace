@@ -1,4 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  fingerprint,
+  occurrence,
+  claimPreparation,
+  reconcilePreparation,
+  type Candidate,
+} from '../storage/preparation.js';
 import { transaction } from '../storage/db.js';
 import { repositories, type Profile, type Reminder, type Store } from '../storage/repositories.js';
 import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
@@ -168,16 +175,27 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
   );
 }
 
-function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
+function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): Candidate[] {
   const { date, time } = localTime(now, profile.timezone);
-  const scope = { profile_id: profile.id };
   const timestamp = now.toISOString();
   const tracking = trackingFor(store, profile, date);
   if (!tracking.remindersEnabled) return [];
 
-  for (const log of store.logs.list(scope)) {
-    if ((log.pain_level ?? 0) < 6 || log.log_date < addDays(date, -1) || log.log_date > date)
-      continue;
+  const recent = db
+    .prepare(
+      `SELECT id FROM daily_logs WHERE profile_id=? AND pain_level>=6 AND created_at>? AND log_date BETWEEN ? AND ?
+    AND NOT EXISTS (SELECT 1 FROM reminders r WHERE r.id=? || ':relief_checkin:' || daily_logs.id)`,
+    )
+    .all(
+      profile.id,
+      new Date(now.getTime() - 26 * 3600000).toISOString(),
+      addDays(date, -1),
+      date,
+      profile.id,
+    );
+  for (const row of recent) {
+    const log = store.logs.get(String(row.id));
+    if (!log) continue;
     if (!sourceMatches(store, profile.id, log.id, tracking, true)) continue;
     const metadata = db
       .prepare('SELECT received_at,time_zone FROM entry_sources WHERE source_id=? AND profile_id=?')
@@ -202,41 +220,141 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync) {
       schedulePainCheck(store, profile.id, log.id, log.created_at);
   }
   if (isQuiet(profile, time)) return [];
-  const delivered: Reminder[] = [];
+  const due: Candidate[] = [];
+  const permission = fingerprint(
+    'private-reminders',
+    profile.timezone,
+    profile.quiet_hours_start,
+    profile.quiet_hours_end,
+    profile.mode,
+    tracking.episode?.id,
+    tracking.episode?.revision,
+    tracking.remindersEnabled,
+    tracking.prenatalEnabled,
+  );
   for (const reminder of candidates(now, store, profile, timestamp)) {
     if (reminder.due_at > timestamp) continue;
     const stored = store.reminders.get(reminder.id);
     if (!stored && reminder.kind === 'hydration' && time >= '18:00') continue;
-    if (now.getTime() - Date.parse(reminder.due_at) > 86400000) {
-      if (stored) store.reminders.update(reminder.id, { status: 'acknowledged' });
-      continue;
+    let revision = tracking.episode?.revision ?? 1;
+    let scope = permission;
+    if (reminder.kind === 'period_upcoming') {
+      const source = db
+        .prepare(
+          "SELECT source_id,revision FROM entry_sources WHERE profile_id=? AND kind='period' AND removed_at IS NULL AND local_date>=? ORDER BY local_date DESC,occurred_at DESC,source_id DESC LIMIT 1",
+        )
+        .get(profile.id, tracking.episode?.cycle_since ?? '');
+      revision = Number(source?.revision ?? revision);
+      scope = fingerprint(
+        permission,
+        source?.source_id,
+        profile.last_period_start,
+        profile.average_cycle_length,
+        profile.average_period_length,
+      );
     }
-    const patch = {
-      status: 'delivered' as const,
-      delivered_at: timestamp,
-      due_at: reminder.due_at,
-    };
-    delivered.push(
-      stored
-        ? store.reminders.update(reminder.id, patch)
-        : store.reminders.create({ ...reminder, ...patch }),
-    );
+    const stamp = Date.parse(reminder.due_at);
+    let expires = stamp + 86400000;
+    if (reminder.kind === 'relief_checkin') {
+      const id = reminder.id.slice((profile.id + ':relief_checkin:').length);
+      const source = db
+        .prepare('SELECT revision,removed_at FROM entry_sources WHERE profile_id=? AND source_id=?')
+        .get(profile.id, id);
+      const log = store.logs.get(id);
+      const turn = store.conversations.get(log ? 'checkin-' + id : id);
+      if (
+        !source ||
+        source.removed_at ||
+        turn?.safety_level === 'urgent' ||
+        (!log && !turn) ||
+        !sourceMatches(store, profile.id, id, tracking, true) ||
+        (log &&
+          ((log.pain_level ?? 0) < 6 ||
+            evaluateClinicalSafety({
+              mode: profile.mode,
+              currentOrRecentPregnancy: tracking.currentOrRecentPregnancy,
+              painLevel: log.pain_level,
+              symptoms: log.symptoms_json,
+              text: log.free_text,
+            }).level === 'urgent'))
+      ) {
+        if (stored) store.reminders.delete(reminder.id);
+        continue;
+      }
+      revision = Number(source.revision);
+      if (reminder.status !== 'snoozed')
+        expires = Math.min(expires, Date.parse(reminder.created_at) + 26 * 3600000);
+    } else if (['hydration', 'gentle_checkin', 'prenatal_vitamin'].includes(reminder.kind)) {
+      const day = localTime(new Date(stamp), profile.timezone).date;
+      const boundary =
+        reminder.kind === 'hydration' && reminder.status !== 'snoozed'
+          ? wallTime(day, '18:00', profile.timezone)
+          : wallTime(addDays(day, 1), '00:00', profile.timezone);
+      expires = Math.min(expires, Date.parse(boundary));
+    }
+    due.push(occurrence(reminder, revision, scope, expires));
   }
-  return delivered;
+  return due;
 }
+
+export type PreparationContext = {
+  run?: string;
+  check: () => void;
+  clock: () => Date;
+};
 
 export function runSchedulerTick(
   now: Date,
   db: DatabaseSync,
   eventBus: EventBus,
   profileId?: string,
+  context?: PreparationContext,
 ) {
   const store = repositories(db);
-  const due = transaction(db, () =>
-    store.profiles
-      .list(profileId ? { id: profileId } : {})
-      .flatMap((profile) => planDay(now, store, profile, db)),
-  );
+  const batches = transaction(db, () => {
+    context?.check();
+    const profiles = store.profiles.list(profileId ? { id: profileId } : {});
+    return profiles.map((profile) => {
+      const candidates = planDay(now, store, profile, db);
+      const batch = claimPreparation(db, candidates, now.getTime(), profile.id, context?.run);
+      if (context?.run && batch.expired)
+        db.prepare('UPDATE wake_runs SET expired=expired+? WHERE id=?').run(
+          batch.expired,
+          context.run,
+        );
+      return { id: profile.id, ...batch };
+    });
+  });
+  if (!batches.some((b) => b.leases.size)) return [];
+  const due = transaction(db, () => {
+    context?.check();
+    const prepared: Reminder[] = [];
+    const observed = context?.clock() ?? now;
+    const timestamp = observed.toISOString();
+    for (const { id, leases } of batches) {
+      if (!leases.size) continue;
+      const profile = store.profiles.get(id);
+      const pending = profile ? planDay(observed, store, profile, db) : [];
+      const at = context?.clock().getTime() ?? observed.getTime();
+      for (const reminder of reconcilePreparation(db, leases, pending, at)) {
+        const patch = {
+          status: 'delivered' as const,
+          delivered_at: timestamp,
+          due_at: reminder.due_at,
+        };
+        const stored = store.reminders.get(reminder.id);
+        prepared.push(
+          stored
+            ? store.reminders.update(reminder.id, patch)
+            : store.reminders.create({ ...reminder, ...patch }),
+        );
+      }
+    }
+    context?.check();
+    if (context?.run)
+      db.prepare('UPDATE wake_runs SET prepared=? WHERE id=?').run(prepared.length, context.run);
+    return prepared;
+  });
   // Subscribers must only see reminders that survived the transaction.
   for (const reminder of due)
     eventBus.emit({ profileId: reminder.profile_id, type: 'reminder_due', reminder });

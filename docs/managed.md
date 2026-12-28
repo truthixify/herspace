@@ -51,6 +51,16 @@ The adapter uses the [versioned Sprites 2 API](https://docs.fly.io/sprites/api/2
 
 Run `npm run start:provisioner -- --inventory` for an authorized provider inventory and usage comparison. It makes read-only requests to Fly and updates `allocation_usage` locally. The usage query stops six minutes before the current minute to allow for publication delay. Compare the recorded coverage, monthly estimate, outstanding charges and storage invoice separately. The command fails on unmatched destinations, missing estimates, partial measurements or exhausted budgets. It cannot delete or replace an environment.
 
+## Scheduled preparation
+
+The worker registers a named [Fly scheduled wake](https://docs.fly.io/sprites/sprites-2/automations) only after an authorized allocation, successful installation and private runtime check. It binds `HERSPACE_WAKE_ALLOCATION` and `HERSPACE_WAKE_RESERVE_CENTS` to that installation. The worker saves the intent before any remote write and checks the exact schedule, destination, arguments, ID and next run. It refuses to replace a mismatched or paused schedule. A retry can read the result of an interrupted write. The worker pauses an inactive allocation's schedule and checks the result.
+
+The UTC schedule runs every 15 minutes with a 45-second limit and requests sleep only if the command woke the Sprite. The owner image runs `--scheduled` without a client or signed-in device. It accepts no caller-supplied clock, payload or destination. The process rechecks the service term, binding, policy, setup and closure before preparing local reminders. No model or notification allowance is attached to this job. The nominal quarter hour is computed locally. Only the provider can confirm an actual scheduled trigger.
+
+The owner database keeps the latest 256 wake observations, including start, finish, work budget and interruption state. Each occurrence gets a 30-second lease, at most three attempts and a revision-bound identity. Recovery re-evaluates current permissions and source data. An unsnoozed pain follow-up expires 24 hours after its original due instant. A hydration prompt expires before the evening check-in. Other daily routines end with the local day. Replays do not regenerate missed days. A prepared reminder uses the legacy local status `delivered`. It does not prove dispatch, display or acknowledgment.
+
+Compare the inventory command's schedule times, skips, exit status and overdue counts against private wake receipts on the same approved installation. A failed, changed, missing or stale registration needs investigation. Never copy command arguments, user data or provider error bodies into diagnostics. A local run alone cannot verify a hosted wake.
+
 ## Personal runtime
 
 Use the protected Sprite service registered by the provisioning worker. It sets `HERSPACE_SURFACE=personal`, `HERSPACE_CONNECTOR_MODE=live`, `HERSPACE_DEMO_MODE=false`, two opaque UUIDs (`HERSPACE_OWNER_ID`, `HERSPACE_ENVIRONMENT_ID`), the two public keys above, `HERSPACE_SPRITE_REF`, the accepted UTC `HERSPACE_SERVICE_END`, `HERSPACE_DB_PATH`, `HERSPACE_BIND_HOST` and `PORT`. The service stores a fingerprint of the assignment at initial provisioning. Never put either signing key, provider secrets, a routing token, development settings or any prepared profile in this environment.

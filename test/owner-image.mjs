@@ -7,6 +7,8 @@ const pub = (k) => k.export({ type: 'spki', format: 'der' }).toString('base64url
 const owner = randomUUID(),
   environment = randomUUID();
 const env = {
+  HERSPACE_WAKE_ALLOCATION: randomUUID(),
+  HERSPACE_WAKE_RESERVE_CENTS: '250',
   HERSPACE_OWNER_ID: owner,
   HERSPACE_ENVIRONMENT_ID: environment,
   HERSPACE_SURFACE: 'personal',

@@ -37,9 +37,11 @@ export function scheduleFor(
   now: Date,
   events: EventBus,
   force = false,
+  check?: () => void,
 ): ReminderSchedule {
   const db = store.reminders.connection();
   const result = transaction(db, () => {
+    check?.();
     const previous = lastSchedule(db, profile.id);
     const byId = new Map(previous?.items.map((i) => [i.id, i]));
     const current = Number(
@@ -91,6 +93,7 @@ export function scheduleFor(
         'INSERT INTO schedule_snapshots VALUES(?,?) ON CONFLICT(profile_id) DO UPDATE SET snapshot_json=excluded.snapshot_json',
       ).run(profile.id, JSON.stringify(snapshot));
     }
+    check?.();
     return { snapshot, changed };
   });
   if (result.changed)

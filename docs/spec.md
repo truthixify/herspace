@@ -26,6 +26,8 @@
 
 **Returning without the original device.** [Account recovery](managed.md#recovering-access) distinguishes expired devices from revoked ones, including after local credential removal. A verified closed account receives `unavailable` with reason `closed`. Only a separately authorized status request can retrieve its removal receipt.
 
+**Scheduled preparation.** SQLite schema 11 adds [wake policy, observations and occurrence leases](managed.md#scheduled-preparation). The owner command runs against real time. Preparation and device delivery have separate evidence.
+
 ## 1. Product experience
 
 ### 1.1 Three ways to use HerSpace

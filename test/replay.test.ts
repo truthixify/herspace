@@ -441,6 +441,9 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   const path = legacy();
   let db = openDatabase(path);
   db.exec(`
+   DROP TABLE wake_policy;
+   DROP TABLE wake_runs;
+   DROP TABLE preparations;
    DROP TABLE provider_requests;
    DROP INDEX operation_id;
    DROP INDEX latest_job;

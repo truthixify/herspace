@@ -1,3 +1,4 @@
+import { wakePolicy, scheduledPreparation } from './wake.js';
 import { once } from 'node:events';
 import { z } from 'zod';
 import type { DatabaseSync } from 'node:sqlite';
@@ -153,16 +154,27 @@ if (import.meta.main) {
   try {
     const { config, binding } = ownerConfiguration(process.env);
     const action = process.argv[2];
+    if (process.argv.length > 3) throw new StartupError('Unsupported personal service arguments.');
     if (action === '--provision' || action === '--check-service') {
+      const authority = authoritySettings(process.env);
       const setup = verifyFreshStore(
         config,
         binding,
         action === '--provision',
-        authoritySettings(process.env),
+        authority,
+        wakePolicy(process.env, binding, authority),
       );
       const ready =
         action === '--check-service' && (await checkRuntime(config, binding, setup.schema));
       console.log(JSON.stringify({ ...setup, ready }));
+    } else if (action === '--scheduled') {
+      const keys = authoritySettings(process.env);
+      scheduledPreparation(
+        config.HERSPACE_DB_PATH,
+        binding,
+        keys,
+        wakePolicy(process.env, binding, keys),
+      );
     } else if (process.argv.length === 2) await listen(config);
     else throw new StartupError('Unsupported personal service command.');
   } catch (error) {

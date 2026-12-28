@@ -1,3 +1,4 @@
+import type { WakeObservation } from './fly.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -122,12 +123,58 @@ export class AllocationLedger {
  partial INTEGER NOT NULL,estimated_cents INTEGER, usage_json TEXT NOT NULL CHECK(json_valid(usage_json)),
  PRIMARY KEY(job,period)
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS wake_schedules(
+   job TEXT PRIMARY KEY REFERENCES allocations(job),remote_id TEXT,enabled INTEGER NOT NULL,
+   checked INTEGER NOT NULL,observation TEXT CHECK(json_valid(observation)),check_after INTEGER NOT NULL DEFAULT 0
+ ) STRICT;
  CREATE TRIGGER IF NOT EXISTS fixed_allocation BEFORE UPDATE OF subject,owner,environment,reference,job,name ON allocations
  BEGIN SELECT RAISE(ABORT,'Cannot reassign a private environment'); END;
  CREATE TRIGGER IF NOT EXISTS fixed_destination BEFORE UPDATE OF sprite,url,image,organization,key_id ON allocations
  WHEN OLD.sprite IS NOT NULL AND (NEW.sprite IS NOT OLD.sprite OR NEW.url IS NOT OLD.url OR NEW.image IS NOT OLD.image
  OR NEW.organization IS NOT OLD.organization OR NEW.key_id IS NOT OLD.key_id)
  BEGIN SELECT RAISE(ABORT,'Cannot redirect a private environment'); END;`);
+  }
+  expectWake(row: Allocation) {
+    transaction(this.db, () => {
+      this.assertHeld(row);
+      this.db
+        .prepare('INSERT OR IGNORE INTO wake_schedules(job,enabled,checked) VALUES(?,1,0)')
+        .run(row.job);
+    });
+  }
+  recordWake(row: Allocation, observation: WakeObservation) {
+    const saved = this.db
+      .prepare(
+        `INSERT INTO wake_schedules(job,remote_id,enabled,checked,observation)VALUES(?,?,?,?,?)
+    ON CONFLICT(job)DO UPDATE SET remote_id=excluded.remote_id,enabled=excluded.enabled,checked=excluded.checked,observation=excluded.observation
+    WHERE (wake_schedules.remote_id IS NULL OR wake_schedules.remote_id=excluded.remote_id) AND wake_schedules.checked<=excluded.checked`,
+      )
+      .run(
+        row.job,
+        observation.id,
+        Number(observation.enabled),
+        observation.checked,
+        JSON.stringify(observation),
+      );
+    if (!saved.changes) throw unavailable();
+  }
+  inactiveSchedule() {
+    return transaction(this.db, () => {
+      const now = Date.now();
+      const record = this.db
+        .prepare(
+          `SELECT a.*,w.remote_id FROM allocations a JOIN wake_schedules w USING(job)
+       WHERE (a.status IN('closing','closed','suspended') OR a.end<=?) AND w.enabled=1 AND w.check_after<=?
+       AND a.lease_until<=? ORDER BY w.check_after,a.updated LIMIT 1`,
+        )
+        .get(now, now, now);
+      if (!record) return;
+      const row = allocation.parse(record);
+      this.db
+        .prepare('UPDATE wake_schedules SET check_after=? WHERE job=?')
+        .run(now + 120000, row.job);
+      return { row, id: record.remote_id === null ? null : String(record.remote_id) };
+    });
   }
   lookup(subject: string) {
     const row = this.db.prepare('SELECT * FROM allocations WHERE subject=?').get(subject);

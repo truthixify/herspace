@@ -13,6 +13,14 @@ export async function probe(signed) {
     return JSON.parse(r.stdout);
   };
   assert.equal(exec('--provision').empty, true);
+  const wake = spawnSync(
+    '/usr/bin/env',
+    ['/usr/local/bin/node', '/opt/herspace/owner.js', '--scheduled'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(wake.status, 0);
+  assert.equal(wake.stdout, '');
+  console.log('Unconfigured owner wake exited cleanly before service startup.');
   for (const i of [0, 1]) {
     const child = spawn(process.execPath, ['owner.js']);
     const [out] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) });

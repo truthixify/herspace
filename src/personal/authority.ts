@@ -49,7 +49,8 @@ export type AuthoritySettings = ReturnType<typeof authoritySettings>;
 
 export function installAuthority(db: DatabaseSync, c: AuthoritySettings) {
   transaction(db, () => {
-    db.exec(`CREATE TABLE IF NOT EXISTS service_authority(
+    db.exec(`CREATE TABLE IF NOT EXISTS closed_owner(id INTEGER PRIMARY KEY CHECK(id=1)) STRICT;
+    CREATE TABLE IF NOT EXISTS service_authority(
  id INTEGER PRIMARY KEY CHECK(id=1),fingerprint TEXT NOT NULL,disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1))
  ) STRICT;
  CREATE TABLE IF NOT EXISTS used_requests(jti TEXT PRIMARY KEY,expires INTEGER NOT NULL) STRICT;
