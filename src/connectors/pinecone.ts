@@ -1,3 +1,4 @@
+import { fingerprint } from '../storage/preparation.js';
 import { readServiceJson } from './response.js';
 import { z } from 'zod';
 import { type SpritesConnectorClient, requireSuccess } from './gateway.js';
@@ -66,6 +67,15 @@ function similarity(a: string, b: string) {
 }
 
 export class PineconeMemoryClient {
+  private writes = new Map<string, Promise<void>>();
+  get routing() {
+    return fingerprint(
+      this.ownerNamespace,
+      this.gateway.config.HERSPACE_PINECONE_CONN_ID,
+      this.gateway.config.HERSPACE_PINECONE_INDEX,
+      this.gateway.config.HERSPACE_PINECONE_INDEX_KIND,
+    );
+  }
   private local = globalThis.__HERSPACE_DEV__ ? new Map<string, Map<string, Memory>>() : undefined;
   constructor(
     private gateway: SpritesConnectorClient,
@@ -144,11 +154,18 @@ export class PineconeMemoryClient {
       .parse(await readServiceJson(reply, 512 * 1024)).data[0]!.values;
   }
   async upsertMemory(memory: Memory, beforeSend?: () => void) {
-    if (memory.document && this.gateway.consent)
-      return this.gateway.consent.withDocument('document-memory', () =>
-        this.upsert(memory, beforeSend),
-      );
-    return this.upsert(memory, beforeSend);
+    const task =
+      memory.document && this.gateway.consent
+        ? this.gateway.consent.withDocument('document-memory', () =>
+            this.upsert(memory, beforeSend),
+          )
+        : this.upsert(memory, beforeSend);
+    this.writes.set(memory.id, task);
+    try {
+      await task;
+    } finally {
+      if (this.writes.get(memory.id) === task) this.writes.delete(memory.id);
+    }
   }
   private async upsert(memory: Memory, beforeSend?: () => void) {
     this.gateway.consent?.require('memory');
@@ -204,6 +221,12 @@ export class PineconeMemoryClient {
       !ids.length
     )
       throw new Error('Check the cleanup binding.');
+    const route = this.routing;
+    await Promise.allSettled(ids.flatMap((id) => this.writes.get(id) ?? []));
+    const verify = () => {
+      if (this.routing !== route) throw new Error('The memory destination changed.');
+    };
+    verify();
     const namespace = namespaceFor(environment);
     const entries = globalThis.__HERSPACE_DEV__ ? this.local!.get(namespace) : undefined;
     const headers = {
@@ -220,6 +243,7 @@ export class PineconeMemoryClient {
           provider: 'pinecone',
           method: 'POST',
           path: prefix + '/delete',
+          beforeSend: verify,
           headers,
           body: JSON.stringify(this.useVectors ? { namespace, ids: batch } : { ids: batch }),
           ...(globalThis.__HERSPACE_DEV__
@@ -232,40 +256,55 @@ export class PineconeMemoryClient {
             : {}),
         }),
       );
+      const sequence = response.headers.get('x-pinecone-request-lsn');
       await response.body?.cancel();
+      if (response.status !== 200 && response.status !== 204) return 'blocked' as const;
       const query = new URLSearchParams({ namespace });
       for (const id of batch) query.append('ids', id);
-      const check = requireSuccess(
-        'pinecone',
-        await gateway.request({
-          provider: 'pinecone',
-          method: this.useVectors ? 'GET' : 'POST',
-          headers,
-          path: prefix + '/fetch' + (this.useVectors ? '?' + query : ''),
-          body: this.useVectors
-            ? undefined
-            : JSON.stringify({ ids: batch, include_fields: ['revision'] }),
-          ...(globalThis.__HERSPACE_DEV__
-            ? {
-                preview: () => {
-                  const remaining = Object.fromEntries(
-                    batch.filter((id) => entries?.has(id)).map((id) => [id, {}]),
-                  );
-                  return Response.json({ namespace, documents: remaining, vectors: remaining });
-                },
-              }
-            : {}),
-        }),
-      );
-      const result = z
-        .object({
-          namespace: z.literal(namespace).optional(),
-          documents: z.record(z.string(), z.unknown()).optional(),
-          vectors: z.record(z.string(), z.unknown()).optional(),
-        })
-        .parse(await check.json());
-      const remaining = this.useVectors ? result.vectors : result.documents;
-      if (!remaining || batch.some((id) => Object.hasOwn(remaining, id))) return 'blocked' as const;
+      for (let pass = 0; pass < 2; pass++) {
+        const check = requireSuccess(
+          'pinecone',
+          await gateway.request({
+            provider: 'pinecone',
+            method: this.useVectors ? 'GET' : 'POST',
+            headers,
+            path: prefix + '/fetch' + (this.useVectors ? '?' + query : ''),
+            beforeSend: verify,
+            body: this.useVectors
+              ? undefined
+              : JSON.stringify({ ids: batch, include_fields: ['revision'] }),
+            ...(globalThis.__HERSPACE_DEV__
+              ? {
+                  preview: () => {
+                    const remaining = Object.fromEntries(
+                      batch.filter((id) => entries?.has(id)).map((id) => [id, {}]),
+                    );
+                    return Response.json({ namespace, documents: remaining, vectors: remaining });
+                  },
+                }
+              : {}),
+          }),
+        );
+        const result = z
+          .object({
+            namespace: z.literal(namespace),
+            documents: z.record(z.string(), z.unknown()).optional(),
+            vectors: z.record(z.string(), z.unknown()).optional(),
+          })
+          .parse(await readServiceJson(check, 512 * 1024));
+        verify();
+        const indexed = check.headers.get('x-pinecone-max-indexed-lsn');
+        if (
+          sequence &&
+          indexed &&
+          (!/^\d{1,25}$/.test(sequence) ||
+            !/^\d{1,25}$/.test(indexed) ||
+            BigInt(indexed) < BigInt(sequence))
+        )
+          return 'blocked' as const;
+        const remaining = this.useVectors ? result.vectors : result.documents;
+        if (!remaining || Object.keys(remaining).length) return 'blocked' as const;
+      }
     }
     return globalThis.__HERSPACE_DEV__ && gateway.preview
       ? ('simulated-removed' as const)
@@ -351,7 +390,7 @@ export class PineconeMemoryClient {
     const result = this.useVectors
       ? await this.searchVectors(namespace, queryText, topK, filter, preview)
       : documents.parse(
-          await (
+          await readServiceJson(
             await this.post(
               this.prefix + '/namespaces/' + namespace + '/documents/search',
               {
@@ -369,8 +408,9 @@ export class PineconeMemoryClient {
                 ],
               },
               preview,
-            )
-          ).json(),
+            ),
+            2 * 1024 * 1024,
+          ),
         );
     if (
       (!globalThis.__HERSPACE_DEV__ || result.namespace !== undefined) &&
@@ -392,7 +432,7 @@ export class PineconeMemoryClient {
         id: row._id,
         kind: row.kind,
         recordedDate: row.recordedDate,
-        snippet: row.text.slice(0, 240),
+        snippet: this.gateway.consent && !this.preview ? '' : row.text.slice(0, 240),
         score: row._score,
       }));
   }
@@ -408,7 +448,7 @@ export class PineconeMemoryClient {
       { namespace, vector: await this.embed(text, 'query'), topK, filter, includeMetadata: true },
       preview,
     );
-    const result = vectors.parse(await response.json());
+    const result = vectors.parse(await readServiceJson(response, 2 * 1024 * 1024));
     return {
       namespace: result.namespace,
       matches: result.matches.map((row) => ({ ...row.metadata, _score: row.score, _id: row.id })),

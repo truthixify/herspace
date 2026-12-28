@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 export function indexed(path) {
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];
 }
@@ -7,7 +7,11 @@ export function indexResponse(path, setup, url, options) {
   const store = setup.file;
   const body = options.body ? JSON.parse(options.body) : {};
   const records = indexed(store);
-  const save = (values) => writeFileSync(store, JSON.stringify(values), { mode: 0o600 });
+  const save = (values) => {
+    const next = store + '.' + process.pid + '.writing';
+    writeFileSync(next, JSON.stringify(values), { mode: 0o600 });
+    renameSync(next, store);
+  };
   const vectors = setup.kind === 'vectors';
   const namespace = vectors
     ? (body.namespace ?? url.searchParams.get('namespace'))
@@ -57,6 +61,7 @@ export function indexResponse(path, setup, url, options) {
     return Response.json({});
   }
   if (end === 'query' || end === 'search') {
+    if (setup.searchFailure) return Response.json({}, { status: setup.searchFailure });
     const found = setup.matches ?? group;
     const matches = found.map(({ id, fields, score = 0.9 }) =>
       vectors ? { id, score, metadata: fields } : { ...fields, _id: id, _score: score },

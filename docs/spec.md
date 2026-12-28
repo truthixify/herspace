@@ -141,6 +141,8 @@ Use a dedicated per-owner index or a globally unique server-assigned owner names
 
 **Write evidence.** Commit the personal record, its revision and any permitted memory job together. Return the local receipt without waiting on Pinecone. A separate worker writes an opaque ID for each approved revision. Keep its source link in the owner database. Record `sentAt`, `acceptedAt`, `confirmedAt` and `retrievedAt` separately in memory operation details. A missing acknowledgment remains missing even if a later fetch confirms the record. Check the namespace, ID, representation, purpose, date, fields, revision and fingerprint before marking a copy confirmed. A delayed or uncertain write is checked by ID. Never resume a prior grant’s job on reapproval.
 
+**Dated recall.** A history answer in the companion response and `GET /api/state` carries `lookup` with a route, basis and optional source containing its ID, type, local date, title and revision. Rebuild the wording from the active local record. A provider match alone cannot establish relevance or benefit. Retire affected replies and their audio when a cited entry changes. The owner database stores `conversation_evidence` and pins cleanup requests in `cleanup_bindings`. A verified removal requires the original destination, settled writes and two scoped reads with no remaining targeted IDs.
+
 ### 3.5 Language model
 
 Use `HERSPACE_LLM_PROVIDER` and `HERSPACE_LLM_MODEL` with OpenRouter, Anthropic, OpenAI or Google Gemini through the gateway. Send minimum consented context. Constrain output to vetted responses and eligible activities. Validate the result locally and use safe deterministic wording on invalid or unavailable responses. Never forward raw files or a full health history.

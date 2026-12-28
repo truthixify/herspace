@@ -34,6 +34,7 @@ import { useApi, errorMessage, type State, type Tab, type Activity } from '../ap
 import { useRealtimeEvents } from '../hooks/useRealtimeEvents';
 import { useCalmMotion } from '../motion';
 import { TodayScreen } from '../screens/TodayScreen';
+import type { HistoryItem } from '../../../src/server/history';
 import { FriendScreen } from '../screens/FriendScreen';
 import { CareScreen } from '../screens/CareScreen';
 import { VaultScreen } from '../screens/VaultScreen';
@@ -73,6 +74,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [tab, setTab] = useState<Tab>('Today');
   const [visitId, openVisit] = useState<string>();
   const [activity, setActivity] = useState<Activity>();
+  const [source, openHistory] = useState<HistoryItem | null>();
   const [patterns, showPatterns] = useState(false);
   const [careClock] = useState(() => new CareClock());
   useLayoutEffect(
@@ -149,6 +151,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     content.current?.scrollTo({ top: 0 });
   }, [tab, data?.profile.id, active]);
   const navigate = (next: Tab, selected?: Activity) => {
+    openHistory(undefined);
     showPatterns(false);
     setActivity(selected);
     openVisit(undefined);
@@ -281,6 +284,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <>
                   {tab === 'Today' && (
                     <TodayScreen
+                      source={source}
                       patterns={patterns}
                       data={data}
                       warn={warn}
@@ -304,6 +308,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                   {tab === 'Friend' && (
                     <FriendScreen
+                      history={(entry) => {
+                        navigate('Today');
+                        openHistory(entry);
+                      }}
                       key={data.profile.id}
                       data={data}
                       refresh={refresh}

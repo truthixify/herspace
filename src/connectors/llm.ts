@@ -19,6 +19,7 @@ const choiceSchema = z.object({
 });
 type Choice = z.infer<typeof choiceSchema>;
 type Prompt = {
+  reference?: { text: string; id?: string };
   text: string;
   context: CompanionContext;
   memories: MemoryCitation[];
@@ -50,7 +51,14 @@ function offline({ text, context }: Prompt): Choice {
   return { opening: tone, focus, activityId: context.suggestions[0]?.id ?? null };
 }
 
-function compose(choice: Choice, { context, memories, text, example }: Prompt) {
+function compose(choice: Choice, { context, memories, text, example, reference }: Prompt) {
+  if (reference)
+    return {
+      usedMemory: reference.id,
+      usedRecord: undefined,
+      text: reference.text,
+      activities: [],
+    };
   const { cycle, pregnancy, profile } = context;
   const activity =
     context.care.find((a) => a.id === choice.activityId && a.feedback !== -1) ??
@@ -81,7 +89,7 @@ function compose(choice: Choice, { context, memories, text, example }: Prompt) {
     forCare && !history
       ? memories.find((m) => m.kind === 'symptom_episode' || m.kind === 'pregnancy_note')
       : undefined;
-  const reference = entry
+  const observed = entry
     ? 'You made a check-in on ' + entry.recordedDate + '. Would comparing it with today help?'
     : '';
   const appointment = pregnancy && /next visit|appointment/i.test(text);
@@ -115,7 +123,7 @@ function compose(choice: Choice, { context, memories, text, example }: Prompt) {
           ? ''
           : [
               history,
-              reference,
+              observed,
               suggestion,
               exampleReport
                 ? 'For a visit, you can bring your report from ' + exampleReport.recorded_date + '.'

@@ -199,6 +199,7 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
   );
 }
 interface Options {
+  initialEntry?: HistoryItem;
   initialPatterns?: boolean;
   add: (date: string) => void;
   period: (date: string) => void;
@@ -210,6 +211,7 @@ interface Options {
   warning?: string;
 }
 export function History({
+  initialEntry,
   initialPatterns = false,
   data,
   close,
@@ -226,12 +228,12 @@ export function History({
   const [range, setRange] = useState<WindowFilter>({});
   const [kind, filter] = useState('');
   const [episode, scope] = useState('');
-  const [day, select] = useState('');
+  const [day, select] = useState(initialEntry?.localDate ?? '');
   const [cursor, move] = useState('');
   const [page, set] = useState<Page>();
   const [error, report] = useState('');
   const [version, reload] = useState(0);
-  const [item, choose] = useState<HistoryItem>();
+  const [item, choose] = useState(initialEntry);
   const drafts = useRef(new Map<string, DraftChanges>());
   const [changes, describe] = useState<string[]>([]);
   const [editing, edit] = useState(false);
@@ -353,7 +355,11 @@ export function History({
                 }}
               >
                 <ArrowLeft size={16} />
-                {review ? 'Back to patterns' : 'All entries'}
+                {review
+                  ? 'Back to patterns'
+                  : initialEntry && day
+                    ? 'Other entries on this day'
+                    : 'All entries'}
               </button>
               <div>
                 <p className="eyebrow">

@@ -309,6 +309,16 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
       ) STRICT;
       CREATE INDEX memory_by_source ON memory_copies(profile_id,source_id,removed_at);
       `);
+      if (version < 23)
+        db.exec(`
+        CREATE TABLE conversation_evidence (
+          conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profile(id),
+          route TEXT NOT NULL, basis TEXT NOT NULL, source_id TEXT, revision INTEGER
+        ) STRICT;
+        CREATE INDEX cited_entries ON conversation_evidence(profile_id,source_id);
+        ALTER TABLE memory_copies ADD COLUMN routing TEXT;
+        CREATE TABLE cleanup_bindings(receipt TEXT NOT NULL,remote_id TEXT NOT NULL,routing TEXT, PRIMARY KEY(receipt,remote_id)) STRICT;
+      `);
       db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;

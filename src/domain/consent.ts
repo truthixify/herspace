@@ -1,3 +1,4 @@
+import { retireAnswers } from '../storage/citations.js';
 import { invalidatePatterns } from '../storage/patterns.js';
 import { openNotice } from '../storage/notices.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -230,6 +231,9 @@ export class ConsentLedger {
     const dependency = policies[purpose].requires;
     return dependency && !this.grant(dependency) ? 0 : current;
   }
+  memoryUnavailable() {
+    return !!this.latest('memory')?.granted && !this.current('memory');
+  }
   boxAccount() {
     this.require('box');
     const account = this.gate?.providers?.box?.account;
@@ -444,6 +448,7 @@ export class ConsentLedger {
           .prepare("INSERT OR IGNORE INTO provider_accounts VALUES('box',?)")
           .run(digest(this.gate.providers.box.account));
       }
+      if (purpose === 'memory') retireAnswers(this.db, 'owner');
       record(purpose, granted);
       if (granted && (purpose === 'memory' || purpose === 'document-memory')) {
         this.db
@@ -518,6 +523,11 @@ export class ConsentLedger {
         row.representation,
       );
     if (!copy || !this.canRecall(String(copy.source_id), false, row.revision)) return null;
+    this.db
+      .prepare(
+        "UPDATE memory_copies SET retrieved_at=? WHERE profile_id='owner' AND remote_id=? AND revision=? AND removed_at IS NULL",
+      )
+      .run(this.clock().toISOString(), row._id, row.revision);
     return String(copy.source_id);
   }
   canRecall(source: string, forModel = false, revision?: number) {

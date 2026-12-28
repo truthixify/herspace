@@ -14,6 +14,7 @@ import { checkRevision, startPregnancy, modifyPregnancy } from './pregnancies.js
 import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
 import { capturedWrite } from './receipts.js';
+import { replacedReply } from '../storage/citations.js';
 import { drainMemory } from '../agent/jobs.js';
 import { cookie, type RequestAuthority } from '../access/sessions.js';
 import { randomUUID } from 'node:crypto';
@@ -122,7 +123,19 @@ export function createApp(options: Options) {
       });
   const rights =
     !globalThis.__HERSPACE_DEV__ && gate
-      ? new OwnerRights(db, gate, async ({ environment, sourceIds }) => {
+      ? new OwnerRights(db, gate, async ({ environment, sourceIds, receiptId }) => {
+          const pins = db
+            .prepare('SELECT remote_id,routing FROM cleanup_bindings WHERE receipt=?')
+            .all(receiptId);
+          if (
+            pins.length !== sourceIds.length ||
+            pins.some(
+              (pin) =>
+                pin.routing !== runtime.memory.routing ||
+                !sourceIds.includes(String(pin.remote_id)),
+            )
+          )
+            return 'blocked';
           const pin = gate.providers?.pinecone;
           if (
             !pin ||
@@ -160,10 +173,26 @@ export function createApp(options: Options) {
   function state(profile: Parameters<typeof dashboard>[1], now: Date, device?: string) {
     const reminderSchedule = scheduleFor(store, profile, now, events);
     const current = dashboard(store, profile, now, device);
-    const conversations = current.conversations.map((c) => ({
-      ...c,
-      cited_memory_ids_json: c.cited_memory_ids_json.filter((id) => consent.canRecall(id)),
-    }));
+    const conversations = current.conversations.map((c) => {
+      const ref = c.lookup?.source;
+      if (
+        c.safety_level !== 'urgent' &&
+        (c.lookup?.route === 'retired' ||
+          (c.lookup?.route === 'memory' && ref && !consent.canRecall(ref.id, false, ref.revision)))
+      )
+        return {
+          ...c,
+          reply_text: replacedReply,
+          audio_available: 0,
+          lookup: { route: 'retired' as const, basis: 'changed' as const, source: null },
+          suggested_activities_json: [],
+          cited_memory_ids_json: [],
+        };
+      return {
+        ...c,
+        cited_memory_ids_json: c.cited_memory_ids_json.filter((id) => consent.canRecall(id)),
+      };
+    });
     return {
       ...current,
       sourceDates: Object.fromEntries(

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { connectorKey, endpoints } from '../src/connectors/assignment.ts';
 import { checkConnections, manifest } from '../src/provisioning/connections.ts';
 export function rolesFor(s) {
@@ -70,10 +70,11 @@ export async function withPartners(s, a, roles = rolesFor(s)) {
       gateway_base_url: 'http://sprite.internal/v1/gateway/' + connectorKey(r) + '/' + r.connection,
     }));
     writeFileSync(
-      file + '.routes',
+      file + '.next-routes',
       JSON.stringify({ list: { connections, restricted }, replies }),
       { mode: 0o600 },
     );
+    renameSync(file + '.next-routes', file + '.routes');
   };
   const requests = () =>
     existsSync(file + '.requests')

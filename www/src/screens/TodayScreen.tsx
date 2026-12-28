@@ -2,6 +2,7 @@ import { processing } from '../logReceipt';
 import { periodSafety } from '../../../src/domain/period';
 import { localTime } from '../../../src/domain/dates';
 import { EstimateBasis } from '../components/TimelineDetails';
+import type { HistoryItem } from '../../../src/server/history';
 import { History } from '../components/History';
 import { timeLabel } from '../access/Account';
 import { useWrite } from '../hooks/useWrite';
@@ -24,6 +25,7 @@ import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
 
 interface Props {
+  source?: HistoryItem | null;
   patterns: boolean;
   data: State;
   connected: boolean;
@@ -39,6 +41,7 @@ interface Props {
   appointment: (id: string) => void;
 }
 export function TodayScreen({
+  source,
   patterns,
   data,
   connected,
@@ -57,8 +60,9 @@ export function TodayScreen({
   const [periodDay, selectPeriod] = useState<string>();
   const localDate = localTime(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone).date;
   const [dialog, setDialog] = useState<'dates' | 'history' | undefined>(
-    patterns ? 'history' : undefined,
+    patterns || source !== undefined ? 'history' : undefined,
   );
+  const [initialSource, resetSource] = useState(source ?? undefined);
   const [initialPatterns, selectPatterns] = useState(patterns);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -130,6 +134,7 @@ export function TodayScreen({
     });
   }
   const close = () => {
+    resetSource(undefined);
     setDialog(undefined);
     setError('');
     selectPeriod(undefined);
@@ -201,6 +206,7 @@ export function TodayScreen({
       )}
       {dialog === 'history' && (
         <History
+          initialEntry={initialSource}
           initialPatterns={initialPatterns}
           add={(day) => {
             if (draft) {

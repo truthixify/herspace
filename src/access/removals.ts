@@ -1,3 +1,4 @@
+import { retireAnswers } from '../storage/citations.js';
 import { memoryTargets } from '../storage/memory.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -143,8 +144,14 @@ export class RemovalLedger {
       .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_copies'")
       .get();
     for (const source of ids)
-      for (const remote of ownerDb ? memoryTargets(db, source) : [source])
+      for (const remote of ownerDb ? memoryTargets(db, source) : [source]) {
         db.prepare('INSERT OR IGNORE INTO cleanup_targets VALUES(?,?)').run(id, remote);
+        if (ownerDb)
+          db.prepare(
+            `INSERT OR IGNORE INTO cleanup_bindings
+          SELECT ?,remote_id,routing FROM memory_copies WHERE profile_id='owner' AND source_id=? AND remote_id=?`,
+          ).run(id, source, remote);
+      }
     if (kind !== 'memory')
       db.prepare(
         "UPDATE exports SET status='expired' WHERE environment=? AND status IN ('ready','transferring')",
@@ -250,6 +257,10 @@ export class RemovalLedger {
   memory(environment: string, operation: string, space: DatabaseSync) {
     const { db } = this.registry;
     const sources = sharedSources(space);
+    const apply = () => {
+      retireAnswers(space, 'owner');
+      this.protect(environment, space);
+    };
     const id = transaction(db, () => {
       const targets = space
         .prepare(
@@ -265,9 +276,11 @@ export class RemovalLedger {
           `INSERT INTO retired_memory VALUES(?,?,?) ON CONFLICT(environment,source)
           DO UPDATE SET revision=MAX(revision,excluded.revision)`,
         ).run(environment, String(target.source_id), Number(target.version));
-      return this.create(environment, 'memory', operation, true, sources);
+      const receipt = this.create(environment, 'memory', operation, true, sources);
+      if (db === space) apply();
+      return receipt;
     });
-    transaction(space, () => this.protect(environment, space));
+    if (db !== space) transaction(space, apply);
     return id;
   }
   closeOwner(environment: string, operation: string, authorized: boolean, at: number) {
@@ -344,8 +357,25 @@ export class RemovalLedger {
       .then((result) => {
         transaction(db, () => {
           db.prepare('UPDATE removals SET memory=? WHERE id=?').run(result, id);
-          if (result !== 'blocked')
+          if (result !== 'blocked') {
+            if (
+              db
+                .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_copies'")
+                .get()
+            ) {
+              db.prepare(
+                `UPDATE memory_copies SET removed_at=? WHERE remote_id IN
+                (SELECT remote_id FROM cleanup_bindings WHERE receipt=?)`,
+              ).run(new Date(this.registry.now).toISOString(), id);
+              db.prepare(
+                `UPDATE derivative_cleanup SET status='verified-removed' WHERE destination='memory'
+                AND EXISTS(SELECT 1 FROM memory_copies m WHERE m.profile_id=derivative_cleanup.profile_id AND m.source_id=derivative_cleanup.source_id
+                  AND m.revision=derivative_cleanup.revision AND m.removed_at IS NOT NULL)`,
+              ).run();
+              db.prepare('DELETE FROM cleanup_bindings WHERE receipt=?').run(id);
+            }
             db.prepare('DELETE FROM cleanup_targets WHERE receipt=?').run(id);
+          }
         });
         return this.status(environment, id);
       })

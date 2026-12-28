@@ -384,12 +384,15 @@ it('routes approved memory-only removal through scoped connector requests withou
     box: 'owner-controlled',
   });
   expect(await run()).toEqual(cleared);
-  expect(spy.mock.calls.map(([r]) => r.provider)).toEqual(['pinecone', 'pinecone']);
+  expect(spy.mock.calls.map(([r]) => r.provider)).toEqual(['pinecone', 'pinecone', 'pinecone']);
   expect(spy.mock.calls[0]![0].path).toContain(
     '/namespaces/user:' + client.scope + '/documents/delete',
   );
   expect(JSON.parse(String(spy.mock.calls[0]![0].body))).toEqual({ ids: [id] });
-  expect(spy.mock.calls[1]![0].path).toContain('/documents/fetch');
+  for (const [read] of spy.mock.calls.slice(1)) {
+    expect(read.path).toContain('/namespaces/user:' + client.scope + '/documents/fetch');
+    expect(JSON.parse(String(read.body))).toEqual({ ids: [id], include_fields: ['revision'] });
+  }
   expect(JSON.stringify(spy.mock.calls)).not.toContain('unique private tracking words');
   expect(await client.request('history')).toMatchObject({ items: [{ id }] });
   await grant('memory');

@@ -42,7 +42,9 @@ export async function checkRights(browser, directory) {
         await c.pair();
         await save('Local only', false);
         await purpose('Recall past patterns');
-        await visible('New symptoms, care outcomes, conversation excerpts and search text.');
+        await visible(
+          'Dates, new check-in values, care outcomes, selected topic words from notes and conversations, and search text.',
+        );
         await capture(directory, 'sharing-' + theme);
         await decide('memory', true);
         await click('Close');

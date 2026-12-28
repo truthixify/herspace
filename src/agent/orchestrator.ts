@@ -1,3 +1,5 @@
+import { recallHistory, checkReference } from './recall.js';
+import { saveEvidence, lookupEvidence } from '../storage/citations.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { localTime } from '../domain/dates.js';
 import { modelApproved } from '../vault/review.js';
@@ -203,8 +205,20 @@ export async function companionTurn(services: Services, profile: Profile, input:
     }),
   );
   if (initial.level === 'urgent') return urgentTurn(initial);
-  const memoryCitations: MemoryCitation[] = [];
-  if (context.suggestions.length && consent.allows('memory')) {
+  const reference =
+    (globalThis.__HERSPACE_DEV__ && memory.preview) ||
+    /\b(?:records?|lab|test|blood|ferritin|hemoglobin|tsh|iron|thyroid|brief|visit|appointment|report)\b/i.test(
+      transcript,
+    )
+      ? undefined
+      : await recallHistory(services, context, transcript);
+  const memoryCitations: MemoryCitation[] = reference?.match ? [reference.match] : [];
+  if (
+    globalThis.__HERSPACE_DEV__ &&
+    memory.preview &&
+    context.suggestions.length &&
+    consent.allows('memory')
+  ) {
     const query = { profileId: profile.id, queryText: transcript };
     const matches = await memory.recallMemories(query).catch(() => []);
     review();
@@ -242,6 +256,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
   checkTracking();
   review();
   function checkDocuments() {
+    checkReference(services, context, reference);
     if (globalThis.__HERSPACE_DEV__ && consent.demonstration) return;
     if (
       recordCitations.some(
@@ -261,12 +276,13 @@ export async function companionTurn(services: Services, profile: Profile, input:
   }
   checkDocuments();
   const prompt = {
+    reference: reference ? { text: reference.text, id: reference.match?.id } : undefined,
     example: globalThis.__HERSPACE_DEV__ && consent.demonstration,
     context: {
       ...context,
       care: context.suggestions.length ? context.care : [],
       todayLog: globalThis.__HERSPACE_DEV__ && consent.demonstration ? context.todayLog : null,
-      records: consent.allows('document-model') ? recordCitations : [],
+      records: !reference && consent.allows('document-model') ? recordCitations : [],
     },
     text: transcript,
     memories: memoryCitations.filter(
@@ -274,13 +290,14 @@ export async function companionTurn(services: Services, profile: Profile, input:
     ),
     safety: initial,
   };
-  const response = consent.allows('model')
-    ? prompt.context.records.length
-      ? await consent.whileCurrent(checkDocuments, () =>
-          consent.withDocument('document-model', () => model.reply(prompt)),
-        )
-      : await model.reply(prompt)
-    : model.local(prompt);
+  const response =
+    !reference && consent.allows('model')
+      ? prompt.context.records.length
+        ? await consent.whileCurrent(checkDocuments, () =>
+            consent.withDocument('document-model', () => model.reply(prompt)),
+          )
+        : await consent.whileCurrent(checkDocuments, () => model.reply(prompt))
+      : model.local(prompt);
   checkTracking();
   checkDocuments();
   if (!consent.allows('memory')) memoryCitations.length = 0;
@@ -353,6 +370,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
       suggested_activities_json: activities.map((a) => a.id),
       created_at: now.toISOString(),
     });
+    if (reference) saveEvidence(services.db, profile.id, id, reference.evidence);
     if (context.remindersEnabled && painLevel >= 6)
       schedulePainCheck(store, profile.id, id, turn.created_at);
     enqueueMemory({ ...services, now, profile }, id, turn.created_at);
@@ -374,6 +392,7 @@ export async function companionTurn(services: Services, profile: Profile, input:
     safetyLevel: safety.level,
     safety,
     suggestedActivities: activities,
+    lookup: lookupEvidence(store, profile.id, id),
     memoryCitations: usedMemory,
     recordCitations: visibleRecords,
     memorySynced,

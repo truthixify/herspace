@@ -10,6 +10,7 @@ const copy = z.object({
   representation: z.int().positive(),
   proof: z.string(),
   recipient: z.string(),
+  routing: z.string().nullable(),
   sent_at: z.string().nullable(),
   accepted_at: z.string().nullable(),
   removed_at: z.string().nullable(),
@@ -22,7 +23,12 @@ type Operation = {
   document_grant_id: number | null;
 };
 
-export function bindMemory(db: DatabaseSync, operation: Operation, source: Memory) {
+export function bindMemory(
+  db: DatabaseSync,
+  operation: Operation,
+  source: Memory,
+  routing: string,
+) {
   const { operation_id, revision, grant_id, document_grant_id } = operation;
   const representation = 1;
   const purpose = source.document ? 'document-memory' : 'memory';
@@ -55,8 +61,8 @@ export function bindMemory(db: DatabaseSync, operation: Operation, source: Memor
   if (!previous)
     db.prepare(
       `INSERT INTO memory_copies
-    (profile_id,source_id,revision,operation_id,remote_id,kind,purpose,representation,recorded_date,proof,recipient)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    (profile_id,source_id,revision,operation_id,remote_id,kind,purpose,representation,recorded_date,proof,recipient,routing)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       ...key,
       operation_id,
@@ -67,12 +73,14 @@ export function bindMemory(db: DatabaseSync, operation: Operation, source: Memor
       source.metadata.recordedDate,
       proof,
       recipient,
+      routing,
     );
   const saved = copy.parse(read());
   if (
     saved.removed_at ||
     saved.operation_id !== operation_id ||
     saved.proof !== proof ||
+    saved.routing !== routing ||
     saved.recipient !== recipient ||
     saved.representation !== representation
   )

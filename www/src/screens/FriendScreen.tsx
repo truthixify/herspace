@@ -1,3 +1,4 @@
+import type { HistoryItem } from '../../../src/server/history';
 import { phone } from '../native/runtime';
 import {
   evaluateClinicalSafety,
@@ -38,6 +39,7 @@ import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
+  history: (entry: HistoryItem | null) => void;
   alert?: ReactNode;
   warn: (safety: Safety) => void;
   checkIn: () => void;
@@ -51,11 +53,18 @@ function Sources({
   conversation,
   data,
   turn,
+  history,
+  checkIn,
 }: {
   conversation: Conversation;
   data: State;
   turn?: Turn;
+  history: Props['history'];
+  checkIn: Props['checkIn'];
 }) {
+  const api = useApi();
+  const [issue, report] = useState('');
+  const [opening, setOpening] = useState(false);
   const memories = conversation.cited_memory_ids_json;
   const records = data.records.filter((r) => conversation.cited_record_ids_json.includes(r.id));
   const memory =
@@ -63,6 +72,86 @@ function Sources({
   const session = data.recentSessions.find((s) => memories.includes(s.id));
   const date =
     (memories[0] && data.sourceDates[memories[0]]) ?? memory?.recordedDate ?? session?.completed_at;
+  const lookup = conversation.lookup;
+  if (lookup) {
+    const source = lookup.source;
+    const route =
+      lookup.route === 'memory'
+        ? 'Personal memory · Pinecone'
+        : lookup.route === 'unavailable'
+          ? 'Memory unavailable · Checked History'
+          : lookup.route === 'retired'
+            ? 'Source no longer in use'
+            : lookup.route === 'paused'
+              ? 'History search paused'
+              : 'Memory off · Checked History';
+    const reason =
+      lookup.basis === 'helped'
+        ? 'You marked it helpful'
+        : lookup.basis === 'unhelpful'
+          ? 'You marked it unhelpful'
+          : lookup.basis === 'unsure'
+            ? 'You were unsure'
+            : lookup.basis === 'unrated'
+              ? 'No rating recorded'
+              : 'Matches your check-in';
+    const inspect = async () => {
+      if (!source || opening) return;
+      report('');
+      setOpening(true);
+      try {
+        const entry = await api<HistoryItem>(
+          'history/' + source.kind + '/' + encodeURIComponent(source.id),
+        );
+        if (
+          entry.id !== source.id ||
+          entry.kind !== source.kind ||
+          entry.revision !== source.revision ||
+          entry.localDate !== source.date
+        ) {
+          report('This entry changed. Check History for the current version.');
+          return;
+        }
+        history(entry);
+      } catch {
+        report('Couldn’t open that entry. Check your connection or browse History.');
+      } finally {
+        setOpening(false);
+      }
+    };
+    return (
+      <div className="sources source-link" role="group" aria-label="History evidence">
+        <small>{route}</small>
+        {source ? (
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => void inspect()}
+            disabled={opening}
+          >
+            <BookOpen size={16} />
+            <span>
+              {source.title} · {shortDate(source.date, true)}
+              <small>
+                {reason} · Revision {source.revision}
+              </small>
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        ) : (
+          <button className="text-btn" type="button" onClick={checkIn}>
+            Quick check-in
+          </button>
+        )}
+        {issue && <small role="alert">{issue}</small>}
+        {(!source || issue) && (
+          <button type="button" className="text-btn" onClick={() => history(null)}>
+            Browse History
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!memories.length && !records.length) return null;
   return (
     <div className="sources" role="group" aria-label="Sources">
@@ -82,7 +171,7 @@ function Sources({
   );
 }
 
-export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Props) {
+export function FriendScreen({ data, refresh, care, alert, warn, checkIn, history }: Props) {
   const api = useApi();
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -125,6 +214,18 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
       setSpeakHere(false);
     }
   }, [voiceEnabled]);
+  useEffect(() => {
+    if (!latest) return;
+    const saved = data.conversations.find((row) => row.id === latest.id);
+    if (
+      (!saved && !pending) ||
+      (saved &&
+        (saved.reply_text !== latest.replyText || (!saved.audio_available && latest.audioBase64)))
+    ) {
+      voice.stopPlayback();
+      setLatest(undefined);
+    }
+  }, [latest, data.conversations, pending]);
   const speaking = voice.phase === 'speaking';
   const listening = voice.phase === 'listening';
   const recording = listening || voice.phase === 'asking' || voice.phase === 'finishing';
@@ -371,7 +472,13 @@ export function FriendScreen({ data, refresh, care, alert, warn, checkIn }: Prop
                 ) : (
                   <div className="reply">
                     <p>{c.reply_text}</p>
-                    <Sources data={data} conversation={c} turn={turn} />
+                    <Sources
+                      data={data}
+                      conversation={c}
+                      turn={turn}
+                      history={history}
+                      checkIn={checkIn}
+                    />
                     {turn && playback && (
                       <button
                         className="text-btn replay"

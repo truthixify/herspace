@@ -104,7 +104,12 @@ function source(scope: JobContext, job: Job): Memory | null {
     const outcome = outcomeMemory(preview ? value : { ...value, notes: memoryTopics(value.notes) });
     outcome.metadata.recordedDate = String(row.local_date);
     if (!preview && value.helped !== null)
-      outcome.text += value.helped ? ' Helped.' : ' Did not help.';
+      outcome.text +=
+        value.helped === 1
+          ? ' Reported helpful.'
+          : value.helped === -1
+            ? ' Reported unhelpful.'
+            : ' Unsure whether it helped.';
     outcome.text = outcome.text.replace(/\s+/g, ' ').trim();
     return outcome;
   }
@@ -227,7 +232,7 @@ export async function processMemory(scope: JobContext, sourceId: string) {
       if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
       return finish('complete', false, 'accepted');
     }
-    const copy = bindMemory(db, job, current);
+    const copy = bindMemory(db, job, current, memory.routing);
     accepted = copy.accepted;
     const deliver = async () => {
       if (!uncertain && !accepted && (!copy.sent || job.status === 'retry')) {
