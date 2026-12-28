@@ -310,21 +310,37 @@ export class ConsentLedger {
     });
     return this.list();
   }
-  remember(source: string, document = false) {
+  remember(source: string, document = false, revision = 1) {
     if (this.demonstration) return;
     this.require('memory');
     if (document) this.require('document-memory');
     this.db
-      .prepare("INSERT OR REPLACE INTO memory_sources VALUES('owner',?,?,?)")
-      .run(source, this.grant('memory'), document ? this.grant('document-memory') : null);
+      .prepare(
+        `INSERT OR REPLACE INTO memory_sources SELECT 'owner',?,?,?,? FROM entry_sources
+       WHERE source_id=? AND profile_id='owner' AND revision=? AND removed_at IS NULL`,
+      )
+      .run(
+        source,
+        this.grant('memory'),
+        document ? this.grant('document-memory') : null,
+        revision,
+        source,
+        revision,
+      );
   }
-  canRecall(source: string, forModel = false) {
-    if (this.demonstration) return true;
+  canRecall(source: string, forModel = false, revision?: number) {
+    if (this.demonstration) {
+      const entry = this.db
+        .prepare('SELECT revision FROM entry_sources WHERE source_id=? AND removed_at IS NULL')
+        .get(source);
+      return !!entry && (revision === undefined || revision === entry.revision);
+    }
     const row = this.db
       .prepare("SELECT * FROM memory_sources WHERE profile_id='owner' AND source_id=?")
       .get(source);
     return (
       !!row &&
+      (revision === undefined || revision === row.revision) &&
       this.allows('memory') &&
       row.grant_id === this.grant('memory') &&
       (row.document_grant_id === null ||

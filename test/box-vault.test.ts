@@ -1,3 +1,4 @@
+import { reviewEvidence } from '../src/vault/review.js';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { extractText } from 'unpdf';
 import { loadConfig } from '../src/config.js';
@@ -197,7 +198,18 @@ describe('Box vault', () => {
       safety_level: 'caution',
       transcript: 'Recurring dizziness',
     });
-    await syncRecords(store, box, profile.id, at);
+    const [report] = await syncRecords(store, box, profile.id, at);
+    expect((await buildVisitBrief(store, profile, at)).markdown).not.toContain('Ferritin');
+    reviewEvidence(
+      store,
+      report!,
+      at,
+      {
+        sourceVersion: 1,
+        decisions: report!.biomarkers_json.map((_, index) => ({ action: 'confirm', index })),
+      },
+      '1',
+    );
     const result = await generateVisitBrief(store, box, profile, at);
     expect(result.pdf.subarray(0, 5).toString()).toBe('%PDF-');
     const pages = await extractText(new Uint8Array(result.pdf), { mergePages: true });

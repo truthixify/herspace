@@ -1,3 +1,4 @@
+import { recordView } from '../vault/review.js';
 import type { Memory, PineconeMemoryClient } from '../connectors/pinecone.js';
 import type { DailyLog, MedicalRecord, ReliefSession, Store } from '../storage/repositories.js';
 
@@ -51,13 +52,15 @@ export async function indexRecord(
   memory: PineconeMemoryClient,
   record: MedicalRecord,
 ) {
+  const view = recordView(store, record);
+  if (view.reviewStatus !== 'reviewed') return record;
   const synced = await remember(memory, {
     id: record.id,
     document: true,
     profileId: record.profile_id,
     kind: record.record_kind === 'ultrasound' ? 'pregnancy_note' : 'lab_finding',
-    text: record.summary.slice(0, 1000),
-    metadata: { recordedDate: record.recorded_date },
+    text: view.summary.slice(0, 1000),
+    metadata: { recordedDate: record.recorded_date, revision: view.revision },
   });
   return store.records.update(record.id, { pinecone_synced: synced ? 1 : 0 });
 }

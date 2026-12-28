@@ -1,3 +1,4 @@
+import { reviewEvidence } from '../src/vault/review.js';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { contextFor } from '../src/agent/context.js';
@@ -48,6 +49,18 @@ it.each([
         db,
         fetchImpl,
       ),
+    );
+    const store = repositories(db);
+    expect(contextFor(store, profile, date).records[0]?.biomarkers_json).toEqual([]);
+    reviewEvidence(
+      store,
+      record,
+      date,
+      {
+        sourceVersion: 1,
+        decisions: record.biomarkers_json.map((_, index) => ({ action: 'confirm', index })),
+      },
+      '1',
     );
     const input = {
       text: 'cramps',

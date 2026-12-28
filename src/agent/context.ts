@@ -1,3 +1,4 @@
+import { recordView } from '../vault/review.js';
 import { cycleFor, trackingFor, sourceMatches } from '../storage/episodes.js';
 import { localTime } from '../domain/dates.js';
 import { recommendReliefActivities } from '../domain/relief-catalog.js';
@@ -42,27 +43,7 @@ export function contextFor(
     sessions: currentSessions,
     symptoms,
   });
-  const records = store.records
-    .list(scope)
-    .map(
-      ({
-        id,
-        filename,
-        record_kind,
-        recorded_date,
-        biomarkers_json,
-        summary,
-        pinecone_synced,
-      }) => ({
-        id,
-        filename,
-        record_kind,
-        recorded_date,
-        biomarkers_json,
-        summary,
-        pinecone_synced,
-      }),
-    );
+  const records = store.records.list(scope).map((r) => recordView(store, r));
   return {
     profile,
     date,

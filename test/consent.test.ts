@@ -95,10 +95,22 @@ it('separates Box access and derived content, requires explicit sharing and pers
   expect(calls.mock.calls.length).toBeGreaterThan(0);
   expect(calls.mock.calls.every(([r]) => r.provider === 'box')).toBe(true);
   calls.mockClear();
-  expect(await client.request('vault/visit-brief', {})).toMatchObject({ destination: 'local' });
+  const preview = z
+    .object({
+      record: z.object({ id: z.uuid() }),
+      destination: z.literal('local'),
+      pdfBase64: z.string().min(40),
+    })
+    .parse(await client.request('vault/visit-brief', {}));
+  expect(preview).toMatchObject({ destination: 'local' });
   expect(calls).not.toHaveBeenCalled();
-  expect(await client.request('vault/visit-brief', { saveToBox: true })).toMatchObject({
+  await client.request('vault/visit-brief', { saveToBox: true }, 422);
+  expect(
+    await client.request('vault/visit-brief', { saveToBox: true, previewId: preview.record.id }),
+  ).toMatchObject({
     destination: 'box',
+    record: { id: preview.record.id },
+    pdfBase64: preview.pdfBase64,
   });
   const off = settings
     .parse(await choose(client, 'box', false))

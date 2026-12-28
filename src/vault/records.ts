@@ -1,3 +1,6 @@
+import { transaction } from '../storage/db.js';
+import { findSource, retireRevision, excludedBox } from '../storage/history.js';
+import { HTTPError } from '../server/http.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import type { MedicalRecord, Store } from '../storage/repositories.js';
@@ -15,6 +18,9 @@ function saveRecord(
   data: Extraction,
   now: Date,
 ) {
+  const db = store.records.connection();
+  if (excludedBox(db, profileId, file.id))
+    throw new HTTPError(409, 'This file has been removed from your space.');
   const current = store.records.list({ profile_id: profileId, box_file_id: file.id })[0];
   if (current && current.extracted_text === data.extracted_text && current.filename === file.name)
     return current;
@@ -26,7 +32,30 @@ function saveRecord(
     z.iso.date().safeParse(file.modified_at?.slice(0, 10)).data ??
     now.toISOString().slice(0, 10);
   const row = { ...data, filename: file.name, recorded_date, pinecone_synced: 0 as const };
-  if (current) return store.records.update(current.id, row);
+  if (current)
+    return transaction(db, () => {
+      const source = findSource(db, profileId, current.id);
+      if (!source) throw new HTTPError(409, 'The report has changed. Review the updated file.');
+      retireRevision(db, source, now, current, recorded_date);
+      const updated = store.records.update(current.id, row);
+      if (row.record_kind !== 'visit_brief')
+        db.prepare(
+          `INSERT INTO report_extractions SELECT ?,?,COALESCE(MAX(version),0)+1,?,? FROM report_extractions WHERE profile_id=? AND source_id=?`,
+        ).run(
+          profileId,
+          current.id,
+          now.toISOString(),
+          JSON.stringify({
+            text: updated.extracted_text,
+            filename: updated.filename,
+            date: updated.recorded_date,
+            results: updated.biomarkers_json,
+          }),
+          profileId,
+          current.id,
+        );
+      return updated;
+    });
   return store.records.create({
     ...row,
     id: randomUUID(),
@@ -39,13 +68,16 @@ function saveRecord(
 export async function syncRecords(store: Store, box: BoxVaultClient, profileId: string, now: Date) {
   const folders = await box.ensureFolderStructure();
   const result = [];
+  const ignored = (id: string) => excludedBox(store.records.connection(), profileId, id);
   for (const file of await box.listRecords(folders.records)) {
+    if (ignored(file.id)) continue;
     const doc = await extractRecord(file.name, await box.downloadFile(file.id));
-    result.push(saveRecord(store, profileId, file, doc, now));
+    if (!ignored(file.id)) result.push(saveRecord(store, profileId, file, doc, now));
   }
   const briefs = await box.listRecords(folders.briefs);
   const files = new Map(briefs.map((file) => [file.name.toLowerCase(), file]));
   for (const file of briefs) {
+    if (ignored(file.id)) continue;
     const name = file.name.toLowerCase();
     if (name.endsWith('.md') && files.has(name.slice(0, -3) + '.pdf')) continue;
     const existing = store.records.list({ profile_id: profileId, box_file_id: file.id })[0];
@@ -54,7 +86,9 @@ export async function syncRecords(store: Store, box: BoxVaultClient, profileId: 
       continue;
     }
     const readable = files.get(name.replace(/\.pdf$/, '.md')) ?? file;
+    if (ignored(readable.id)) continue;
     const document = await extractRecord(readable.name, await box.downloadFile(readable.id));
+    if (ignored(file.id) || ignored(readable.id)) continue;
     result.push(
       saveRecord(
         store,
@@ -69,6 +103,12 @@ export async function syncRecords(store: Store, box: BoxVaultClient, profileId: 
         now,
       ),
     );
+    store.records
+      .connection()
+      .prepare(
+        "INSERT OR IGNORE INTO brief_files(profile_id,source_id,destination,markdown_id,outdated) VALUES(?,?,'box',?,1)",
+      )
+      .run(profileId, result[result.length - 1]!.id, readable.id === file.id ? null : readable.id);
   }
   return result;
 }

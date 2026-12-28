@@ -1,3 +1,4 @@
+import { recordView } from '../vault/review.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { GatewayError } from '../connectors/gateway.js';
@@ -77,6 +78,20 @@ function source(scope: JobContext, job: Job): Memory | null {
     const value = store.sessions.get(id);
     return value?.profile_id === profile.id && value.completed_at ? outcomeMemory(value) : null;
   }
+  if (row.kind === 'report' && job.document_grant_id !== null) {
+    const report = store.records.get(id);
+    if (!report || report.profile_id !== profile.id) return null;
+    const view = recordView(store, report);
+    if (view.reviewStatus !== 'reviewed' || !view.biomarkers_json.length) return null;
+    return {
+      id,
+      profileId: profile.id,
+      document: true,
+      kind: report.record_kind === 'ultrasound' ? 'pregnancy_note' : 'lab_finding',
+      text: view.summary.slice(0, 1000),
+      metadata: { recordedDate: view.recorded_date },
+    };
+  }
   if (row.kind === 'conversation') {
     const value = store.conversations.get(id);
     if (!value || value.profile_id !== profile.id || value.safety_level === 'urgent') return null;
@@ -130,9 +145,12 @@ export async function processMemory(scope: JobContext, sourceId: string) {
   if (!current) return finish('cancelled');
   try {
     const uncertain = job.status === 'uncertain' || job.status === 'sending';
-    const received = uncertain && (await memory.hasRevision(profile.id, sourceId, job.revision));
+    const lookup = () => memory.hasRevision(profile.id, sourceId, job.revision);
+    const received =
+      uncertain &&
+      (await (current.document ? consent.withDocument('document-memory', lookup) : lookup()));
     if (!source(scope, job)) return finish('cancelled');
-    if (received) consent.remember(sourceId, current.document);
+    if (received) consent.remember(sourceId, current.document, job.revision);
     else if (attempts >= 3) return finish('failed');
     else
       await memory.upsertMemory({
@@ -140,6 +158,7 @@ export async function processMemory(scope: JobContext, sourceId: string) {
         metadata: { ...current.metadata, revision: job.revision },
       });
     if (!source(scope, job)) return finish('cancelled');
+    if (current.document) scope.store.records.update(sourceId, { pinecone_synced: 1 });
     return finish('complete');
   } catch (error) {
     if (!source(scope, job)) return finish('cancelled');

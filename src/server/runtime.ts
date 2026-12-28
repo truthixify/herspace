@@ -1,3 +1,4 @@
+import { verifyFixture } from '../vault/review.js';
 import { ConsentLedger } from '../domain/consent.js';
 import type { PersonalGate } from '../access/sessions.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -63,7 +64,10 @@ export function createRuntime({ db, config, fetchImpl, gate, clock = () => new D
           await remember(memory, logMemory(log, profile.mode === 'pregnancy'));
       }
       for (const record of store.records.list(scope)) {
-        if (record.record_kind !== 'visit_brief') await indexRecord(store, memory, record);
+        if (record.record_kind !== 'visit_brief') {
+          await verifyFixture(store, record, now);
+          await indexRecord(store, memory, record);
+        }
       }
     }
     return box;

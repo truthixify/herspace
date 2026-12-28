@@ -69,6 +69,7 @@ const periodSchema = schemas.cycle_periods
 export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
   const { store, profile, now } = context;
   const data = periodSchema.parse(body);
+  if (capture?.episodeId) throw new HTTPError(409, 'Period dates belong to cycle history.');
   const today = localTime(now, profile.timezone).date;
   if (
     data.start_date > today ||
@@ -83,14 +84,14 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
     data,
     capture,
     () => {
-      const period = existing
-        ? store.periods.update(existing.id, data)
-        : store.periods.create({
-            ...data,
-            ...scope,
-            id: randomUUID(),
-            created_at: now.toISOString(),
-          });
+      if (existing)
+        throw new HTTPError(409, 'This period is already recorded. Review it in your history.');
+      const period = store.periods.create({
+        ...data,
+        ...scope,
+        id: randomUUID(),
+        created_at: now.toISOString(),
+      });
       if (!profile.last_period_start || profile.last_period_start < data.start_date)
         store.profiles.update(profile.id, {
           last_period_start: data.start_date,
@@ -267,6 +268,7 @@ export async function reliefSession(scope: Scope, body: unknown, capture?: Captu
         notes: data.notes,
         completed_at: completedAt,
       });
+      scope.db.prepare('UPDATE brief_files SET outdated=1 WHERE profile_id=?').run(profile.id);
       enqueueMemory(scope, complete.id, complete.completed_at!);
       return { id: complete.id, value: complete };
     },

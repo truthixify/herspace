@@ -1,3 +1,6 @@
+import { reviewFor } from './review.js';
+import { transaction } from '../storage/db.js';
+import { HTTPError } from '../server/http.js';
 import { trackingFor, cycleFor, sourceMatches } from '../storage/episodes.js';
 import { randomUUID } from 'node:crypto';
 import type { BoxVaultClient } from '../connectors/box.js';
@@ -78,6 +81,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
     .list(scope)
     .filter(
       (s) =>
+        sourceMatches(store, profile.id, s.id, tracking) &&
         s.completed_at &&
         recent(localTime(new Date(s.completed_at), profile.timezone).date) &&
         s.helped === 1,
@@ -98,7 +102,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
     .filter((row) => row.record_kind !== 'visit_brief')
     .sort((a, b) => b.recorded_date.localeCompare(a.recorded_date))
     .flatMap((row) =>
-      row.biomarkers_json.map((b) => ({
+      reviewFor(store, row).approved.map((b) => ({
         date: row.recorded_date,
         b,
         flagged: b.flag === 'low' || b.flag === 'high',
@@ -108,7 +112,11 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
   const highlights = labs.slice(0, 5).map(({ date, b }) => `${date}     ${formatBiomarker(b)}`);
   const caution = store.conversations
     .list({ ...scope, safety_level: 'caution' })
-    .filter((c) => recent(localTime(new Date(c.created_at), profile.timezone).date));
+    .filter(
+      (c) =>
+        sourceMatches(store, profile.id, c.id, tracking) &&
+        recent(localTime(new Date(c.created_at), profile.timezone).date),
+    );
   const questions = [
     ...caution.slice(0, 2).map((c) => 'Can we review this? ' + concise(c.transcript, 66)),
     ...(labs.some((l) => l.flagged) ? ['Which flagged results need follow-up, and when?'] : []),
@@ -125,7 +133,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
     },
     {
       title: 'Record highlights',
-      lines: highlights.length ? highlights : ['No lab measurements on file.'],
+      lines: highlights.length ? highlights : ['No reviewed results selected for this brief.'],
     },
     { title: 'Questions for my visit', lines: [...new Set(questions)].slice(0, 4) },
   ];
@@ -187,7 +195,7 @@ export async function buildVisitBrief(store: Store, profile: Profile, now: Date)
       );
     doc.text('1 / 1', 510, 774, { align: 'right', width: 36 });
   });
-  return { today, markdown, pdf };
+  return { today, markdown, pdf, sections };
 }
 
 export async function generateVisitBrief(
@@ -196,44 +204,100 @@ export async function generateVisitBrief(
   profile: Profile,
   now: Date,
 ) {
-  const { today, markdown, pdf } = await buildVisitBrief(store, profile, now);
+  const db = store.records.connection();
+  const { today, markdown, pdf, sections } = await buildVisitBrief(store, profile, now);
   const id = randomUUID();
   const name = `Visit Brief ${today} ${id.slice(0, 8)}`;
-  let destination: 'local' | 'box' | 'partial' | 'failed' = 'local';
-  let file = { id: 'local-' + id, name: name + '.pdf' };
-  if (box) {
-    try {
-      const { briefs } = await box.ensureFolderStructure();
-      file = await box.uploadFile({
-        folderId: briefs,
-        filename: name + '.pdf',
-        contentType: 'application/pdf',
-        bytes: pdf,
-      });
-      destination = 'partial';
-      await box.uploadFile({
-        folderId: briefs,
-        filename: name + '.md',
-        contentType: 'text/markdown',
-        bytes: Buffer.from(markdown),
-      });
-      destination = 'box';
-    } catch {
-      if (destination !== 'partial') destination = 'failed';
-    }
-  }
-  const record = store.records.create({
-    id,
-    profile_id: profile.id,
-    box_file_id: file.id,
-    filename: file.name,
-    record_kind: 'visit_brief',
-    recorded_date: today,
-    extracted_text: markdown,
-    biomarkers_json: [],
-    summary: title,
-    pinecone_synced: 0,
-    created_at: now.toISOString(),
+  const record = transaction(db, () => {
+    const updated = store.profiles.get(profile.id);
+    if (
+      !updated ||
+      updated.display_name !== profile.display_name ||
+      updated.timezone !== profile.timezone ||
+      JSON.stringify(briefSections(store, updated, today)) !== JSON.stringify(sections)
+    )
+      throw new HTTPError(409, 'An entry changed. Prepare a fresh preview.');
+    const local = store.records.create({
+      id,
+      profile_id: profile.id,
+      box_file_id: 'local-' + id,
+      filename: name + '.pdf',
+      record_kind: 'visit_brief',
+      recorded_date: today,
+      extracted_text: markdown,
+      biomarkers_json: [],
+      summary: title,
+      pinecone_synced: 0,
+      created_at: now.toISOString(),
+    });
+    db.prepare(
+      "INSERT INTO brief_files(profile_id,source_id,pdf,destination) VALUES(?,?,?,'local')",
+    ).run(profile.id, id, pdf);
+    return local;
   });
-  return { record, markdown, pdf, destination };
+  if (box) return confirmBrief(store, box, profile.id, id);
+  return { record, markdown, pdf, destination: 'local' as const };
+}
+
+export async function confirmBrief(store: Store, box: BoxVaultClient, owner: string, id: string) {
+  const db = store.records.connection();
+  const file = store.records.get(id);
+  const snapshot = () =>
+    db.prepare('SELECT * FROM brief_files WHERE profile_id=? AND source_id=?').get(owner, id);
+  const original = snapshot();
+  if (
+    !file ||
+    file.profile_id !== owner ||
+    file.record_kind !== 'visit_brief' ||
+    !(original?.pdf instanceof Uint8Array)
+  )
+    throw new HTTPError(404, 'Preview unavailable.');
+  const pdf = Buffer.from(original.pdf);
+  const markdown = file.extracted_text;
+  if (original.outdated)
+    throw new HTTPError(409, 'Your entries changed. Prepare a fresh preview before sharing.');
+  if (original.destination === 'box')
+    return { record: file, pdf, markdown, destination: 'box' as const };
+  const claim = db
+    .prepare(
+      "UPDATE brief_files SET destination='sending' WHERE profile_id=? AND source_id=? AND destination='local' AND outdated=0",
+    )
+    .run(owner, id);
+  if (!claim.changes)
+    throw new HTTPError(409, 'Check the existing copy in Box before preparing another brief.');
+  let destination: 'failed' | 'partial' | 'box' = 'failed';
+  let markdownId: string | null = null;
+  try {
+    const { briefs } = await box.ensureFolderStructure();
+    if (snapshot()?.outdated !== 0)
+      throw new HTTPError(409, 'Refresh your preview before sharing.');
+    const result = await box.uploadFile({
+      folderId: briefs,
+      filename: file.filename,
+      contentType: 'application/pdf',
+      bytes: pdf,
+    });
+    destination = 'partial';
+    store.records.update(id, { box_file_id: result.id, filename: result.name });
+    if (snapshot()?.outdated !== 0)
+      throw new HTTPError(409, 'Your entries have changed since the PDF upload.');
+    const companion = await box.uploadFile({
+      folderId: briefs,
+      filename: file.filename.replace(/\.pdf$/, '.md'),
+      contentType: 'text/markdown',
+      bytes: Buffer.from(markdown),
+    });
+    markdownId = companion.id;
+    destination = 'box';
+  } catch (error) {
+    if (error instanceof HTTPError) throw error;
+  } finally {
+    db.prepare(
+      'UPDATE brief_files SET destination=?,markdown_id=? WHERE profile_id=? AND source_id=?',
+    ).run(destination, markdownId, owner, id);
+  }
+  const record = store.records.get(id);
+  if (!record)
+    throw new HTTPError(409, 'This brief was removed. Check your Box folder for external copies.');
+  return { record, pdf, markdown, destination };
 }

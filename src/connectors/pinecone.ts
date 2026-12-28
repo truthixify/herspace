@@ -27,7 +27,12 @@ export type MemoryCitation = {
 };
 type Recall = { profileId: string; queryText: string; topK?: number; filterKind?: MemoryKind };
 
-const fields = z.object({ kind: memoryKind, text: z.string(), recordedDate: z.iso.date() });
+const fields = z.object({
+  kind: memoryKind,
+  text: z.string(),
+  recordedDate: z.iso.date(),
+  revision: z.int().positive().optional(),
+});
 const documents = z.object({
   namespace: z.string().optional(),
   matches: z.array(fields.extend({ _id: z.string(), _score: z.number() })),
@@ -140,7 +145,11 @@ export class PineconeMemoryClient {
         preview,
       );
     }
-    this.gateway.consent?.remember(memory.id, memory.document);
+    this.gateway.consent?.remember(
+      memory.id,
+      memory.document,
+      Number(memory.metadata.revision ?? 1),
+    );
   }
   async hasRevision(profileId: string, id: string, revision: number) {
     this.gateway.consent?.require('memory');
@@ -200,6 +209,7 @@ export class PineconeMemoryClient {
           kind: m.kind,
           text: m.text,
           recordedDate: m.metadata.recordedDate,
+          revision: m.metadata.revision,
           _score: similarity(m.text, queryText),
         }))
         .sort((a, b) => b._score - a._score || b.recordedDate.localeCompare(a.recordedDate))
@@ -221,7 +231,7 @@ export class PineconeMemoryClient {
                 score_by: [{ type: 'embed', fields: ['text'], query: queryText }],
                 top_k: topK,
                 filter,
-                include_fields: ['text', 'kind', 'recordedDate'],
+                include_fields: ['text', 'kind', 'recordedDate', 'revision'],
               },
               preview,
             )
@@ -230,7 +240,11 @@ export class PineconeMemoryClient {
     if (result.namespace !== undefined && result.namespace !== namespace)
       throw new Error('Memory namespace mismatch');
     return result.matches
-      .filter((row) => !this.gateway.consent || this.gateway.consent.canRecall(row._id))
+      .filter(
+        (row) =>
+          !this.gateway.consent ||
+          this.gateway.consent.canRecall(row._id, false, row.revision ?? 1),
+      )
       .filter((row) => !filterKind || row.kind === filterKind)
       .sort((a, b) => b._score - a._score)
       .slice(0, topK)

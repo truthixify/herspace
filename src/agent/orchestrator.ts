@@ -1,3 +1,4 @@
+import { modelApproved } from '../vault/review.js';
 import { sourceMatches, latestEpisode } from '../storage/episodes.js';
 import { HTTPError } from '../server/http.js';
 import type { ConsentLedger } from '../domain/consent.js';
@@ -52,10 +53,21 @@ export function alertUrgent(services: Pick<Services, 'events'>, profileId: strin
 
 export async function companionTurn(services: Services, profile: Profile, input: Input, now: Date) {
   const { store, memory, voice, model, events, consent } = services;
+  const contentRevision = () =>
+    Number(
+      services.db
+        .prepare('SELECT revision FROM schedule_versions WHERE profile_id=?')
+        .get(profile.id)?.revision ?? 0,
+    );
+  const atStart = contentRevision();
   const original = latestEpisode(services.db, profile.id);
   function checkTracking() {
     const current = latestEpisode(services.db, profile.id);
-    if (original?.id !== current?.id || original?.revision !== current?.revision)
+    if (
+      atStart !== contentRevision() ||
+      original?.id !== current?.id ||
+      original?.revision !== current?.revision
+    )
       throw new HTTPError(
         409,
         'Your tracking preferences changed. Review them before sending another message.',
@@ -67,8 +79,14 @@ export async function companionTurn(services: Services, profile: Profile, input:
   const painLevel = Number(transcript.match(/\b(10|[0-9])\s*(?:\/|out of)\s*10\b/i)?.[1] ?? 0);
   checkTracking();
   const context = contextFor(store, profile, now, symptomTags(transcript));
-  const recordCitations = (consent.demonstration ? context.records : [])
-    .filter((r) => r.record_kind !== 'visit_brief')
+  const recordCitations = context.records
+    .filter(
+      (r) =>
+        r.record_kind !== 'visit_brief' &&
+        (consent.demonstration
+          ? r.reviewStatus === 'reviewed'
+          : modelApproved(store, profile.id, r.id, consent)),
+    )
     .slice(0, 3);
   const labs = /lab|test |blood|ferritin|hemoglobin|tsh|iron/i.test(transcript)
     ? recordCitations.flatMap((r) => r.biomarkers_json)
@@ -121,7 +139,11 @@ export async function companionTurn(services: Services, profile: Profile, input:
       records: consent.allows('document-model') ? recordCitations : [],
     },
     text: transcript,
-    memories: memoryCitations.filter((m) => consent.canRecall(m.id, true)),
+    memories: memoryCitations.filter(
+      (m) =>
+        consent.canRecall(m.id, true) &&
+        (!store.records.get(m.id) || recordCitations.some((r) => r.id === m.id)),
+    ),
     safety: initial,
   };
   const response = initialUrgent

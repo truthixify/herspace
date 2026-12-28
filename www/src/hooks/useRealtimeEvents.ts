@@ -79,6 +79,7 @@ export function useRealtimeEvents(
         'log_saved',
         'consents_changed',
         'tracking_changed',
+        'history_changed',
         'conversation_saved',
         'safety_alert',
         'brief_ready',

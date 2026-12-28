@@ -1,3 +1,4 @@
+import { history, changeHistory } from './history.js';
 import { startPregnancy, modifyPregnancy } from './pregnancies.js';
 import { sourceMatches } from '../storage/episodes.js';
 import { consentPurpose } from '../domain/consent.js';
@@ -18,7 +19,8 @@ import { streamEvents } from '../domain/events.js';
 import { runSchedulerTick } from '../domain/scheduler.js';
 import { schemas } from '../storage/repositories.js';
 import { syncRecords, uploadRecord } from '../vault/records.js';
-import { generateVisitBrief } from '../vault/visit-brief.js';
+import { reviewFor, reviewRecord, verifyFixture } from '../vault/review.js';
+import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
 import { changeProfile, saveLog, savePeriod, reliefSession, acknowledge } from './actions.js';
 import {
   HTTPError,
@@ -148,6 +150,27 @@ export function createApp(options: Options) {
       const { data, capture } = capturedWrite(req, await readJson(), now);
       return action({ ...scope, profile: store.profiles.get(id)! }, data, capture);
     };
+    if (key === 'GET /api/history')
+      return sendJson(res, history(scope, searchParams, gate?.environment));
+    const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);
+    if (edit && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const body = await readJson();
+      const result = await changeHistory(
+        { ...scope, profile: store.profiles.get(id)! },
+        edit[1]!,
+        decodeURIComponent(edit[2]!),
+        body,
+        req.headers['if-match'],
+        req.method === 'DELETE',
+      );
+      return sendJson(res, { ...result, state: state(store.profiles.get(id)!, now) });
+    }
+    const reviewId = path.match(/^\/api\/vault\/records\/([^/]+)\/review$/)?.[1];
+    if (req.method === 'POST' && reviewId) {
+      const review = await reviewRecord(scope, reviewId, await readJson(), req.headers['if-match']);
+      events.emit({ type: 'vault_synced', profileId: id, count: 1 });
+      return sendJson(res, review);
+    }
     const episodeId = path.match(/^\/api\/pregnancies\/([^/]+)$/)?.[1];
     if (req.method === 'PATCH' && episodeId) {
       const updated = modifyPregnancy(scope, episodeId, await readJson(), req.headers['if-match']);
@@ -241,7 +264,20 @@ export function createApp(options: Options) {
         if (recordId !== null) {
           const record = store.records.get(recordId);
           if (!record || record.profile_id !== id) throw new HTTPError(404, 'Record unavailable.');
-          return sendJson(res, { text: record.extracted_text });
+          const text = record.extracted_text;
+          if (record.record_kind === 'visit_brief') return sendJson(res, { text });
+          const { revision, sourceVersion, reviewStatus, decisions, reviewedAt, provenance } =
+            reviewFor(store, record);
+          return sendJson(res, {
+            text,
+            revision,
+            sourceVersion,
+            reviewStatus,
+            decisions,
+            reviewedAt,
+            provenance,
+            extracted: record.biomarkers_json,
+          });
         }
         return sendJson(res, { records: contextFor(store, profile, now).records });
       }
@@ -266,21 +302,31 @@ export function createApp(options: Options) {
         const { filename, bytes } = await multipart(req, 'file', maxBoxUpload);
         authority?.check();
         const record = await uploadRecord(store, box, id, now, filename, bytes);
+        if (demo && consent.demonstration) await verifyFixture(store, record, now);
         const indexed = consent.demonstration ? await indexRecord(store, memory, record) : record;
         events.emit({ type: 'vault_synced', profileId: id, count: 1 });
         return sendJson(res, { record: indexed });
       }
       case 'POST /api/vault/visit-brief': {
-        const { saveToBox } = z
-          .strictObject({ saveToBox: z.boolean().default(consent.demonstration) })
+        const { saveToBox, previewId } = z
+          .strictObject({
+            saveToBox: z.boolean().default(demo && consent.demonstration),
+            previewId: z.uuid().optional(),
+          })
           .parse(await readJson());
         if (saveToBox) consent.require('box');
-        const { record, markdown, pdf, destination } = await generateVisitBrief(
-          store,
-          saveToBox ? box : undefined,
-          profile,
-          now,
-        );
+        if (saveToBox && !previewId && !demo)
+          throw new HTTPError(422, 'Review a local preview and select it to share with Box.');
+        if (!saveToBox && previewId)
+          throw new HTTPError(422, 'Choose an existing preview only when saving to Box.');
+        const { record, markdown, pdf, destination } = previewId
+          ? await confirmBrief(store, box, id, previewId)
+          : await generateVisitBrief(
+              store,
+              saveToBox ? box : undefined,
+              store.profiles.get(id)!,
+              now,
+            );
         events.emit({ type: 'brief_ready', profileId: id, id: record.id });
         await access.audit('vault.brief_generated', now).catch(() => undefined);
         return sendJson(res, { record, markdown, destination, pdfBase64: pdf.toString('base64') });

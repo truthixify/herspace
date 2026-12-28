@@ -1,3 +1,4 @@
+import { createHistory } from './history.js';
 import { createEpisodes } from './episodes.js';
 import { registerLocalDate, createSourceSchema } from './source-schema.js';
 import { mkdirSync } from 'node:fs';
@@ -149,7 +150,7 @@ export function openDatabase(path: string): DatabaseSync {
     registerLocalDate(db);
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version > 5)
+      if (typeof version !== 'number' || version > 6)
         throw new Error('Unsupported database schema version');
       if (version === 0) db.exec(initialSchema);
       if (version < 2) db.exec(consentSchema);
@@ -159,7 +160,8 @@ export function openDatabase(path: string): DatabaseSync {
         );
       if (version < 4) createSourceSchema(db);
       if (version < 5) createEpisodes(db);
-      db.exec('PRAGMA user_version = 5');
+      if (version < 6) createHistory(db);
+      db.exec('PRAGMA user_version = 6');
     });
     return db;
   } catch (error) {
