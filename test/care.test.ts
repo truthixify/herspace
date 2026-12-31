@@ -117,6 +117,38 @@ it('rejects mismatched source, time, device, version and answers before claiming
     safety: evaluateClinicalSafety({ mode: 'cycle' }),
   };
   expect(confirmedCare(result, capture, answer)).toBe(true);
+  for (const minimumLevel of ['urgent', 'caution'])
+    expect(confirmedCare(result, capture, { ...answer, minimumLevel })).toBe(false);
+  const urgent = {
+    ...result,
+    safety: evaluateClinicalSafety({ mode: 'cycle', minimumLevel: 'urgent' }),
+  };
+  expect(confirmedCare(urgent, capture, { ...answer, minimumLevel: 'urgent' })).toBe(true);
+  expect(
+    confirmedCare({ ...urgent, memoryStatus: 'pending' }, capture, {
+      ...answer,
+      minimumLevel: 'urgent',
+    }),
+  ).toBe(false);
+  const opening = {
+    ...result,
+    timer: { ...timer, revision: 1, state: 'running' },
+    session: { ...session, completed_at: null },
+  };
+  const request = {
+    action: 'start',
+    activity_id: session.activity_id,
+    pain_before: session.pain_before,
+    excludeCyclePhase: true,
+  };
+  expect(confirmedCare(opening, capture, request)).toBe(false);
+  expect(
+    confirmedCare(
+      { ...opening, session: { ...opening.session, phase_or_trimester: 'cycle' } },
+      capture,
+      request,
+    ),
+  ).toBe(true);
   for (const patch of [
     { id: 'other' },
     { elapsedMs: 60001 },

@@ -150,7 +150,7 @@ function timed(scope: Reader) {
       version: timer.revision,
       category: 'care',
       due,
-      expires: due + 3600000,
+      expires: timer.expires,
       title: 'Your care interval has ended',
       destination: { kind: 'care', id: timer.id, version: timer.revision },
       actionLabel: links.care,
@@ -244,7 +244,13 @@ function access({ db, profile, now }: Reader, { environment, activity }: Audienc
       actionLabel: links.sharing,
     });
   }
-  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='removals'").get()) {
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_list WHERE type='table' AND name='removals' AND schema IN ('main','rights')",
+      )
+      .get()
+  ) {
     for (const row of db
       .prepare(
         `SELECT id,created,active,active_at,memory FROM removals WHERE environment=? AND kind!='closure'

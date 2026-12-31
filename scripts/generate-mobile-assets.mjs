@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
+import { urgentHelp, urgentHelpDetails } from '../src/domain/safety-rules.ts';
 
 const ios = 'ios/App/App/Assets.xcassets/';
 const android = 'android/app/src/main/res/';
@@ -44,6 +45,37 @@ function save(name, content) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
 }
+
+function androidText(value) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('\\', '\\\\')
+    .replaceAll("'", "\\'")
+    .replaceAll('"', '\\"')
+    .replaceAll('\n', '\\n');
+}
+
+save(
+  android + 'values/urgent.xml',
+  `<resources>
+    <string name="urgent_summary" formatted="false">${androidText(urgentHelp)}</string>
+    <string name="urgent_details" formatted="false">${androidText(urgentHelpDetails.join('\n\n'))}</string>
+</resources>
+`,
+);
+
+save(
+  'ios/App/App/BundledUrgentHelp.swift',
+  `enum BundledUrgentHelp {
+    static let summary = ${JSON.stringify(urgentHelp)}
+    static let details = [
+${urgentHelpDetails.map((text) => '        ' + JSON.stringify(text) + ',').join('\n')}
+    ]
+}
+`,
+);
 
 function word(n) {
   const buffer = Buffer.alloc(4);

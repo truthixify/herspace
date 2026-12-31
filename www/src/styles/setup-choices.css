@@ -1,0 +1,62 @@
+.setup-choices {
+  margin-block: 16px;
+  padding: 6px 16px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+.setup-choices .section-head {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.setup-choices .section-head h2 {
+  font-size: 1.375rem;
+}
+.setup-choices .section-head button {
+  margin: 0;
+  min-height: 44px;
+}
+.setup-choices > p {
+  margin: 0 0 10px;
+  color: var(--ink-secondary);
+  font-size: 0.9375rem;
+}
+.setup-option {
+  width: 100%;
+  min-height: 54px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.setup-option svg {
+  color: var(--accent-sage);
+}
+.setup-option small {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 450;
+  color: var(--ink-secondary);
+}
+
+.setup-expand {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+  font: inherit;
+}
+.setup-expand svg {
+  color: var(--action-text);
+}
+.setup-expand[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}

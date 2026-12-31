@@ -5,7 +5,7 @@ import UIKit
 final class PrivacyGuard {
     private let setting = "phoneLockSeconds"
     private var delay: Int { UserDefaults.standard.integer(forKey: setting) }
-    private var shield: UILabel?
+    private var shield: PrivacyShield?
     private var backgroundAt: ContinuousClock.Instant?
     private var challenge: LAContext?
     private var active = true
@@ -29,17 +29,9 @@ final class PrivacyGuard {
             checkSession = true
         }
         generation += 1
-        if let window, shield == nil {
-            let cover = UILabel(frame: window.bounds)
-            cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            cover.backgroundColor = UIColor(named: "Canvas") ?? .systemBackground
-            cover.font = .preferredFont(forTextStyle: .title1)
-            cover.textColor = .label
-            cover.textAlignment = .center
-            cover.text = "HerSpace"
-            cover.accessibilityViewIsModal = true
-            cover.isUserInteractionEnabled = true
-            window.addSubview(cover)
+        if let window {
+            let cover = shield ?? PrivacyShield()
+            cover.cover(window)
             shield = cover
         }
         onChange?()
@@ -52,13 +44,15 @@ final class PrivacyGuard {
         challenge?.invalidate()
     }
 
-    func resume() {
+    func resume(showingOpening: Bool = false) {
         if let start = backgroundAt, delay >= 0, start.duration(to: .now) >= .seconds(delay) {
             locked = true
         }
         backgroundAt = nil
         active = true
         generation += 1
+        // The opaque native opening screen stays up until a fresh guarded frame arrives.
+        if showingOpening { _ = reveal(generation, privateView: false) }
         onChange?()
     }
 

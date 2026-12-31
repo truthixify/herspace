@@ -1,17 +1,90 @@
 import type { MemoryCitation, PineconeMemoryClient } from '../connectors/pinecone.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import type { Evidence } from '../storage/citations.js';
-import { addDays } from '../domain/dates.js';
-import { sourceMatches } from '../storage/episodes.js';
+import { addDays, localTime } from '../domain/dates.js';
+import { sourceMatches, trackingFor } from '../storage/episodes.js';
 import { findSource } from '../storage/history.js';
 import type { Store } from '../storage/repositories.js';
 import { HTTPError } from '../server/http.js';
-import type { CompanionContext } from './context.js';
+import { contextFor, type CompanionContext } from './context.js';
 import { memoryTopics } from './memory.js';
+import { recallConfirmedOutcome } from './jobs.js';
 
 type Access = { store: Store; memory: PineconeMemoryClient; consent: ConsentLedger };
-type Reference = { text: string; evidence: Evidence; match?: MemoryCitation };
+type Reference = { text: string; dateFirst?: string; evidence: Evidence; match?: MemoryCitation };
 type Candidate = Reference & { reported: string; helpful: boolean };
+const minimumMatchScore = 0.6;
+
+export async function careCatalog(
+  { store, consent, memory }: Access,
+  context: CompanionContext,
+  clock: () => Date,
+) {
+  const { profile, todayLog: log, care } = context;
+  const owner = profile.id;
+  if (
+    !context.suggestions.length ||
+    !log?.symptoms_json.length ||
+    !sourceMatches(store, owner, log.id, context, true) ||
+    !consent.allows('memory')
+  )
+    return care;
+  const logRevision = findSource(store.profiles.connection(), owner, log.id)?.revision;
+  if (!logRevision || !consent.canRecall(log.id, false, logRevision)) return care;
+  const candidates = care.filter(
+    (a) =>
+      a.feedback === 1 &&
+      a.outcomeId &&
+      a.targetSymptoms.some((t) => log.symptoms_json.includes(t)) &&
+      context.recentSessions.some(
+        (s) => s.id === a.outcomeId && s.activity_id === a.id && s.helped === 1,
+      ) &&
+      consent.canRecall(a.outcomeId),
+  );
+  if (!candidates.length) return care;
+  const queryText = log.symptoms_json
+    .filter((t) => candidates.some((a) => a.targetSymptoms.includes(t)))
+    .join(' ')
+    .replaceAll('_', ' ');
+  const verify = () => {
+    const current = store.profiles.get(owner);
+    if (!current || localTime(clock(), current.timezone).date !== context.date) throw changed();
+    const tracking = trackingFor(store, current, context.date);
+    if (
+      tracking.trackingRevision !== context.trackingRevision ||
+      tracking.pregnancyContext !== context.pregnancyContext ||
+      tracking.status !== context.status ||
+      !sourceMatches(store, owner, log.id, tracking, true) ||
+      !consent.canRecall(log.id, false, logRevision) ||
+      candidates.some((a) => !a.outcomeId || !consent.canRecall(a.outcomeId))
+    )
+      throw changed();
+  };
+  let matches: MemoryCitation[] = [];
+  try {
+    matches = await consent.whileCurrent(verify, () =>
+      memory.recallMemories({
+        profileId: owner,
+        queryText,
+        filterKind: 'relief_outcome',
+      }),
+    );
+    verify();
+  } catch {
+    matches = [];
+  }
+  const current = store.profiles.get(owner);
+  if (!current) throw changed();
+  const latest = contextFor(store, current, clock());
+  if (!latest.suggestions.length || latest.todayLog?.id !== log.id) return latest.care;
+  const eligible = latest.care.find(
+    (a) =>
+      a.feedback === 1 &&
+      candidates.some((original) => original.id === a.id && original.outcomeId === a.outcomeId) &&
+      matches.some((m) => m.id === a.outcomeId && m.score !== null && m.score >= minimumMatchScore),
+  );
+  return eligible ? [eligible, ...latest.care.filter((a) => a.id !== eligible.id)] : latest.care;
+}
 
 const terms = (s: string) =>
   memoryTopics(
@@ -94,12 +167,12 @@ export function historyIntent(question: string) {
 function noMatch(route: Evidence['route'], weak = false): Reference {
   const text =
     route === 'paused'
-      ? 'Personal lookups are paused for this timeline.'
+      ? 'History search is paused.'
       : weak
-        ? 'I couldn’t link that question to a clear, current entry.'
-        : 'I couldn’t find a matching entry on this timeline.';
+        ? 'I couldn’t find a clear match.'
+        : 'I couldn’t find a matching entry.';
   return {
-    text: text + ' You can browse History or add a check-in.',
+    text,
     evidence: { route, basis: weak ? 'weak' : 'empty', source_id: null, revision: null },
   };
 }
@@ -157,7 +230,7 @@ function select(
         match.recordedDate !== row.local_date
       )
         continue;
-      if (match.score < 0.6) {
+      if (match.score !== null && match.score < minimumMatchScore) {
         weak = true;
         continue;
       }
@@ -193,26 +266,27 @@ function select(
       const title = session.activity_title;
       const observation =
         basis === 'helped'
-          ? 'you marked ' + title + ' as helpful.'
+          ? 'marked ' + title + ' as helpful'
           : basis === 'unhelpful'
-            ? 'you marked ' + title + ' as unhelpful.'
+            ? 'marked ' + title + ' as unhelpful'
             : basis === 'unsure'
-              ? 'you weren’t sure whether ' + title + ' helped.'
-              : 'you finished ' + title + ' without rating it.';
+              ? 'weren’t sure whether ' + title + ' helped'
+              : 'finished ' + title + ' without rating it';
       const change =
         session.pain_before !== null && session.pain_after !== null
-          ? ' You recorded pain of ' +
+          ? ' Pain was ' +
             session.pain_before +
             ' before and ' +
             session.pain_after +
             ' after, out of 10.'
           : '';
-      const limitation =
-        option.lastId !== id ? ' Your latest session has no rating.' : ' That’s one entry.';
-      const text = 'On ' + date(row.local_date) + ', ' + observation + change + limitation;
+      const limitation = option.lastId !== id ? ' Your latest session has no rating.' : '';
+      const day = date(row.local_date);
+      const text = 'You ' + observation + ' on ' + day + '.' + change + limitation;
       possible.push({
         evidence: { ...evidence, basis },
         text,
+        dateFirst: 'On ' + day + ', you ' + observation + '.' + change + limitation,
         reported: session.completed_at,
         helpful: basis === 'helped',
         match: match ? { ...match, snippet: text } : undefined,
@@ -239,13 +313,8 @@ function select(
         weak = true;
         continue;
       }
-      const detail = topics.length ? ' referencing ' + topics.join(', ') : '';
-      const text =
-        'On ' +
-        date(row.local_date) +
-        ', you made a check-in' +
-        detail +
-        '. You can open the entry to review your own words.';
+      const detail = topics.length ? ' about ' + topics.join(', ') : '';
+      const text = 'You checked in' + detail + ' on ' + date(row.local_date) + '.';
       possible.push({
         evidence: { ...evidence, basis: 'observation' },
         text,
@@ -269,6 +338,40 @@ function select(
   return ordered[0] ?? noMatch(route, weak);
 }
 
+function latestSession(store: Store, context: CompanionContext) {
+  const db = store.profiles.connection();
+  const owner = context.profile.id;
+  const rows = db
+    .prepare(
+      `SELECT r.id FROM relief_sessions r JOIN entry_sources s
+        ON s.profile_id=r.profile_id AND s.source_id=r.id
+        WHERE r.profile_id=? AND s.kind='care' AND s.episode_id IS ? AND s.removed_at IS NULL
+          AND r.completed_at IS NOT NULL
+        ORDER BY r.completed_at DESC, s.received_at DESC, r.id DESC`,
+    )
+    .iterate(owner, context.episodeId);
+  for (const row of rows) {
+    const id = String(row.id);
+    if (sourceMatches(store, owner, id, context, true)) return id;
+  }
+}
+
+async function lastOutcome(access: Access, context: CompanionContext) {
+  const { store } = access;
+  const id = latestSession(store, context);
+  if (!id || !context.care.some((a) => (a.outcomeId ?? a.lastId) === id)) return [];
+  const db = store.profiles.connection();
+  const row = findSource(db, context.profile.id, id);
+  if (!row || row.kind !== 'care') return [];
+  const result = await recallConfirmedOutcome(
+    { ...access, db, profile: context.profile },
+    id,
+    row.revision,
+    row.local_date,
+  );
+  return result ? [result] : [];
+}
+
 export async function recallHistory(access: Access, context: CompanionContext, question: string) {
   const kind = historyIntent(question);
   if (!kind) return;
@@ -286,12 +389,19 @@ export async function recallHistory(access: Access, context: CompanionContext, q
   let matches: MemoryCitation[] = [];
   if (grant) {
     try {
-      matches = await memory.recallMemories({
-        profileId: owner,
-        queryText: (care ? 'care outcomes and feedback' : 'past check-ins') + ' ' + topic,
-        topK: 30,
-        filterKind: care ? 'relief_outcome' : undefined,
-      });
+      const chronological =
+        care &&
+        /^(?:what (?:helped|worked)(?: me)?|what did I try) (?:the )?(?:last time|(?:in |during )?(?:my )?(?:last|most recent) (?:care )?session)[?.!]*$/i.test(
+          question.trim(),
+        );
+      matches = chronological
+        ? await lastOutcome(access, context)
+        : await memory.recallMemories({
+            profileId: owner,
+            queryText: (care ? 'care outcomes and feedback' : 'past check-ins') + ' ' + topic,
+            topK: 30,
+            filterKind: care ? 'relief_outcome' : undefined,
+          });
     } catch {
       route = 'unavailable';
       consent.report('pinecone', false);
@@ -327,6 +437,7 @@ export function checkReference(
   )
     throw changed();
   if (source.kind === 'care') {
+    if (answer?.match?.score === null && latestSession(store, context) !== id) throw changed();
     const session = store.sessions.get(id);
     if (
       !session ||

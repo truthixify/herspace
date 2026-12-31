@@ -1,4 +1,7 @@
 import { reviewEvidence } from '../src/vault/review.js';
+import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
+import { once } from 'node:events';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { extractText } from 'unpdf';
 import { loadConfig } from '../src/config.js';
@@ -42,6 +45,30 @@ it('applies only printed flags and reference ranges and does not silently change
     { name: 'Ferritin', value: 12, unit: 'ng/mL', flag: 'low' },
     { name: 'TSH', value: 6.5, unit: 'mIU/L', flag: 'high' },
     { name: 'Hemoglobin', value: 10, unit: 'g/dL', flag: 'info' },
+  ]);
+});
+
+it('does not discard punctuation or a magnitude when reading fields from a source', () => {
+  for (const ambiguous of [
+    'TSH: ,35 mIU/L',
+    'TSH (mIU/L) ,35',
+    'TSH (mIU/L): 1e-3',
+    'TSH (mIU/L): 1 × 10⁻³',
+    'Ferritin (ng/mL): 0.28.1',
+    'Ferritin (ng/mL): 12 mg/L',
+    'Hemoglobin (g/dL): 12/14',
+    'Glucose (mg/dL): 9:20',
+    'Glucose (mg/dL, corrected): 5.6',
+    'GA 12 weeks 7 days',
+    'Gestational age 8 w + 4',
+  ])
+    expect(extractBiomarkers(ambiguous), ambiguous).toEqual([]);
+  expect(
+    extractBiomarkers('TSH, 0,35 mIU/L; Ferritin (ng/mL) 19.2 High; GA 12 weeks 6 days'),
+  ).toEqual([
+    { name: 'TSH', value: 0.35, unit: 'mIU/L', flag: 'info' },
+    { name: 'Ferritin', value: 19.2, unit: 'ng/mL', flag: 'high' },
+    { name: 'Gestational age', value: '12w 6d', unit: '', flag: 'info' },
   ]);
 });
 
@@ -101,10 +128,35 @@ describe('Box vault', () => {
     expect(transport).not.toHaveBeenCalled();
     await expect(box.downloadFile('8')).rejects.toThrow('64 MiB');
   });
+  it('checks decoded Box bytes against the approved version even when the wire length differs', async () => {
+    const original = Buffer.alloc(2433, 97);
+    const server = createServer((_, response) => {
+      const compressed = gzipSync(original);
+      response.writeHead(200, { 'content-encoding': 'gzip', 'content-length': compressed.length });
+      response.end(compressed);
+    });
+    server.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing loopback port');
+      const transport: typeof fetch = (_, init) => fetch('http://127.0.0.1:' + address.port, init);
+      const client = new BoxVaultClient(
+        new SpritesConnectorClient(loadConfig(liveSettings), db, transport),
+      );
+      const read = (total: number) => client.downloadFile('8', '5', { offset: 0, total });
+      await expect(read(original.length)).resolves.toEqual(original);
+      await expect(read(original.length - 1)).rejects.toThrow();
+      await expect(read(original.length + 1)).rejects.toThrow();
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
   it('orders multipart attributes before the document and uses the upload route', async () => {
     const transport = vi.fn<typeof fetch>(async (url, init) => {
       expect(String(url)).toBe(
-        'http://sprite.internal/v1/gateway/box/box-example/api/2.0/files/content',
+        'http://sprite.internal/v1/gateway/box/box-example/upload/files/content',
       );
       const form = await new Request(url, init).formData();
       expect([...form.keys()]).toEqual(['attributes', 'file']);
@@ -274,6 +326,19 @@ describe('Box vault', () => {
 });
 
 it('keeps undated, ambiguous and non-fasting records literal, without guessing missing or negative lab results', async () => {
+  for (const label of [
+    'Non-fasting glucose',
+    'Non‑fasting plasma glucose',
+    'Not fasting blood glucose',
+    'Glucose (non-fasting)',
+  ]) {
+    expect(extractBiomarkers(label + ' 96 mg/dL'), label).toEqual([
+      { name: 'Glucose', value: 96, unit: 'mg/dL', flag: 'info' },
+    ]);
+  }
+  expect(extractBiomarkers('Glucose (fasting) 94 mg/dL')).toEqual([
+    { name: 'Fasting glucose', value: 94, unit: 'mg/dL', flag: 'info' },
+  ]);
   const data = await extractRecord(
     'notes.txt',
     Buffer.from(

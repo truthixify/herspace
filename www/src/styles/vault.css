@@ -106,14 +106,34 @@
   color: var(--accent-sage);
   margin-top: -4px;
 }
-.vault-actions > .section-head + p {
-  margin: -6px 0 3px;
+.vault-files {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  gap: 0;
+}
+.vault-visits .open-record,
+.vault-files .open-record {
+  min-height: 54px;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+.vault-files .open-record + .open-record {
+  border-top: 1px solid var(--border);
+}
+.vault-files .action-pair {
+  margin-block: 4px;
+}
+.vault-access small {
+  margin: 0 0 0 auto;
+  color: var(--ink-secondary);
+  font-weight: 450;
+  font-size: 0.875rem;
 }
 .vault-actions .secondary {
   min-height: 48px;
 }
 .vault-actions .primary {
-  font-size: clamp(0.8125rem, 3.6vw, 0.875rem);
+  font-size: 1rem;
   padding-inline: 9px;
 }
 .vault input[type='file'][hidden] {
@@ -208,7 +228,7 @@
   color: var(--accent-sage);
   font-weight: 550;
 }
-.saved-brief span {
+.saved-brief .brief-folder {
   display: block;
   font-weight: 400;
   color: var(--ink-secondary);
@@ -318,4 +338,39 @@
 }
 .review-transfer li {
   margin-bottom: 6px;
+}
+
+.comparison {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.comparison-part {
+  display: grid;
+  gap: 16px;
+  scroll-margin-top: 90px;
+}
+.comparison-part select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 48px;
+  text-overflow: ellipsis;
+}
+.comparison-reading {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  max-height: 54dvh;
+  overflow-anchor: none;
+  overflow-y: auto;
+  scroll-margin-top: 90px;
+}
+@media (min-width: 760px) {
+  .comparison-reading {
+    max-height: max(14rem, calc(86dvh - 222px - env(safe-area-inset-bottom)));
+  }
 }

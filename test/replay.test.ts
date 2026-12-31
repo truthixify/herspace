@@ -1,3 +1,4 @@
+import { removeTrackingColumns } from './previous-tracking-schema.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -217,9 +218,14 @@ it('retains all eight original tables and rolls back a migration interrupted aft
   db = openDatabase(path);
   try {
     const expected = {
-      profiles: profile,
+      profiles: {
+        ...profile,
+        tracking_preference: null,
+        cycle_confirmed_at: null,
+        cycle_hold: null,
+      },
       periods: period,
-      logs: { ...log, declined_json: [], cravings: null },
+      logs: { ...log, pregnancy_context: null, declined_json: [], cravings: null },
       sessions: session,
       conversations: conversation,
       records: record,
@@ -410,6 +416,53 @@ it('recovers an unknown outcome by fetching its specific revision before any rep
   expect(scope.db.prepare('SELECT count(*) total FROM provider_jobs').get()?.total).toBe(1);
   expect(scope.db.prepare('SELECT count(*) total FROM write_receipts').get()?.total).toBe(1);
 });
+it.each(['missing', 'arrived', 'accepted', 'unreadable', 'withdrawn'] as const)(
+  'reconciles an interrupted memory write before a bounded same-ID repair (%s)',
+  async (state) => {
+    const missing = () => Response.json({ namespace: 'user:one', documents: {} });
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        state === 'accepted'
+          ? Response.json({ upserted_count: 1 })
+          : new Response(null, { status: 502 }),
+      );
+    if (state === 'accepted') fetchImpl.mockResolvedValueOnce(missing());
+    const scope = await provider(fetchImpl);
+    const { log, memoryStatus } = await saveLog(scope, { symptoms: ['cramps'] }, captured);
+    expect(memoryStatus).toBe('uncertain');
+    const sent = fetchImpl.mock.calls[0]?.[1];
+    const due = (seconds: number) =>
+      processMemory({ ...scope, now: new Date(Date.parse(now) + seconds * 1000) }, log.id);
+    for (const seconds of [30, 150]) {
+      fetchImpl.mockResolvedValueOnce(missing());
+      expect(await due(seconds)).toBe('uncertain');
+    }
+    fetchImpl.mockImplementationOnce(async () => {
+      if (state === 'withdrawn') scope.consent.decide('memory', false, 1);
+      if (state === 'unreadable') return Response.json({ namespace: 'user:other', documents: {} });
+      return state === 'arrived' ? readback(sent) : missing();
+    });
+    if (state === 'missing') {
+      fetchImpl.mockResolvedValueOnce(Response.json({ upserted_count: 1 }));
+      fetchImpl.mockResolvedValueOnce(readback(sent));
+    }
+    const result = await due(270);
+    const uploads = fetchImpl.mock.calls.filter(([url]) =>
+      String(url).endsWith('/documents/upsert'),
+    );
+    expect(uploads).toHaveLength(state === 'missing' ? 2 : 1);
+    if (state === 'missing') expect(uploads[1]?.[1]?.body).toEqual(sent?.body);
+    expect(result).toBe(
+      state === 'withdrawn'
+        ? 'cancelled'
+        : state === 'missing' || state === 'arrived'
+          ? 'complete'
+          : 'uncertain',
+    );
+    expect(scope.store.logs.list()).toHaveLength(1);
+  },
+);
 it('commits the primary write, receipt and provider job atomically and cancels pending work after withdrawal', async () => {
   const fetchImpl = vi
     .fn<typeof fetch>()
@@ -471,7 +524,8 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   const path = legacy();
   let db = openDatabase(path);
   db.exec(`
-   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_sections;DROP TABLE box_locations;DROP TABLE report_documents;DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE conversation_evidence;DROP TABLE cleanup_bindings;DROP TRIGGER retract_choice;DROP TABLE conversation_choices;DROP TRIGGER retire_reply;DROP TABLE turn_reviews;DROP TABLE device_occurrences;DROP TABLE schedule_occurrences;DROP TABLE inbox_actions;DROP TABLE inbox_items;DROP TABLE inbox_preferences;DROP TABLE audit_events;
+   ${removeTrackingColumns}
+   DROP TABLE safety_notices;ALTER TABLE daily_logs DROP COLUMN declined_json;ALTER TABLE daily_logs DROP COLUMN cravings; ALTER TABLE pregnancies DROP COLUMN content_locale; DROP TABLE care_timers;DROP TABLE pattern_sources;DROP TABLE pattern_choices;DROP TABLE box_sources;DROP TABLE box_sections;DROP TABLE box_locations;DROP TABLE report_documents;DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE conversation_evidence;DROP TABLE cleanup_bindings;DROP TRIGGER retract_choice;DROP TABLE conversation_choices;DROP TRIGGER retire_reply;DROP TABLE turn_reviews;DROP TABLE device_occurrences;DROP TABLE schedule_occurrences;DROP TABLE inbox_actions;DROP TABLE inbox_items;DROP TABLE inbox_preferences;DROP INDEX requests_by_permission;ALTER TABLE consent_events DROP COLUMN terms_json;DROP TABLE audit_events;
    DROP TABLE wake_policy;
    DROP TABLE wake_runs;
    DROP TABLE preparations;
@@ -508,6 +562,11 @@ it('retains preexisting jobs without inventing earlier receipts and rolls back a
   db.close();
   db = openDatabase(path);
   expect(db.prepare('SELECT * FROM provider_jobs').get()).toEqual(job);
-  expect(repositories(db).logs.get(log.id)).toEqual({ ...log, declined_json: [], cravings: null });
+  expect(repositories(db).logs.get(log.id)).toEqual({
+    ...log,
+    pregnancy_context: null,
+    declined_json: [],
+    cravings: null,
+  });
   db.close();
 });

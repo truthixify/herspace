@@ -4,7 +4,7 @@ import type { JobContext } from '../agent/jobs.js';
 import { localTime } from '../domain/dates.js';
 import { evaluateClinicalSafety, higherSafety, safetyVersion } from '../domain/safety-rules.js';
 import { transaction } from '../storage/db.js';
-import { sourceMatches, trackingFor } from '../storage/episodes.js';
+import { trackingFor } from '../storage/episodes.js';
 import { findSource, retireRevision } from '../storage/history.js';
 import { requireReading, openNotice } from '../storage/notices.js';
 import { reviewOf } from '../storage/turns.js';
@@ -179,9 +179,14 @@ export async function submitCorrection(
     const target = read(scope, id, expected);
     if (openNotice(db, profile.id) || target.message.safety_level === 'urgent')
       throw new HTTPError(409, 'Keep urgent guidance visible and start a new message when ready.');
+    // An explicit correction can be reassessed after a check-in syncs, never across episodes.
+    const { current, source } = target;
     if (
       target.message.input_mode !== 'voice' ||
-      !sourceMatches(scope.store, profile.id, id, target.current, true)
+      source.episode_id !== current.episodeId ||
+      (source.episode_id
+        ? source.episode_revision !== current.episode?.revision
+        : source.occurred_at < (current.episode?.closed_at ?? ''))
     )
       throw new HTTPError(409, 'Start a new question on your current timeline.');
     const claim = db

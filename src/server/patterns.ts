@@ -122,7 +122,7 @@ export function patterns(
   const cycleSince = tracking.status === 'cycle' ? tracking.episode?.cycle_since : null;
   const lower = cycleSince ?? '';
   const periods =
-    !blocked && tracking.status === 'cycle'
+    !blocked && tracking.cycleEnabled
       ? z.array(period).parse(
           db
             .prepare(
@@ -156,11 +156,12 @@ export function patterns(
      LEFT JOIN relief_sessions r ON s.kind='care' AND r.id=s.source_id AND r.profile_id=s.profile_id
      LEFT JOIN care_timers t ON t.session_id=r.id AND t.profile_id=s.profile_id
    WHERE s.profile_id=? AND s.removed_at IS NULL AND s.episode_id IS ?
+     AND (s.episode_id IS NOT NULL OR s.tracking_revision=?)
      AND s.local_date>=? AND (? IS NULL OR s.local_date<=?) AND s.occurred_at>=? AND (l.id IS NOT NULL OR r.id IS NOT NULL)
    ORDER BY s.local_date DESC,s.occurred_at DESC,s.source_id DESC
  `,
           )
-          .all(owner, tracking.episodeId, from, to, to, since ?? ''),
+          .all(owner, tracking.episodeId, tracking.trackingRevision, from, to, to, since ?? ''),
       );
   const groups = new Map<string, Group>();
   const logs: { row: Source; tags: string[]; periodIds: string[]; comparable: boolean }[] = [];
@@ -239,6 +240,7 @@ export function patterns(
         tracking.status,
         tracking.episode?.id,
         cycleSince,
+        ...(!tracking.episodeId && tracking.trackingRevision ? [tracking.trackingRevision] : []),
         group.key,
       ]);
       const prior = choices.get(id);

@@ -1,4 +1,5 @@
 import { receiveBox } from './boxReturn';
+import { webTab, setWebTab } from './webSession';
 import { api } from '../api';
 import { nativeDevice, phone } from '../native/runtime';
 import { choice, choiceBytes, choicePurpose, type Choice } from '../../../src/managed/choice';
@@ -15,9 +16,12 @@ const encode = (value: Uint8Array) =>
     .replace(/=+$/, '');
 const secret = () => encode(crypto.getRandomValues(new Uint8Array(32)));
 const origin = () => (phone.installed ? phone.origin : location.origin);
-const invalid = () => new Error('We couldn’t confirm this sign-in. Start again on this device.');
+const invalid = () =>
+  new Error('HerSpace couldn’t confirm this sign-in. Start again on this device.');
 type Pending = {
   attempt: string;
+  authenticationSession?: boolean;
+  section?: string;
   operation: string;
   purpose: Purpose;
   verifier: string;
@@ -28,8 +32,13 @@ type Pending = {
 };
 type State = { installation: string; pending?: Pending };
 export type Verified = { operation: string; purpose: Purpose; proof: string; expires: number };
-type Return = ({ result: 'verified' } & Verified) | { result: 'failed' | 'cancelled' };
-let incoming: string | undefined;
+export type SignInCheck = { result: 'checked'; signOut: string; expires: number };
+type Return =
+  ({ result: 'verified' } & Verified) | { result: 'failed' | 'cancelled' } | SignInCheck;
+type AppleReturn = { attempt: string } & (
+  { reply: string } | { cancelled: true } | { failed: true }
+);
+let incoming: string | AppleReturn | undefined;
 let recent = '';
 let generation = 0;
 const checksum = async (text: string) =>
@@ -39,6 +48,7 @@ let exchanging: Promise<Return | undefined> | undefined;
 export function identityLink(value: string) {
   if (__HERSPACE_DEV__) return;
   if (receiveBox(value)) return;
+  if (phone.platform === 'ios') return;
   if (value === recent || !/^https:\/\/[a-z0-9.-]+\/identity\/return#[\w-]{43}$/.test(value))
     return;
   incoming = value;
@@ -75,6 +85,7 @@ async function load(): Promise<State> {
       if (!p) return value;
       if (
         p.origin === origin() &&
+        !!p.authenticationSession === phone.authenticationSession &&
         Number.isSafeInteger(p.expires) &&
         (!p.owner || (uuid.test(p.owner.scope) && uuid.test(p.owner.deviceId))) &&
         (!p.choice ||
@@ -92,6 +103,11 @@ async function load(): Promise<State> {
 }
 export async function pendingIdentity() {
   const { installation, pending } = await load();
+  // An Apple sheet belongs to the process that opened it. A fresh launch cannot finish it.
+  if (pending?.authenticationSession && generation === 0) {
+    await protect({ installation });
+    return;
+  }
   if (pending && pending.expires <= Date.now()) {
     await protect({ installation });
     incoming = undefined;
@@ -103,14 +119,21 @@ export async function cancelIdentity(client = api) {
   incoming = undefined;
   const { installation, pending } = await load();
   await protect({ installation });
-  if (pending)
-    await client('identity/cancel', { attempt: pending.attempt, verifier: pending.verifier });
+  if (pending) {
+    // The local verifier is gone even if the network drops. The broker also expires the ticket.
+    await client(
+      'identity/cancel',
+      { attempt: pending.attempt, verifier: pending.verifier },
+      'POST',
+      {},
+      AbortSignal.timeout(5000),
+    ).catch(() => {});
+  }
 }
+type VerificationOptions = { operation?: string; client?: typeof api; selection?: Choice };
 export async function beginIdentity(
   purpose: Purpose,
-  operation: string = crypto.randomUUID(),
-  client = api,
-  selection?: Choice,
+  { operation = crypto.randomUUID(), client = api, selection }: VerificationOptions = {},
 ) {
   if (!uuid.test(operation) || (selection && choicePurpose(selection) !== purpose)) throw invalid();
   const version = ++generation;
@@ -123,6 +146,8 @@ export async function beginIdentity(
   const challenge = await checksum(verifier);
   const service = origin();
   if (!service.startsWith('https://') || (phone.installed && !phone.linkOrigin)) throw invalid();
+  if (phone.platform === 'ios' && !phone.authenticationSession)
+    throw new Error('Update HerSpace on this device to sign in.');
   if (exchanging || version !== generation) throw invalid();
   incoming = undefined;
   await protect({ installation });
@@ -139,7 +164,7 @@ export async function beginIdentity(
     timeout,
   ).catch((error) => {
     if (timeout.aborted)
-      throw new Error('Sign-in took too long. Check your connection and try again.');
+      throw new Error('HerSpace sign-in took too long. Check your connection and try again.');
     throw error;
   });
   if (
@@ -155,6 +180,8 @@ export async function beginIdentity(
     installation,
     pending: {
       attempt,
+      ...(!owner && webTab() ? { section: location.hash } : {}),
+      ...(phone.authenticationSession ? { authenticationSession: true } : {}),
       operation,
       purpose,
       verifier,
@@ -166,44 +193,88 @@ export async function beginIdentity(
   });
   if (version !== generation) throw invalid();
   if (phone.installed) {
+    let result;
     try {
-      await nativeDevice.openIdentity({ origin: service, ticket });
+      result = await nativeDevice.openIdentity({ origin: service, ticket });
     } catch {
-      await cancelIdentity(client);
-      throw new Error('Open your phone’s browser to continue.');
+      if (version === generation) await cancelIdentity(client);
+      throw new Error('HerSpace couldn’t open sign-in. Please try again.');
+    }
+    if (phone.authenticationSession && version === generation && service === origin()) {
+      incoming =
+        result && 'reply' in result && opaque.test(result.reply)
+          ? { attempt, reply: result.reply }
+          : result && 'cancelled' in result && result.cancelled
+            ? { attempt, cancelled: true }
+            : { attempt, failed: true };
+      if (!phone.suspended) window.dispatchEvent(new Event('herspace-signin'));
     }
   } else location.assign(service + '/api/identity/open?ticket=' + ticket);
   return expires;
 }
 async function exchange(client: typeof api): Promise<Return | undefined> {
   if (!incoming || phone.suspended) return;
+  const version = generation;
   const { installation, pending } = await load();
-  const url = incoming;
-  if (!url || phone.suspended) return;
-  const reply = new URL(url).hash.slice(1);
-  const target = phone.installed
-    ? phone.linkOrigin + '/identity/return'
-    : location.origin + '/app/return';
+  const received = incoming;
+  if (!received || phone.suspended || version !== generation) return;
   incoming = undefined;
   if (
     !pending ||
     pending.expires <= Date.now() ||
     pending.owner?.scope !== client.owner?.scope ||
-    pending.owner?.deviceId !== client.owner?.deviceId ||
-    url !== target + '#' + reply ||
-    !opaque.test(reply)
+    pending.owner?.deviceId !== client.owner?.deviceId
   )
     throw invalid();
-  const response = await client<Return>('identity/complete', {
-    attempt: pending.attempt,
-    verifier: pending.verifier,
-    reply,
-  });
-  const current = await load();
-  if (current.pending?.attempt !== pending.attempt || current.installation !== installation)
+  let reply: string;
+  if (typeof received === 'string') {
+    const target = phone.installed
+      ? phone.linkOrigin + '/identity/return'
+      : location.origin + '/app/return';
+    reply = new URL(received).hash.slice(1);
+    if (pending.authenticationSession || received !== target + '#' + reply) throw invalid();
+  } else {
+    if (!pending.authenticationSession || received.attempt !== pending.attempt) throw invalid();
+    if (!('reply' in received)) {
+      await cancelIdentity(client);
+      return { result: 'cancelled' in received ? 'cancelled' : 'failed' };
+    }
+    reply = received.reply;
+  }
+  if (!opaque.test(reply)) throw invalid();
+  let response: Return;
+  try {
+    response = await client<Return>(
+      'identity/complete',
+      {
+        attempt: pending.attempt,
+        verifier: pending.verifier,
+        reply,
+      },
+      'POST',
+      {},
+      AbortSignal.timeout(20000),
+    );
+  } finally {
+    const current = await load();
+    if (
+      version !== generation ||
+      current.pending?.attempt !== pending.attempt ||
+      current.installation !== installation
+    )
+      throw invalid();
+    await protect({ installation });
+  }
+  if (typeof received === 'string') recent = received;
+  if (
+    response.result === 'checked' &&
+    (pending.owner ||
+      !['start', 'reconnect'].includes(pending.purpose) ||
+      !opaque.test(response.signOut) ||
+      !Number.isSafeInteger(response.expires) ||
+      response.expires <= Date.now())
+  )
     throw invalid();
-  await protect({ installation });
-  recent = url;
   if (
     response.result === 'verified' &&
     (!opaque.test(response.proof) ||
@@ -213,6 +284,10 @@ async function exchange(client: typeof api): Promise<Return | undefined> {
       response.expires <= Date.now())
   )
     throw invalid();
+  if (response.result === 'verified' && !pending.owner && pending.section) {
+    const section = webTab(pending.section);
+    if (section) setWebTab(section, true);
+  }
   return response;
 }
 export function finishIdentity(client = api) {

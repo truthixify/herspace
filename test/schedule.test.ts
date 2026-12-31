@@ -418,6 +418,41 @@ it('skips a repeating event moved to tomorrow and resolves a gap covering the en
   expect(outsideQuiet(zone, '2026-03-08T06:59:00.000Z')).toBe('2026-03-09T06:30:00.000Z');
 });
 
+it.each(['scheduled', 'snoozed', 'delivered'])(
+  'withdraws a %s follow-up when the tracking plan changes and keeps the source',
+  async (status) => {
+    const { app, db, send, owner, plan, update, tick } = await setup();
+    const occurredAt = app.clock().toISOString();
+    await send('logs', { pain_level: 7 });
+    const prior = (await plan()).items.find((item) => item.kind === 'relief_checkin')!;
+    expect(prior).toBeDefined();
+    if (status === 'snoozed')
+      await send('reminders/' + encodeURIComponent(prior.id) + '/ack', { snoozeMinutes: 45 });
+    if (status === 'delivered') {
+      app.advance(7200000);
+      await tick();
+      expect((await data(owner)).reminders.some((item) => item.id === prior.id)).toBe(true);
+    }
+    expect(db.prepare('SELECT status FROM reminders WHERE id=?').get(prior.id)?.status).toBe(
+      status,
+    );
+    app.advance(1000);
+    await update({ tracking_preference: 'wellbeing' });
+    const changed = await data(owner);
+    expect(changed.reminders.some((item) => item.id === prior.id)).toBe(false);
+    expect(changed.reminderSchedule.items.some((item) => item.id === prior.id)).toBe(false);
+    if (status !== 'delivered') expect(changed.reminderSchedule.cancelledIds).toContain(prior.id);
+    await update({ tracking_preference: 'cycle' });
+    await send('logs', { pain_level: 7, occurredAt });
+    expect((await plan()).items.filter((item) => item.kind === 'relief_checkin')).toHaveLength(0);
+    expect(db.prepare('SELECT count(*) n FROM daily_logs').get()?.n).toBe(2);
+    await send('logs', { pain_level: 7 });
+    const followUps = (await plan()).items.filter((item) => item.kind === 'relief_checkin');
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]!.id).not.toBe(prior.id);
+  },
+);
+
 it('does not revive a follow-up superseded by urgent guidance after the user acknowledges it', async () => {
   const { send, owner, plan, tick } = await setup();
   await send('logs', { pain_level: 7 });
@@ -452,4 +487,92 @@ it('expires a delivered morning routine at the evening boundary and rejects a la
     'POST',
     { 'idempotency-key': id },
   );
+});
+
+it('allows only the originally registered device to finish an eligible delivery across the due boundary', async () => {
+  const { app, owner, send, plan, tick } = await setup();
+  const peer = await app.client().pair('Other', 'iris', true);
+  await send('logs', { pain_level: 7 }, 'bound-due-source');
+  const current = await plan();
+  const due = current.items.find((i) => i.kind === 'relief_checkin')!;
+  await owner.request('reminders/applied', {
+    revision: current.revision,
+    permission: 'granted',
+    registered: [due.marker],
+  });
+  const dueFor = async (client: Client) => {
+    const result = z
+      .object({
+        reminderSchedule: z.object({
+          inFlight: z
+            .array(
+              z.strictObject({
+                marker: z.uuid(),
+                kind: z.string(),
+                expiresAt: z.iso.datetime(),
+              }),
+            )
+            .optional()
+            .default([]),
+        }),
+      })
+      .parse(await client.request('state'));
+    return result.reminderSchedule.inFlight;
+  };
+  expect(await dueFor(owner)).toEqual([]);
+  app.advance(7200000);
+  expect(await dueFor(peer)).toEqual([]);
+  const list = await dueFor(owner);
+  expect(list).toMatchObject([{ marker: due.marker, kind: due.kind }]);
+  expect(Date.parse(list[0]!.expiresAt)).toBeGreaterThan(app.clock().getTime());
+  await tick();
+  const next = await plan();
+  await owner.request('reminders/applied', {
+    revision: next.revision,
+    permission: 'granted',
+    registered: [],
+  });
+  expect(await dueFor(owner)).toEqual(list);
+  expect(await dueFor(peer)).toEqual([]);
+  await send('reminders/' + encodeURIComponent(due.id) + '/ack', {});
+  expect(await dueFor(owner)).toEqual([]);
+});
+
+it('retains a due care alert only for its controlling device until completion or expiry', async () => {
+  const { app, owner, send } = await setup();
+  const peer = await app.client().pair('Other', 'iris', true);
+  const start = z
+    .object({ timer: z.object({ id: z.uuid(), revision: z.int() }) })
+    .parse(await send('relief/sessions', { action: 'start', activity_id: 'slow-breath' }));
+  const read = async (client: Client) =>
+    z
+      .object({
+        reminderSchedule: z.object({
+          revision: z.int(),
+          items: z.array(z.object({ marker: z.uuid(), kind: z.string(), dueAt: z.iso.datetime() })),
+          inFlight: z.array(
+            z.strictObject({ marker: z.uuid(), kind: z.string(), expiresAt: z.iso.datetime() }),
+          ),
+        }),
+      })
+      .parse(await client.request('state')).reminderSchedule;
+  const plan = await read(owner);
+  const timer = plan.items.find((i) => i.kind === 'care_timer')!;
+  expect(timer).toBeDefined();
+  await owner.request('reminders/applied', {
+    revision: plan.revision,
+    permission: 'granted',
+    registered: [timer.marker],
+  });
+  app.advance(Date.parse(timer.dueAt) - app.clock().getTime());
+  expect((await read(peer)).inFlight).toEqual([]);
+  expect((await read(owner)).inFlight).toEqual([
+    {
+      marker: timer.marker,
+      kind: 'care_timer',
+      expiresAt: new Date(Date.parse(timer.dueAt) + 3600000).toISOString(),
+    },
+  ]);
+  await send('relief/sessions', { action: 'complete', ...start.timer });
+  expect((await read(owner)).inFlight).toEqual([]);
 });

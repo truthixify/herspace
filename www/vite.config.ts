@@ -1,8 +1,31 @@
 import { defineConfig } from 'vite';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { OpeningStatus } from './src/components/OpeningStatus.tsx';
+import { Mark } from './src/components/Botanical.tsx';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 import { inventory } from './vite.inventory.ts';
+import { urgentHelp } from '../src/domain/safety-rules.ts';
+
+const paragraph = (text: string) =>
+  '<p>' + text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '</p>';
+
+const opening = `<main class="access-wrap launch">
+  <div class="access-frame">
+    <header class="app-head">
+      <h1 class="wordmark">${renderToStaticMarkup(createElement(Mark))}HerSpace</h1>
+    </header>
+    <div class="access-content">
+      ${renderToStaticMarkup(createElement(OpeningStatus))}
+      <div class="form-stack">
+        <a class="secondary" href="/app">Try again</a>
+        ${paragraph(urgentHelp)}
+      </div>
+    </div>
+  </div>
+</main>`;
 
 export default defineConfig(({ command, mode }) => {
   const development = command === 'serve' || mode === 'fixture';
@@ -16,6 +39,15 @@ export default defineConfig(({ command, mode }) => {
       react(),
       tailwindcss(),
       ...(development ? [] : [inventory(mode)]),
+      !development &&
+        !site && {
+          name: 'bundled-opening',
+          transformIndexHtml: {
+            order: 'pre' as const,
+            handler: (html: string) =>
+              html.replace('<div id="root"></div>', () => `<div id="root">${opening}</div>`),
+          },
+        },
       development && {
         name: 'development-styles',
         transformIndexHtml: {

@@ -28,6 +28,8 @@ export const deviceDetails = z.object({
   deviceId: z.uuid(),
   scope: z.uuid(),
   expiresAt: z.iso.datetime(),
+  renewUntil: z.iso.datetime().optional(),
+  serviceUntil: z.iso.datetime().optional(),
 });
 export const offlinePolicy = z
   .strictObject({
@@ -57,6 +59,9 @@ export const managedSession = z
     if (v.authenticated)
       return (
         Date.parse(v.expiresAt) > Date.now() &&
+        (!v.renewUntil || Date.parse(v.expiresAt) <= Date.parse(v.renewUntil)) &&
+        (!v.serviceUntil ||
+          Date.parse(v.renewUntil ?? v.expiresAt) <= Date.parse(v.serviceUntil)) &&
         (!v.offline || Date.parse(v.offline.until) <= Date.parse(v.expiresAt))
       );
     const c = v.capabilities;
@@ -76,6 +81,7 @@ export const allocationStatus = z.discriminatedUnion('status', [
     ...reply,
     status: z.literal('unavailable'),
     reason: z.enum(['capacity', 'closed', 'unavailable']),
+    enrollment: enrollment.refine((offer) => offer.open && offer.places > 0).optional(),
   }),
   z.object({
     ...reply,

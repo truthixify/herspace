@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import {
   createContext,
   useCallback,
@@ -62,9 +63,11 @@ function VerificationNotice({ action, clear }: { action: State; clear: () => voi
     <>
       <p role="status" className="access-note">
         {action.message ??
-          (action.pending
-            ? 'Finish verification in your browser, then return here.'
-            : 'Account verified. Review your choice before you continue.')}
+          (action.pending ? (
+            <LoadingText>Verifying your account</LoadingText>
+          ) : (
+            'Account verified. Review your choice before you continue.'
+          ))}
       </p>
       {action.pending && (
         <button className="text-btn" type="button" onClick={clear}>
@@ -75,10 +78,11 @@ function VerificationNotice({ action, clear }: { action: State; clear: () => voi
   );
 }
 
-export function FreshVerification({ children }: { children: ReactNode }) {
-  return __HERSPACE_DEV__ ? <>{children}</> : <VerifiedAccount>{children}</VerifiedAccount>;
+type VerificationProps = { children: ReactNode };
+export function FreshVerification(props: VerificationProps) {
+  return __HERSPACE_DEV__ ? <>{props.children}</> : <VerifiedAccount {...props} />;
 }
-function VerifiedAccount({ children }: { children: ReactNode }) {
+function VerifiedAccount({ children }: VerificationProps) {
   const client = useApi();
   const [action, set] = useState<State>();
   const version = useRef(0);
@@ -93,7 +97,7 @@ function VerifiedAccount({ children }: { children: ReactNode }) {
       const current = { purpose, operation, choice };
       set({ ...current, pending: true });
       try {
-        await beginIdentity(purpose, operation, client, choice);
+        await beginIdentity(purpose, { operation, client, selection: choice });
       } catch (error) {
         if (turn === version.current) set({ ...current, message: errorMessage(error) });
       }

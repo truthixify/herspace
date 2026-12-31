@@ -11,6 +11,7 @@ import type { BoxAction, BoxPrincipal, BoxResult } from '../connectors/box-flow.
 import { transaction } from '../storage/db.js';
 import {
   boxOwner,
+  boxProviderAccount,
   checkConnections,
   directory,
   linkedBox,
@@ -40,7 +41,7 @@ const exchange = z.object({
   connection: z.object({
     id: z.string().regex(/^[\w-]{1,128}$/),
     provider: z.literal('box'),
-    provider_account_id: z.string().regex(/^\d{1,32}$/),
+    provider_account_id: boxProviderAccount,
     scopes: z.literal('root_readwrite'),
     connection_type: z.literal('oauth'),
   }),
@@ -87,7 +88,7 @@ export class BoxLink {
   constructor(
     private ledger: AllocationLedger,
     private fly: FlyProvisioner,
-    private read: () => Manifest,
+    private read?: () => Manifest,
   ) {}
   private access(p: BoxPrincipal) {
     const row = this.ledger.db
@@ -113,6 +114,7 @@ export class BoxLink {
     return { row: found, client: device.parse(row).client };
   }
   private terms() {
+    if (!this.read) return refuse('unavailable');
     const review = this.read();
     const terms = review.box;
     if (
@@ -293,6 +295,11 @@ export class BoxLink {
     const { job } = p;
     const { row } = this.access(p);
     this.attempts.delete(job);
+    await this.detach(row, () => this.access(p));
+  }
+  async detach(row: Allocation, check: () => void) {
+    const { job } = row;
+    check();
     const link = this.link(job);
     if (!link || link.status === 'off') return;
     const db = this.ledger.db;
@@ -311,13 +318,13 @@ export class BoxLink {
       if (!account || !boxOwner(this.ledger, job, account)) return refuse('mismatch');
       const current = await this.lookup(link.connection, account, job, true);
       if (current.sprite_count !== 0) {
-        this.access(p);
+        check();
         await this.fly.boxAccess(link.connection, {});
         const checked = await this.lookup(link.connection, account, job, true);
         if (checked.sprite_count !== 0) return refuse('unconfirmed');
       }
     }
-    this.access(p);
+    check();
     if (
       !db
         .prepare(

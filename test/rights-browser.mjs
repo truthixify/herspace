@@ -209,3 +209,37 @@ test('withdrawn memory uses its own confirmation and retains the source when no 
   assert.equal((await a.web.send('history/log/' + id)).status, 200);
   await clean();
 });
+
+test('an interrupted export returns the original download after restart and prevents a second ready copy', async (t) => {
+  const { s, a, page, button, approve, downloads, clean, record } = await accountPage(t);
+  await button('Export my history').click();
+  await approve('Verify for export');
+  await button('Prepare export').click();
+  await button('Download text').waitFor();
+  const pending = async () => (await a.web.send('exports/available')).body.tickets;
+  const initial = await pending();
+  assert.equal(initial.length, 1);
+  await page.route('**/api/exports/*/download', (route) => route.abort('connectionreset'), {
+    times: 1,
+  });
+  await button('Download text').click();
+  await page.getByText(/Download interrupted/).waitFor();
+  assert.deepEqual(await pending(), initial);
+  assert.equal(downloads.length, 0);
+  await page.reload();
+  await button('Account & privacy').click();
+  await button('Export my history').click();
+  await button('Download text').waitFor();
+  assert.equal(s.calls.filter((p) => p === '/api/exports').length, 1);
+  const sent = page.waitForEvent('download');
+  await button('Download text').click();
+  const file = await sent;
+  assert.equal(file.suggestedFilename(), 'herspace-history.txt');
+  const text = await readFile(await file.path(), 'utf8');
+  assert.ok(text.includes(record));
+  assert.ok(text.includes('TIMELINE'));
+  assert.deepEqual(await pending(), []);
+  assert.equal(downloads.length, 1);
+  assert.equal((await a.web.send('exports/' + initial[0].id + '/download')).status, 410);
+  await clean();
+});

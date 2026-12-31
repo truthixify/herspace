@@ -54,17 +54,26 @@ export function provider(config, mode = {}) {
       if (resources.has(name)) return new Response(null, { status: 409 });
       resources.set(name, item);
       if (mode.interrupt) throw new TypeError('lost after create');
+      if (mode.writeReceipt)
+        return Response.json({ name, id: item.id, services: body.services }, { status: 201 });
       return Response.json(item, { status: 201 });
     }
     const [, kind, name, ...suffix] = path.split('/');
     const item = resources.get(name);
     if (!item) return new Response(null, { status: 404 });
+    if (method === 'DELETE' && kind === 'sprites' && !suffix.length) {
+      assert.equal(body, undefined);
+      assert.ok(!item.automation?.enabled);
+      if (!mode.keepDeleted) resources.delete(name);
+      if (mode.lostDelete) throw new Error('Interrupted after deletion');
+      return new Response(null, { status: 204 });
+    }
     if (kind === 'usage')
       return Response.json({
         start: u.searchParams.get('start'),
         end: u.searchParams.get('end'),
         partial: !!mode.partial,
-        usage: [],
+        usage: mode.usage ?? [],
       });
     if (suffix.join('/') === 'policy/network') {
       if (method === 'POST') item.policy = body;
@@ -97,7 +106,8 @@ export function provider(config, mode = {}) {
         : {
             owner: body.env.HERSPACE_OWNER_ID,
             environment: body.env.HERSPACE_ENVIRONMENT_ID,
-            schema: mode.schema ?? 27,
+            schema: mode.schema ?? 30,
+            update: body.env.HERSPACE_OWNER_UPDATE?.split('@sha256:')[1],
             private: true,
             empty: !mode.seed,
             ready: body.argv.at(-1) === '--check-service',
@@ -112,6 +122,15 @@ export function provider(config, mode = {}) {
     if (method === 'PUT') {
       if (body.spend_limit) item.spend_limit.amount_cents = body.spend_limit.amount_cents;
       if (body.services) item.services.http = { ...body.services.http, exposure: 'authenticated' };
+      if (mode.writeReceipt) {
+        assert.equal(init.headers.Accept, 'application/x-ndjson');
+        const receipt = { name, type: 'sprite', id: mode.changedId ? randomUUID() : item.id };
+        if (body.services && mode.extraGrant) item.services.http.grants = ['unexpected'];
+        if (body.spend_limit && mode.ignoredCap) item.spend_limit.amount_cents = null;
+        return new Response(
+          JSON.stringify({ type: 'progress' }) + '\n' + JSON.stringify(receipt) + '\n',
+        );
+      }
     }
     return Response.json(item);
   };
@@ -125,7 +144,7 @@ export function provider(config, mode = {}) {
   };
 }
 
-export async function provisionOwner(t, s, subject) {
+export async function provisionOwner(t, s, subject, options = {}) {
   const reserved = s.ledger.lookup(subject);
   assert.equal(reserved.status, 'reserved');
   const service = await ownerHarness(t, { ...reserved, access: s.access, schedule: s.schedule });
@@ -142,6 +161,7 @@ export async function provisionOwner(t, s, subject) {
   const commands = [];
   let offered;
   const transport = provider(config, {
+    ...options,
     execute: async (item, body) => {
       const arg = body.argv.at(-1);
       commands.push(arg);
@@ -225,5 +245,5 @@ export async function provisionOwner(t, s, subject) {
     }
     await service.start();
   }
-  return { row, service, coldWake };
+  return { row, service, coldWake, transport };
 }

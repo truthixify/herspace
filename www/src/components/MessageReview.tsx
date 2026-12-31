@@ -1,5 +1,11 @@
-import { useState } from 'react';
-import { evaluateClinicalSafety, urgentAssessment } from '../../../src/domain/safety-rules';
+import { LoadingText } from './LoadingText';
+import { useContext, useState } from 'react';
+import { PendingTracking } from '../native/drafts';
+import {
+  cautionAdvice,
+  evaluateClinicalSafety,
+  urgentAssessment,
+} from '../../../src/domain/safety-rules';
 import type { reviseMessage } from '../../../src/server/conversations';
 import { ApiFailure, errorMessage, useApi, type State, type Safety, type Turn } from '../api';
 import { Sheet } from './Sheet';
@@ -43,6 +49,8 @@ interface Props {
 }
 export function MessageReview({ initial, data, close, warn, updated, ask, currentReview }: Props) {
   const api = useApi();
+  const tracking = useContext(PendingTracking);
+  const awaitingTracking = !!tracking;
   const [text, setText] = useState(initial.transcript);
   const [confirm, flag] = useState(false);
   const [busy, wait] = useState(false);
@@ -53,15 +61,23 @@ export function MessageReview({ initial, data, close, warn, updated, ask, curren
   if (!review) return null;
   const voice = initial.input_mode === 'voice';
   const current = submitted?.transcript ?? initial.transcript;
-  const now = currentReview ?? data.conversations.find((c) => c.id === initial.id)?.review;
+  const saved = data.conversations.find((c) => c.id === initial.id);
+  const now = currentReview ?? saved?.review;
   const conflict =
     !!now && (now.revision !== review.revision || now.stage !== review.stage) && !busy;
   const changed = text.trim() !== current;
   const pending = review.stage === 'corrected' || review.stage === 'interrupted';
   const unanswered = review.stage === 'sending';
   const warning = initial.safety_level === 'urgent' || review.stage === 'warning';
+  const withheld = !warning && (awaitingTracking || (!currentReview && saved?.earlierRevision));
+  const whileWaiting =
+    initial.safety_level === 'caution'
+      ? cautionAdvice
+      : 'Reply paused until tracking is up to date.';
   const unsupported =
-    initial.safety_level === 'normal' && ['original', 'answered'].includes(review.stage);
+    !withheld &&
+    initial.safety_level === 'normal' &&
+    ['original', 'answered'].includes(review.stage);
   async function save(mark: boolean) {
     if (!review || busy || conflict) return;
     const local = evaluateClinicalSafety({
@@ -150,10 +166,7 @@ export function MessageReview({ initial, data, close, warn, updated, ask, curren
           </small>
         )}
         {warning && (
-          <p className="access-note">
-            Earlier urgent guidance stays visible after correction. Use Get urgent help if you need
-            it now.
-          </p>
+          <p className="access-note">Earlier urgent guidance stays visible after correction.</p>
         )}
         {changed && !submitted && (
           <button
@@ -176,19 +189,37 @@ export function MessageReview({ initial, data, close, warn, updated, ask, curren
           <p role={submitted ? 'status' : undefined}>
             {conflict
               ? 'Reopen this message to check the current answer.'
-              : (submitted?.replyText ?? initial.reply_text)}
+              : withheld
+                ? awaitingTracking
+                  ? whileWaiting
+                  : saved?.reply_text
+                : (submitted?.replyText ?? initial.reply_text)}
           </p>
         </div>
-        {unanswered && <p role="status">Preparing a reply to these words…</p>}
+        {unanswered && (
+          <p role="status">
+            <LoadingText>Preparing a reply</LoadingText>
+          </p>
+        )}
         {pending && !changed && !conflict && (
           <>
-            <small>
-              {review.stage === 'interrupted'
-                ? 'The last request was interrupted. It may already have reached a provider. '
-                : ''}
-              Ask again to use the saved text with your current sharing and playback choices.
+            <small role={awaitingTracking ? 'status' : undefined}>
+              {awaitingTracking ? (
+                tracking === 'refresh' ? (
+                  'Reconnect to check tracking before asking again.'
+                ) : (
+                  'Wait for your check-in to sync before asking again.'
+                )
+              ) : (
+                <>
+                  {review.stage === 'interrupted'
+                    ? 'The last request was interrupted. It may already have reached a provider. '
+                    : ''}
+                  Ask again to use the saved text with your current sharing and playback choices.
+                </>
+              )}
             </small>
-            {ask && (
+            {ask && !awaitingTracking && (
               <button
                 className="primary"
                 type="button"

@@ -22,10 +22,12 @@ test('review the downstream before approval and keep verified calendar and histo
   await page.getByText(v.role.retention, { exact: true }).waitFor();
   assert.deepEqual(v.calls(), []);
   await auditScreen(page, 'light', 'Review one downstream recipient');
+  await click('Approve');
+  assert.deepEqual(v.calls(), []);
   await click('Allow this use');
   await button('Disconnect OpenRouter via reviewed').waitFor();
   await page.reload();
-  await click('Friend');
+  await click('Homegirl');
   const ask = async (text) => {
     await page.getByLabel('Your message').fill(text);
     await click('Send message');
@@ -34,6 +36,7 @@ test('review the downstream before approval and keep verified calendar and histo
   const labels = page.getByText(assisted, { exact: true });
   v.answer(select('calendar', 'listen'));
   await ask('Where am I in my cycle?');
+  await page.locator('.assistance summary').first().click();
   await labels.waitFor();
   await click('Open calendar');
   await page.locator('.history-calendar .calendar-days').waitFor();
@@ -41,15 +44,17 @@ test('review the downstream before approval and keep verified calendar and histo
   const id = await v.outcome();
   v.answer(select('history', 'plan'));
   await page.reload();
-  await click('Friend');
+  await click('Homegirl');
   await ask('What helped my cramps last time?');
+  await page.locator('.assistance summary').nth(1).click();
   await labels.nth(1).waitFor();
   await page.getByText(/4 before and 2 after/).waitFor();
   assert.equal(await button('Open calendar').count(), 1);
   await click('Use evening dark theme');
   await auditScreen(page, 'dark', 'Applied model choice and local history evidence');
   await page.reload();
-  await click('Friend');
+  await click('Homegirl');
+  await page.locator('.assistance summary').nth(1).click();
   await labels.nth(1).waitFor();
   await page.getByRole('group', { name: 'History evidence' }).getByRole('button').click();
   await page
@@ -60,7 +65,7 @@ test('review the downstream before approval and keep verified calendar and histo
   assert.equal(JSON.stringify(v.calls()).includes(id), false);
   await close();
 });
-test('Friend labels declined, unavailable and rejected choices separately and never renders provider text', async (t) => {
+test('Homegirl labels declined, unavailable and rejected choices separately and never renders provider text', async (t) => {
   const {
     page,
     click,
@@ -69,11 +74,22 @@ test('Friend labels declined, unavailable and rejected choices separately and ne
   } = await daily(t, undefined, { width: 390, height: 800 }, ({ s, a }) =>
     attachModel(t, s, a, 'anthropic', false),
   );
-  await click('Friend');
+  await click('Homegirl');
   const ask = async (label) => {
+    const details = page.locator('.assistance');
+    const previous = await details.count();
     await page.getByLabel('Your message').fill('Please listen');
     await click('Send message');
+    const summary = details.nth(previous).locator('summary');
+    await summary.waitFor();
+    assert.equal(
+      await page.getByText('Built-in reply · ' + label, { exact: true }).isVisible(),
+      false,
+    );
+    await summary.click();
     await page.getByText('Built-in reply · ' + label, { exact: true }).waitFor();
+    await summary.click();
+    assert.equal(await page.locator('.assistance[open]').count(), 0);
     assert.equal(await page.getByText(/Assisted by|Injected text/).count(), 0);
   };
   await ask('Model assistance off');

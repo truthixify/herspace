@@ -28,13 +28,16 @@ export const boxTerms = z.strictObject({
   removal: reviewedCopy,
 });
 export type BoxTerms = z.infer<typeof boxTerms>;
-const common = {
-  connection,
+const administration = {
   connectionUpdated: instant,
   review: z.uuid(),
   version: z.int().positive(),
   approvedAt: instant,
   expiresAt: instant,
+};
+const common = {
+  connection,
+  ...administration,
   retention: reviewedCopy,
   removal: reviewedCopy,
 };
@@ -51,6 +54,7 @@ export const reviewedRoute = z
       role: z.literal('pinecone'),
       index: z.string().regex(/^[a-z0-9][a-z0-9-]{0,44}$/),
       kind: z.enum(['vectors', 'documents']),
+      textField: z.enum(['text', 'chunk_text']).optional(),
     }),
     z.strictObject({
       ...common,
@@ -75,6 +79,7 @@ export const reviewedRoute = z
       organization: z.string().regex(/^org_[A-Za-z0-9]{1,96}$/),
     }),
   ])
+  .refine((r) => r.role !== 'pinecone' || r.kind === 'documents' || r.textField === undefined)
   .refine(
     (route) =>
       route.role !== 'llm' ||
@@ -87,6 +92,12 @@ export const reviewedRoute = z
         : !route.downstream && !route.model.includes('/') && !route.model.includes(':')),
   );
 export type ReviewedRoute = z.infer<typeof reviewedRoute>;
+// Only the administrative part of a pre-upgrade review can be supplied. All
+// destination and data-use fields must come from the currently verified route.
+const previousReview = z.strictObject({
+  role: z.enum(['box', 'deepgram', 'pinecone', 'llm', 'workos']),
+  ...administration,
+});
 export const assignment = z
   .strictObject({
     owner: z.uuid(),
@@ -94,6 +105,7 @@ export const assignment = z
     job: z.uuid(),
     sprite: z.string().min(1).max(128),
     roles: z.array(reviewedRoute).max(5),
+    previousReviews: z.array(previousReview).max(40).optional(),
   })
   .refine(
     (v) =>
@@ -119,8 +131,45 @@ export type ScopeReceipt = z.infer<typeof scopeReceipt>;
 export const stamp = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-export function connectorKey(r: ReviewedRoute) {
-  return r.role === 'workos' ? 'custom_api' : r.role === 'llm' ? r.provider : r.role;
+export function reviewedUse(a: ScopeReceipt['assignment'], route: ReviewedRoute) {
+  const { connectionUpdated, review, version, approvedAt, expiresAt, ...use } = route;
+  const identity = stamp([
+    'reviewed-use',
+    a.owner,
+    a.environment,
+    a.job,
+    a.sprite,
+    use,
+    connectorKey(route),
+    endpoints(route, a.environment),
+  ]);
+  const prior = (a.previousReviews ?? []).filter(
+    (r) =>
+      r.role === route.role &&
+      r.version < version &&
+      Date.parse(r.connectionUpdated) <= Date.parse(r.approvedAt) &&
+      Date.parse(r.approvedAt) < Date.parse(r.expiresAt) &&
+      Date.parse(r.approvedAt) <= Date.parse(approvedAt),
+  );
+  const legacy = [route, ...prior.map((r) => reviewedRoute.parse({ ...route, ...r }))].map((r) => ({
+    version: r.version,
+    commitment: stamp([a.job, a.sprite, r]),
+  }));
+  return { identity, legacy };
+}
+
+export function modelGateway(
+  provider: Extract<ReviewedRoute, { role: 'llm' }>['provider'],
+  observed?: string,
+) {
+  return provider === 'google-gemini' && observed === 'gemini' ? 'gemini' : provider;
+}
+export function connectorKey(r: ReviewedRoute, observed?: string) {
+  return r.role === 'workos'
+    ? 'custom_api'
+    : r.role === 'llm'
+      ? modelGateway(r.provider, observed)
+      : r.role;
 }
 export function recipient(r: ReviewedRoute) {
   switch (r.role) {
@@ -154,19 +203,22 @@ export function routeDetails(r: ReviewedRoute) {
     case 'box':
       return 'Personal account ending ' + r.account.slice(-4) + ' · root_readwrite';
     case 'pinecone':
-      return r.kind === 'vectors'
-        ? 'Private namespace · llama-text-embed-v2'
+      if (r.kind === 'vectors') return 'Private namespace · llama-text-embed-v2';
+      return r.textField === 'chunk_text'
+        ? 'Private namespace · document search with stored summary text'
         : 'Private namespace · document search';
     case 'llm':
       return r.model;
   }
 }
+export const boxUploadPath = '/upload/files/content';
+
 export function endpoints(r: ReviewedRoute, environment: string) {
   switch (r.role) {
     case 'workos':
       return ['/audit_logs/events'];
     case 'box':
-      return ['/2.0/folders', '/2.0/folders/*', '/2.0/files/*', '/api/2.0/files/content'];
+      return ['/2.0/folders', '/2.0/folders/*', '/2.0/files/*', boxUploadPath];
     case 'deepgram':
       return ['/v1/listen', '/v1/speak'];
     case 'pinecone': {

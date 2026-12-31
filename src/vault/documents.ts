@@ -4,6 +4,16 @@ export const sectionBytes = 4 * 1024 * 1024;
 export const readableLimit = 2 * 1024 * 1024;
 export const pageLimit = 250;
 
+export function reportValueProblem(value: string | number) {
+  if (typeof value === 'number') return;
+  const raw = value.trim();
+  if (
+    /^([<>]=?|[≤≥=])?\s*[+-]?[\d.,\s]+$/u.test(raw) &&
+    !/^([<>]=?|[≤≥=])?\s*[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/u.test(raw)
+  )
+    return 'Check the value against the report. Enter one number with no thousands separators.';
+}
+
 export function safeLabel(filename: string) {
   return (
     filename.trim() === filename &&

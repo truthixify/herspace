@@ -37,10 +37,10 @@ async function cleanDevice(t) {
   const enter = async (user = a.user) => {
     assert.equal((await context.cookies(url)).length, 0);
     await page.goto(url + '/app');
-    await button('Reconnect my account').click();
+    await button('Sign in').click();
     await approval(user);
-    await page.getByText(/Unsent check-ins and movements stay on the device/).waitFor();
-    await button('Find my space').click();
+    await page.getByText(/account was verified/).waitFor();
+    assert.equal(await button('Find my space').count(), 0);
   };
   const finish = async () => {
     assert.deepEqual(errors, []);
@@ -59,9 +59,11 @@ test('a clean browser opens the original history, then an expired phone can be r
   s.db.prepare('UPDATE managed_devices SET expires=0 WHERE id=?').run(lost.id);
   s.config.offer.HERSPACE_PILOT_CAPACITY = 1;
   await enter();
+  await page.getByText(/Unsent check-ins and movements stay on the device/).waitFor();
   await page.getByLabel('Device name').fill('Replacement browser');
   await button('Connect this device').click();
   await page.getByText(/connected to your existing space/).waitFor();
+  await button('Devices').click();
   await page.getByText(/Expired · Apple · Last used/).waitFor();
   await auditScreen(page, 'light', 'recover device');
   await button('Remove ios').click();
@@ -78,14 +80,17 @@ test('a clean browser opens the original history, then an expired phone can be r
 test('a different verified account sees no history, no device list and no new reservation', async (t) => {
   const { s, page, button, enter, finish } = await cleanDevice(t);
   const before = s.ledger.availability().places;
+  assert.ok(before > 0);
   await enter('user_' + randomUUID().replaceAll('-', ''));
   await page.getByText(/No space was found/).waitFor();
+  assert.equal(await button('Connect this device').count(), 0);
+  assert.equal(s.calls.includes('/api/account/start'), false);
   assert.equal(s.calls.includes('/api/state'), false);
   assert.equal(s.calls.includes('/api/devices'), false);
   assert.equal(s.effects.paths.length, 0);
   assert.equal(s.ledger.availability().places, before);
   await button('Back to sign-in').click();
-  await button('Reconnect my account').waitFor();
+  await button('Sign in').waitFor();
   await finish();
 });
 test('closed owner reconnect proceeds only to a separate verified receipt check', async (t) => {

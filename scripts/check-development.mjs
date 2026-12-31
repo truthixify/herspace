@@ -129,7 +129,7 @@ async function matrix({ base, clock }, viewport, theme, label) {
     await capture('check-in');
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'detached' });
-    await click('Talk to HerSpace');
+    await click('Talk to Homegirl');
     await capture('welcome');
     await click('Try sample voice');
     await visible(button('Replay · silent preview'));
@@ -182,7 +182,7 @@ async function matrix({ base, clock }, viewport, theme, label) {
     await visible(viewer.locator('.guard-trace', { hasText: 'Simulated blocked_by_gateway' }));
     await capture('inspect');
     await click('Close');
-    await click('Friend');
+    await click('Homegirl');
     await page.getByLabel('Your message').fill('My baby is moving less than usual.');
     await click('Send message');
     await visible(page.getByRole('alert', { name: '' }).filter({ hasText: 'OB-GYN' }));
@@ -213,7 +213,7 @@ async function matrix({ base, clock }, viewport, theme, label) {
     await visible(page.locator('.priority-care .urgent'));
     assert.equal(await page.locator('.nudge,.care-feature').count(), 0);
     await click('I’ve read this alert');
-    await click('Friend');
+    await click('Homegirl');
     assert.equal(await page.locator('.turn .urgent').count(), 2);
     console.log('Passed', label, 'layout, keyboard, contrast and WCAG checks');
   } catch (error) {
@@ -280,7 +280,7 @@ async function flow({ base, store, clock, advanceClock }) {
     await page.goto(base + '/app');
     await click('Explore a sample');
     await visible(page.locator('.cycle-ring'));
-    await click('Talk to HerSpace');
+    await click('Talk to Homegirl');
     await click('Try sample voice');
     const first = page.locator('.turn').first();
     await visible(first.locator('.replay'));
@@ -302,7 +302,7 @@ async function flow({ base, store, clock, advanceClock }) {
     await text.locator('.launch-care').first().click();
     await visible(page.getByRole('dialog'));
     await click('Close');
-    await click('Friend');
+    await click('Homegirl');
     const record = button('Hold to talk or tap to record');
     await record.click();
     await visible(button('Stop & review'));
@@ -517,7 +517,7 @@ async function flow({ base, store, clock, advanceClock }) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: /Nadia/ }).click();
     await visible(page.getByText('Week 18', { exact: true }));
-    await click('Friend');
+    await click('Homegirl');
     assert.equal(await page.locator('.turn').count(), 0);
     await chat('I am pregnant and bleeding heavily.');
     const emergency = page.getByRole('alert');

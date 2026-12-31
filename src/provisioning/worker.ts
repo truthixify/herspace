@@ -1,3 +1,6 @@
+import { reviewCheck } from '../qualification/intake.js';
+import { recordCharge, resumeService, supportReport, suspendService } from './operations.js';
+import { retireService } from './retirement.js';
 import { BoxLink } from './box-link.js';
 import { serveLinks } from './box-worker.js';
 import { readManifest, checkConnections } from './connections.js';
@@ -10,6 +13,40 @@ import { advance, reconcileInventory, retireSchedule } from './coordinator.js';
 
 async function run() {
   const args = process.argv.slice(2);
+  const [action, reference, ...extra] = args;
+  const connections = action === '--connections' || action === '--watch-connections';
+  if (!connections && process.env.SPRITES_INVENTORY_TOKEN !== undefined)
+    throw new Error('Reserve inventory access for connection checks.');
+  if (action && reference && ['--report', '--charge', '--suspend', '--resume'].includes(action)) {
+    const path = process.env.HERSPACE_ACCESS_DB_PATH;
+    if (!path || !existsSync(path)) throw new Error('Use an initialized registry.');
+    const db = openRegistry(path);
+    try {
+      if (!db.prepare('SELECT 1 FROM registry_binding WHERE id=1').get())
+        throw new Error('Verify the registry assignment.');
+      const ledger = new AllocationLedger(db);
+      const result =
+        action === '--report' && !extra.length
+          ? supportReport(ledger, reference)
+          : action === '--charge'
+            ? recordCharge(ledger, reference, extra)
+            : action === '--suspend' && extra.length === 1
+              ? suspendService(ledger, reference, extra[0]!)
+              : action === '--resume' && extra.length === 1
+                ? await resumeService(
+                    ledger,
+                    new FlyProvisioner(provisionSettings(process.env)),
+                    reference,
+                    extra[0]!,
+                  )
+                : undefined;
+      if (!result) throw new Error('Check operational arguments.');
+      console.log(JSON.stringify(result));
+    } finally {
+      db.close();
+    }
+    return;
+  }
   if (
     args.length > 1 ||
     args.some(
@@ -18,14 +55,14 @@ async function run() {
     )
   )
     throw new Error('Choose a supported provisioning command.');
-  const settings = provisionSettings(process.env);
+  const settings = provisionSettings(process.env, connections ? 'connections' : 'provision');
   if (!existsSync(settings.HERSPACE_ACCESS_DB_PATH))
     throw new Error('An initialized allocation registry is required.');
   const db = openRegistry(settings.HERSPACE_ACCESS_DB_PATH);
   try {
     if (!db.prepare('SELECT 1 FROM registry_binding WHERE id=1').get())
       throw new Error('Verify the registry assignment.');
-    const ledger = new AllocationLedger(db),
+    const ledger = new AllocationLedger(db, undefined, reviewCheck(process.env, true)),
       fly = new FlyProvisioner(settings);
     if (process.argv.includes('--inventory')) {
       const report = await reconcileInventory(ledger, fly);
@@ -57,7 +94,7 @@ async function run() {
       });
       return;
     }
-    if (args[0] === '--connections' || args[0] === '--watch-connections') {
+    if (connections) {
       if (!settings.HERSPACE_PROCESSOR_MANIFEST) throw new Error('Use an approved manifest.');
       do {
         try {
@@ -77,12 +114,38 @@ async function run() {
       } while (!stop.signal.aborted);
       return;
     }
+    let nextInventory = 0;
     do {
+      if (!args.length && nextInventory <= Date.now()) {
+        nextInventory = Date.now() + 15 * 60000;
+        try {
+          if (ledger.inventory().some((row) => row.status === 'ready')) {
+            const report = await reconcileInventory(ledger, fly);
+            if (
+              report.missing ||
+              report.unsettled ||
+              report.aboveBudget ||
+              report.unmatched ||
+              report.wakeIssues
+            )
+              console.error('Review service usage, assignments and scheduled work.');
+          }
+        } catch {
+          console.error('Service usage could not be confirmed.');
+        }
+      }
       try {
         const retired = await retireSchedule(ledger, fly);
         if (retired) console.log(JSON.stringify(retired));
       } catch {
         console.error('An inactive schedule could not be confirmed paused.');
+        if (process.argv.includes('--once')) process.exitCode = 1;
+      }
+      try {
+        const retired = await retireService(ledger, fly);
+        if (retired) console.log(JSON.stringify(retired));
+      } catch {
+        console.error('Service retirement is unconfirmed. Review the restricted removal register.');
         if (process.argv.includes('--once')) process.exitCode = 1;
       }
       const row = await advance(ledger, fly);

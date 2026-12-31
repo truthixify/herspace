@@ -28,6 +28,20 @@ export function outcomeMemory(s: ReliefSession): Memory {
   };
 }
 
+export function outcomeSummary(session: ReliefSession, date: string): Memory {
+  const outcome = outcomeMemory({ ...session, notes: memoryTopics(session.notes) });
+  outcome.metadata.recordedDate = date;
+  if (session.helped !== null)
+    outcome.text +=
+      session.helped === 1
+        ? ' Reported helpful.'
+        : session.helped === -1
+          ? ' Reported unhelpful.'
+          : ' Unsure whether it helped.';
+  outcome.text = outcome.text.replace(/\s+/g, ' ').trim();
+  return outcome;
+}
+
 export function logMemory(l: DailyLog, pregnancy: boolean): Memory {
   return {
     id: l.id,

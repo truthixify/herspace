@@ -1,3 +1,7 @@
+import { serveDownload, type ChannelPolicy } from '../server/downloads.js';
+import { webRevision } from '../server/web-revision.js';
+import { deliverHold } from './holds.js';
+import { measure } from './measure.js';
 import { manageDelivery } from './delivery.js';
 import { createDeliveryTables, pruneDelivery } from '../push/registry.js';
 import { boxRoute } from './box.js';
@@ -42,6 +46,14 @@ function checkedUrl(req: IncomingMessage, c: Settings) {
   return url;
 }
 export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)) {
+  const downloads: ChannelPolicy = {
+    manifestSha256: c.HERSPACE_DOWNLOAD_MANIFEST_SHA256,
+    origin: c.HERSPACE_ACCESS_ORIGIN,
+    linkOrigin: c.HERSPACE_LINK_ORIGIN,
+    appleTeam: c.HERSPACE_APPLE_APP_PREFIX,
+    androidCertificates: c.HERSPACE_ANDROID_CERTIFICATES,
+  };
+  if (downloads.manifestSha256) downloads.webSha256 = webRevision(resolve('www/dist'));
   const db = openRegistry(c.HERSPACE_ACCESS_DB_PATH);
   let ledger: AllocationLedger;
   let attempts: Attempts;
@@ -51,7 +63,7 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
   let rights: ManagedRights;
   try {
     attempts = new Attempts(db, c, provider);
-    ledger = new AllocationLedger(db, c.offer);
+    ledger = new AllocationLedger(db, c.offer, c.intake);
     accounts = new DeviceAccess(ledger, attempts, provider, c.routes);
     createDeliveryTables(db);
     routes = new PersonalRoutes(accounts);
@@ -65,6 +77,10 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
     attempts.expire();
     sessions.prune();
     pruneDelivery(db);
+    if (c.routes)
+      void deliverHold(ledger, c.routes).catch(() =>
+        console.error('Service pause or recovery needs confirmation.'),
+      );
     void rights.reconcile().catch(() => {
       console.error('Closure confirmation needs review.');
     });
@@ -90,6 +106,28 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         return sendJson(res, await receiveAudit(req, c, ledger));
       if (req.method === 'GET' && path === '/api/health' && !url.search)
         return sendJson(res, { ok: true, mode: 'live' });
+      if (req.method === 'GET' && path === '/availability.json' && !url.search) {
+        const offer = ledger.availability();
+        const signIn = !!c.routes && canSignIn(c, 'web');
+        return sendJson(res, {
+          signIn,
+          enrollment:
+            !signIn || !offer?.open
+              ? 'closed'
+              : !offer.places
+                ? 'full'
+                : c.HERSPACE_RESTRICTED_MEMBER
+                  ? 'invited'
+                  : 'open',
+          terms: offer && {
+            from: offer.from,
+            until: offer.until,
+            support: offer.support,
+            userCostCents: offer.userCostCents,
+            revision: offer.revision,
+          },
+        });
+      }
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD')
           throw new HTTPError(405, 'Page unavailable.');
@@ -114,6 +152,14 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
           !['/site-assets/', '/fonts/', '/download/', '/images/'].some((p) => path.startsWith(p))
         )
           throw new HTTPError(404, 'Page unavailable.');
+        if (path.startsWith('/download/'))
+          return await serveDownload(
+            resolve('artifacts/latest/public'),
+            path,
+            res,
+            req.method === 'HEAD',
+            downloads,
+          );
         if (path === '/app/push.js') res.setHeader('Service-Worker-Allowed', '/app');
         return await serveWeb(
           resolve(personal ? 'www/dist' : 'dist/release/site'),
@@ -129,7 +175,9 @@ export function managedServer(c: Settings, provider: HostedIdentity = authKit(c)
         req.headers['x-herspace-recovery'] !== undefined &&
         (client === 'web' ||
           url.search ||
-          !['GET /api/session', 'POST /api/devices/pair'].includes(req.method + ' ' + path))
+          !['GET /api/session', 'GET /api/account/status', 'POST /api/devices/pair'].includes(
+            req.method + ' ' + path,
+          ))
       )
         throw new HTTPError(403, 'Check this device from the app.');
       const browser =
@@ -258,21 +306,26 @@ if (import.meta.main) {
   try {
     if (Object.keys(process.env).some((k) => /^HERSPACE_(?:APNS|VAPID|FCM)_/.test(k)))
       throw new Error('Keep private notification credentials in the dispatcher.');
-    const settings = managedSettings(process.env);
-    const server = managedServer(settings);
-    server.on('error', () => {
-      console.error('Could not start managed access.');
-      process.exitCode = 1;
-    });
-    server.listen(settings.PORT, '127.0.0.1', () => {
-      process.send?.('ready');
-      console.log('Managed access is listening behind the HTTPS proxy.');
-    });
-    for (const signal of ['SIGTERM', 'SIGINT'])
-      process.once(signal, () => {
-        server.stopPersonalRequests();
-        server.close();
+    if (process.argv.length > 2) {
+      if (process.argv[2] !== '--measure') throw new Error('Unsupported access command.');
+      console.log(JSON.stringify(await measure(process.argv.slice(3), process.env)));
+    } else {
+      const settings = managedSettings(process.env);
+      const server = managedServer(settings);
+      server.on('error', () => {
+        console.error('Could not start managed access.');
+        process.exitCode = 1;
       });
+      server.listen(settings.PORT, '127.0.0.1', () => {
+        process.send?.('ready');
+        console.log('Managed access is listening behind the HTTPS proxy.');
+      });
+      for (const signal of ['SIGTERM', 'SIGINT'])
+        process.once(signal, () => {
+          server.stopPersonalRequests();
+          server.close();
+        });
+    }
   } catch (error) {
     console.error(
       error instanceof Error && error.message.startsWith('Check managed access settings:')

@@ -8,8 +8,9 @@ export async function speechOwner(t, context) {
   const { s, a } = context;
   const partner = await withPartners(s, a);
   assert.equal((await qualify(s, [partner.settings])).issues, 0);
-  const grant = (await partner.decisions()).find((r) => r.purpose === 'voice');
   const permit = async (enabled = true) => {
+    const grant = (await partner.decisions()).find((r) => r.purpose === 'voice');
+    assert.ok(grant?.approval);
     const result = await partner.decide(grant, enabled);
     assert.equal(result.status, 200, result.body.error);
   };
@@ -108,7 +109,7 @@ export async function capture(t, viewport) {
     assert.equal(await page.evaluate(() => window.voiceInput.urls.size), 1);
   };
   const openMic = async () => {
-    await click('Friend');
+    await click('Homegirl');
     await button(begin).waitFor();
   };
   return { ...d, ...d.prepared, openMic, cleared, review, waitForAudio, stored, sent };

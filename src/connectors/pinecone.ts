@@ -20,13 +20,15 @@ export type Memory = {
   text: string;
   metadata: Metadata;
 };
-export type MemoryCitation = {
+type RankedMemory = {
   id: string;
   kind: MemoryKind;
   recordedDate: string;
   snippet: string;
   score: number;
 };
+export type MemoryCitation =
+  RankedMemory | (Omit<RankedMemory, 'score'> & { match: 'revision'; score: null });
 type Recall = { profileId: string; queryText: string; topK?: number; filterKind?: MemoryKind };
 
 const fields = z.object({
@@ -38,14 +40,27 @@ const fields = z.object({
   purpose: z.string().optional(),
   representation: z.int().optional(),
 });
+const documentMatch = fields.extend({ _id: z.string(), _score: z.number() });
+const chunkMatch = documentMatch
+  .omit({ text: true })
+  .extend({ chunk_text: z.string(), text: z.never().optional() })
+  .transform(({ chunk_text, ...row }) => ({ ...row, text: chunk_text }));
 const documents = z.object({
   namespace: z.string().optional(),
-  matches: z.array(fields.extend({ _id: z.string(), _score: z.number() })),
+  matches: z.array(documentMatch),
 });
+const chunks = documents.extend({ matches: z.array(chunkMatch) });
 const vectors = z.object({
   namespace: z.string().optional(),
   matches: z.array(z.object({ id: z.string(), score: z.number(), metadata: fields })),
 });
+
+function onlyRevision<T>(records: Record<string, T>, id: string) {
+  const ids = Object.keys(records);
+  if (!ids.length) return undefined;
+  if (ids.length !== 1 || ids[0] !== id) throw new Error('Unexpected record.');
+  return records[id];
+}
 
 function namespaceFor(profileId: string) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(profileId)) throw new Error('Invalid profile identifier');
@@ -74,6 +89,7 @@ export class PineconeMemoryClient {
       this.gateway.config.HERSPACE_PINECONE_CONN_ID,
       this.gateway.config.HERSPACE_PINECONE_INDEX,
       this.gateway.config.HERSPACE_PINECONE_INDEX_KIND,
+      ...(this.textField === 'chunk_text' ? [this.textField] : []),
     );
   }
   private local = globalThis.__HERSPACE_DEV__ ? new Map<string, Map<string, Memory>>() : undefined;
@@ -94,6 +110,14 @@ export class PineconeMemoryClient {
   }
   private get useVectors() {
     return this.gateway.config.HERSPACE_PINECONE_INDEX_KIND === 'vectors';
+  }
+  private get textField() {
+    return this.useVectors ? 'text' : this.gateway.config.HERSPACE_PINECONE_DOCUMENT_FIELD;
+  }
+  private storedFields(memory: Memory) {
+    if ('text' in memory.metadata || 'chunk_text' in memory.metadata || '_id' in memory.metadata)
+      throw new Error('Unexpected memory field.');
+    return { ...memory.metadata, kind: memory.kind, [this.textField]: memory.text };
   }
 
   private async post(
@@ -171,8 +195,8 @@ export class PineconeMemoryClient {
     this.gateway.consent?.require('memory');
     if (memory.document) this.gateway.consent?.require('document-memory');
     const namespace = this.namespace(memory.profileId);
-    const metadata = { ...memory.metadata, kind: memory.kind, text: memory.text };
-    fields.parse(metadata);
+    fields.parse({ ...memory.metadata, kind: memory.kind, text: memory.text });
+    const metadata = this.storedFields(memory);
     const preview = globalThis.__HERSPACE_DEV__
       ? () => {
           const entries = this.local!.get(namespace) ?? new Map<string, Memory>();
@@ -311,54 +335,115 @@ export class PineconeMemoryClient {
       : ('verified-removed' as const);
   }
 
-  async hasRevision(expected: Memory) {
+  private async vectorRevision(expected: Memory, namespace: string, accepted: boolean) {
+    const {
+      id,
+      metadata: { proof },
+    } = expected;
+    const response = await this.gateway.request({
+      provider: 'pinecone',
+      method: 'GET',
+      path: this.prefix + '/vectors/fetch?' + new URLSearchParams({ ids: id, namespace }),
+      headers: { 'X-Pinecone-Api-Version': '2025-10' },
+    });
+    if (!response.ok) await response.body?.cancel();
+    const metadata = z.record(z.string(), z.unknown());
+    const scope = z.object({ namespace: z.literal(namespace) });
+    if (
+      response.status === 400 &&
+      accepted &&
+      z.uuid().safeParse(id).success &&
+      typeof proof === 'string' &&
+      /^[0-9a-f]{64}$/.test(proof)
+    ) {
+      // A scoped query can prove presence after a rejected fetch. It cannot prove deletion or count as recall.
+      const check = requireSuccess(
+        'pinecone',
+        await this.gateway.request({
+          provider: 'pinecone',
+          method: 'POST',
+          path: this.prefix + '/query',
+          indexVerification: true,
+          headers: { 'X-Pinecone-Api-Version': '2025-10', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            namespace,
+            id,
+            filter: { proof: { $eq: proof } },
+            topK: 1,
+            includeMetadata: true,
+            includeValues: false,
+          }),
+        }),
+      );
+      const result = scope
+        .extend({
+          matches: z.array(z.object({ id: z.literal(id), score: z.number(), metadata })).max(1),
+        })
+        .parse(await readServiceJson(check, 512 * 1024));
+      return result.matches[0]?.metadata;
+    }
+    const result = scope
+      .extend({
+        vectors: z.record(z.string(), z.object({ id: z.literal(id).optional(), metadata })),
+      })
+      .parse(await readServiceJson(requireSuccess('pinecone', response), 512 * 1024));
+    return onlyRevision(result.vectors, id)?.metadata;
+  }
+
+  async hasRevision(expected: Memory, { accepted }: { accepted: boolean }) {
     this.gateway.consent?.require('memory');
     const { id, profileId } = expected;
     const namespace = this.namespace(profileId);
-    const included = { ...expected.metadata, kind: expected.kind, text: expected.text };
-    const response = this.useVectors
-      ? requireSuccess(
-          'pinecone',
-          await this.gateway.request({
-            provider: 'pinecone',
-            method: 'GET',
-            path: this.prefix + '/vectors/fetch?' + new URLSearchParams({ ids: id, namespace }),
-            headers: { 'X-Pinecone-Api-Version': '2025-10' },
-          }),
-        )
-      : await this.post(this.prefix + '/namespaces/' + namespace + '/documents/fetch', {
+    const included = this.storedFields(expected);
+    let content: Record<string, unknown> | undefined;
+    if (this.useVectors) content = await this.vectorRevision(expected, namespace, accepted);
+    else {
+      const response = await this.post(
+        this.prefix + '/namespaces/' + namespace + '/documents/fetch',
+        {
           ids: [id],
           include_fields: Object.keys(included),
-        });
-    const json = await readServiceJson(response, 512 * 1024);
-    const scope = z.object({ namespace: z.literal(namespace) });
-    const item = z.record(z.string(), z.unknown());
-    const results = this.useVectors
-      ? scope
-          .extend({
-            vectors: z.record(z.string(), z.object({ id: z.string().optional(), metadata: item })),
-          })
-          .parse(json).vectors
-      : scope.extend({ documents: z.record(z.string(), item) }).parse(json).documents;
-    if (!Object.keys(results).length) return false;
-    if (Object.keys(results).length !== 1 || !Object.hasOwn(results, id))
-      throw new Error('Unexpected record.');
-    const raw = results[id]!;
-    const content = item.parse(this.useVectors ? raw.metadata : raw);
+        },
+      );
+      const result = z
+        .object({
+          namespace: z.literal(namespace),
+          documents: z.record(z.string(), z.record(z.string(), z.unknown())),
+        })
+        .parse(await readServiceJson(response, 512 * 1024));
+      content = onlyRevision(result.documents, id);
+    }
+    if (!content) return false;
     if (
-      (this.useVectors && raw.id !== undefined && raw.id !== id) ||
       ('_id' in content && content._id !== id) ||
       Object.entries(included).some(([key, value]) => content[key] !== value)
     )
       throw new Error('Memory content does not match this revision.');
     return true;
   }
+  async recallOutcome(expected: Memory, accepted: boolean): Promise<MemoryCitation | null> {
+    const consent = this.gateway.consent;
+    if (!consent?.allows('memory') || expected.document || expected.kind !== 'relief_outcome')
+      return null;
+    const row = fields.parse({ ...expected.metadata, kind: expected.kind, text: expected.text });
+    if (row.purpose !== 'memory' || !(await this.hasRevision(expected, { accepted }))) return null;
+    const id = consent.resolveMemory({ ...row, _id: expected.id });
+    if (!id) return null;
+    return {
+      id,
+      kind: row.kind,
+      recordedDate: row.recordedDate,
+      snippet: '',
+      match: 'revision',
+      score: null,
+    };
+  }
   async recallMemories({
     profileId,
     queryText,
     topK = 5,
     filterKind,
-  }: Recall): Promise<MemoryCitation[]> {
+  }: Recall): Promise<RankedMemory[]> {
     if (this.gateway.consent && !this.gateway.consent.allows('memory')) return [];
     const namespace = this.namespace(profileId);
     z.int().min(1).max(50).parse(topK);
@@ -372,7 +457,7 @@ export class PineconeMemoryClient {
             .map((m) => ({
               _id: m.id,
               kind: m.kind,
-              text: m.text,
+              [this.textField]: m.text,
               recordedDate: m.metadata.recordedDate,
               revision: m.metadata.revision,
               _score: similarity(m.text, queryText),
@@ -389,16 +474,16 @@ export class PineconeMemoryClient {
       : undefined;
     const result = this.useVectors
       ? await this.searchVectors(namespace, queryText, topK, filter, preview)
-      : documents.parse(
+      : (this.textField === 'chunk_text' ? chunks : documents).parse(
           await readServiceJson(
             await this.post(
               this.prefix + '/namespaces/' + namespace + '/documents/search',
               {
-                score_by: [{ type: 'embed', fields: ['text'], query: queryText }],
+                score_by: [{ type: 'embed', fields: [this.textField], query: queryText }],
                 top_k: topK,
                 filter,
                 include_fields: [
-                  'text',
+                  this.textField,
                   'kind',
                   'recordedDate',
                   'revision',
@@ -418,6 +503,7 @@ export class PineconeMemoryClient {
     )
       throw new Error('Memory namespace mismatch');
     return result.matches
+      .filter((row) => !filterKind || row.kind === filterKind)
       .flatMap((row) => {
         if (!this.gateway.consent) return [row];
         if (globalThis.__HERSPACE_DEV__ && this.preview)
@@ -425,7 +511,6 @@ export class PineconeMemoryClient {
         const source = this.gateway.consent.resolveMemory(row);
         return source ? [{ ...row, _id: source }] : [];
       })
-      .filter((row) => !filterKind || row.kind === filterKind)
       .sort((a, b) => b._score - a._score)
       .slice(0, topK)
       .map((row) => ({

@@ -1,11 +1,13 @@
-import { foreground } from './recorder';
+import { foreground, type SignalMeter } from './recorder';
+import { nativeDevice, phone } from '../native/runtime';
+import { playNativeReply, speechLevels } from './nativeReply';
 
 export async function playSpeech(
   context: AudioContext | undefined,
   contentType: string,
   encoded: string,
   signal: AbortSignal,
-  started: (analyser?: AnalyserNode) => void,
+  started: (analyser?: SignalMeter) => void,
   ended: () => void,
   failed: () => void,
 ) {
@@ -28,9 +30,37 @@ export async function playSpeech(
     if (!signal.aborted) started();
     return;
   }
-  if (!context || contentType !== 'audio/mpeg' || encoded.length > 5600000)
+  if (contentType !== 'audio/mpeg' || encoded.length > 5600000)
     throw new Error('Playback unavailable.');
   const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+  if (phone.installed) {
+    const size = bytes.byteLength;
+    const decoder = new OfflineAudioContext(1, 1, 16000);
+    const decoded = await decoder.decodeAudioData(bytes.buffer);
+    signal.throwIfAborted();
+    const channels = Array.from({ length: decoded.numberOfChannels }, (_, i) =>
+      decoded.getChannelData(i),
+    );
+    let levels: Float32Array;
+    try {
+      levels = speechLevels(channels, decoded.sampleRate);
+    } finally {
+      for (const channel of channels) channel.fill(0);
+    }
+    return playNativeReply(
+      nativeDevice,
+      (listener) => nativeDevice.addListener('speechUpdate', listener),
+      foreground,
+      encoded,
+      size,
+      levels,
+      signal,
+      started,
+      ended,
+      failed,
+    );
+  }
+  if (!context) throw new Error('Playback unavailable.');
   const buffer = await context.decodeAudioData(bytes.buffer);
   signal.throwIfAborted();
   if (

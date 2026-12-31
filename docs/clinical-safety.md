@@ -1,6 +1,6 @@
 # Safety rule register
 
-**2026-12-28.2 · English preview · 28 December 2026**
+**2026-12-29.3 · English preview · 29 December 2026**
 
 **Qualified reviewer and decision for every row** — Unassigned, pending review. Personal use remains unapproved in every region. The regions below identify the source guidance. A reviewer for each intended region must confirm wording, referral routes, thresholds and translations and record a dated decision for the exact version before a pilot.
 
@@ -14,17 +14,36 @@
 
 The [shared rules and exact wording](../src/domain/safety-rules.ts) apply to structured selections and available text. Language matching can miss symptoms and misunderstand negation or context. An unrecognized phrase never means someone is safe. The recording itself cannot be assessed without a transcript. Help stays available independently of sign-in, save and speech. Acknowledgement records reading only.
 
+Revision 2026-12-29.3 covers reports of weaker kicks, vision loss or blurring, headaches with dizziness, persistent dizziness and [waters breaking](https://www.nhs.uk/pregnancy/labour-and-birth/signs-of-labour/signs-that-labour-has-begun/). The CDC and NHS sources above remain review inputs. A report that the baby is unusually quiet triggers the movement warning in a current pregnancy. A past pregnancy alone does not make the same phrase a fetal movement report. The rules keep explicit changes in movement actionable even without a recorded pregnancy. Independent clinical review is pending.
+
+Revision 2026-12-29.2 recognizes the word “pregnancy” in an account of a warning sign, including a report of spotting after a positive pregnancy test. A question ending in “not pregnant?” leaves the maternal screen available. Wording alone never confirms or excludes a pregnancy, starts a period or changes tracking settings. The same CDC and NHS references apply. Clinical review remains open.
+
+Revision 2026-12-29.1 separates an ongoing pregnancy from a past-year or uncertain answer. The broader safety screen stays available after birth and after periods resume. Bleeding and spotting remain observations. Neither determines pregnancy status or creates a period. An ambiguous movement concern keeps urgent guidance without describing a fetus. Explicit fetal movement concerns retain the specific warning. The CDC and NHS review inputs above still apply. Automated cases cover journal corrections, delayed reminders, offline entries and urgent guidance during tracking changes. The revised wording and behavior await independent clinical and regional review.
+
 Revision 2026-12-28.2 retains the review inputs and pending decisions above. The English matcher now covers additional breathlessness, pressure, recent delivery, fluid intolerance, vision and persistent headache phrases. It checks explicit denials separately from other signs in the same input and considers each reported pain score. Immediate emergency wording takes priority for severe signs, including during pregnancy. See the [wording regression set](../test/warning-register.test.ts). No automatic result confers clinical approval.
 
 In a personal space an unread alert pauses routine work. A short local action code and random reference survive restarts independent of the conversation window. A new urgent event rotates the reference. The owner can acknowledge the exact current reference on any connected device. The service clears the action, retains a reading time and rejects stale acknowledgments. Device-only warnings use protected draft storage on installed clients and a session-scoped bit on web. If device storage fails, the open screen retains the action and reports the storage problem separately. After an upgrade an older urgent conversation without an authoritative reading receipt prompts a fresh review.
 
 Run `make test TEST='test/safety-and-scheduler.test.ts test/server-api.test.ts test/warning-register.test.ts'`, `make ci` and `node --import tsx --test test/safety-browser.mjs`. For the separate isolated development client, run `node scripts/check-browser.mjs`. [Browser cases](../scripts/check-safety.mjs) cover a failed save, delayed and conflicting responses, blocked storage, manual retry and speech failure. These are software checks. Clinical review must also consider false negatives, false positives and referral options in each region.
 
+## Regional decisions
+
+A qualified reviewer for the intended region must independently check the exact wording, structured input, uncertain or missing reports, conflicting severities, eligibility rules, translations and escalation destinations. Record approvals and withdrawals privately. No region, destination or translation has been approved here.
+
+The [enrollment check](managed.md#enrollment-review) uses the [decision schema](../src/qualification/intake.ts). Its current format is `1`. Each record covers one English locale including a region, one deployed candidate and one offer. An independent operator should hold the signed documents and record their SHA-256 digests. Do not include patient material, credentials or individual participant names.
+
+- Identify the decision with `format`, `locale`, `safetyVersion`, owner `schema`, `webSha256`, pinned `ownerImage`, `organization`, access `origin`, offer `revision`, `from`, `until`, monitored `support` address and named support `contact`.
+- Every entry in `clinical`, `referrals`, `processors` and `operations` records the reviewer's name in `reviewer`, their `qualification`, the reviewed `version`, `evidenceSha256`, `decision`, `decidedAt` and exclusive `expiresAt`. Record times as ISO timestamps with offsets. A decision can be `approved`, `declined`, `unsupported` or `withdrawn`. Only current approvals permit intake.
+- The clinical families cover urgent and pregnancy-related guidance, bleeding and changes in movement, crisis support, uncertain inputs, follow-up thresholds, care eligibility, weekly material and language. Record each decision against the shipping safety version. The separate weekly content check still applies.
+- Verify emergency, maternity and crisis routes directly for the region. Each referral adds the service `destination`, authoritative HTTPS `source` and `checkedAt` verification time. Never place a test emergency call.
+- Review each named processor and every downstream recipient against the approved operations, terms and retention evidence. Decide operational questions separately, including device permissions, privacy, support coverage, incident response, accessibility, service verification, recovery, rollback and deletion.
+- Keep an `issues` array. Record each issue's UUID in `id`, its `risk` and `status`. An open or fixed high or critical issue prevents enrollment. A verified resolution needs a separate current `verification` decision with the evidence of the retest. Keep descriptions and any private follow-up outside the file.
+
 ## Weekly material
 
 No region has a recorded approval. The production service keeps week-specific comparisons, body changes, comfort text, questions and weekly prompts off in that state. Dates and gestational arithmetic remain labeled estimates. The development catalog is available for review only.
 
-Each decision in `src/domain/weekly-decisions.json` covers the full English catalog for one region. Record the locale, catalog version, evidence reference, reviewer, qualification, source, regression cases, decision, effective date and exclusive expiry after independent review. The exact material and safety version are identified by `weeklyDigest` in `src/domain/weekly-review.ts`. Catalog version 2026-12-28.1 with safety rules 2026-12-28.2 has SHA-256 `7a47dec8a7dfa26e182fef5203d3ff9e7cd8de416d8d63c24892ddeb15c8d2d1`. A changed digest, expired decision or withdrawal blocks release of the affected material. Clinical, privacy and deployment decisions remain separate.
+Each decision in `src/domain/weekly-decisions.json` covers the full English catalog for one region. Record the locale, catalog version, evidence reference, reviewer, qualification, source, regression cases, decision, effective date and exclusive expiry after independent review. The exact material and safety version are identified by `weeklyDigest` in `src/domain/weekly-review.ts`. Catalog version 2026-12-28.1 with safety rules 2026-12-29.3 has SHA-256 `08b3d908a1c3b6145ff665e1b8dafd728f2322974c41f032b479cb6fcea862c4`. A changed digest, expired decision or withdrawal blocks release of the affected material. Clinical, privacy and deployment decisions remain separate.
 
 ## Care activities
 

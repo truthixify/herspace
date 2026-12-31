@@ -1,18 +1,23 @@
+import { LoadingText } from './LoadingText';
 import { useEffect, useState } from 'react';
 import { CalendarDays, ChevronRight, FileText } from 'lucide-react';
 import type { listAppointments } from '../../../src/server/appointments';
 import type { Appointment } from '../../../src/domain/visits';
 import { errorMessage, shortDate, useApi } from '../api';
 import { Sheet } from './Sheet';
+import type { PendingPreview } from './VisitBriefPreview';
+import type { BriefEntry } from './VisitSources';
 import { VisitEditor, type VisitProps } from './VisitEditor';
 import '../styles/visits.css';
 
-export function Visits(props: VisitProps & { start: string; close: () => void }) {
+export function Visits(props: VisitProps & { start: string | BriefEntry; close: () => void }) {
   const { start, close, data } = props;
+  const [entry, setEntry] = useState(typeof start === 'object' ? start : undefined);
   const api = useApi();
+  const [preview, setPreview] = useState<PendingPreview>();
   const [page, show] = useState<ReturnType<typeof listAppointments>>();
   const [selection, select] = useState<Appointment | 'new' | 'brief' | undefined>(
-    start === 'brief' ? 'brief' : undefined,
+    entry || start === 'brief' ? 'brief' : undefined,
   );
   const [version, load] = useState(0);
   const [busy, lock] = useState(false),
@@ -20,12 +25,16 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
   const [error, report] = useState(''),
     [status, say] = useState('');
   const [leave, ask] = useState<'exit' | 'close'>();
-  const [target, locate] = useState(start.startsWith('visit:') ? start.slice(6) : '');
+  const [target, locate] = useState(
+    typeof start === 'string' && start.startsWith('visit:') ? start.slice(6) : '',
+  );
   const reload = () => load((n) => n + 1);
   const selected = typeof selection === 'object' ? selection : undefined;
+  const standalone = selection === 'brief';
   useEffect(() => {
     let live = true;
     report('');
+    if (standalone) return;
     api<ReturnType<typeof listAppointments>>('appointments')
       .then((list) => {
         if (!live) return;
@@ -36,6 +45,7 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
           !list.history.some((v) => v.id === selected.id)
         ) {
           select(undefined);
+          setPreview(undefined);
           dirty(false);
           say('This visit was removed. Any linked preview is unavailable.');
         }
@@ -52,7 +62,7 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
     return () => {
       live = false;
     };
-  }, [api, data.scheduleRevision, version, target, selected?.id]);
+  }, [api, data.scheduleRevision, version, target, selected?.id, standalone]);
   const latest =
     selected && page && [...page.upcoming, ...page.history].find((v) => v.id === selected.id);
   const title = selected
@@ -69,24 +79,43 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
       return;
     }
     dirty(false);
+    setPreview(undefined);
     ask(undefined);
     say('');
     if (action === 'exit') {
+      setEntry(undefined);
       select(undefined);
       reload();
     } else close();
   }
+  function editSelection() {
+    if (busy) return;
+    ask(undefined);
+    setPreview(undefined);
+    reload();
+  }
   function saved(a: Appointment) {
+    setPreview(undefined);
     say(
       a.cancelledAt
-        ? 'Appointment cancelled. Its reminder has been retired.'
+        ? 'Appointment cancelled. Reminder removed.'
         : 'Visit saved in your private space.',
     );
     select(a.cancelledAt ? undefined : a);
     reload();
   }
   return (
-    <Sheet title={title} onClose={() => decide('close')}>
+    <Sheet
+      title={preview ? 'Review brief' : title}
+      onClose={() => decide('close')}
+      back={
+        preview
+          ? { label: 'Back to selection', action: editSelection }
+          : selection
+            ? { label: 'All visits', action: () => decide('exit') }
+            : undefined
+      }
+    >
       <div className="form-stack visits">
         {leave && (
           <div
@@ -111,7 +140,7 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
             </button>
           </div>
         )}
-        {status && !changed && (
+        {status && !changed && !preview && (
           <p role="status" className="access-note">
             {status}
           </p>
@@ -120,10 +149,13 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
           <VisitEditor
             {...props}
             key={selected ? selected.id + selected.revision : selection.toString()}
+            preview={preview}
+            show={setPreview}
+            back={editSelection}
             before={selected}
+            entry={entry}
             latest={latest}
-            standalone={selection === 'brief'}
-            exit={() => decide('exit')}
+            standalone={standalone}
             saved={saved}
             lock={lock}
             reload={reload}
@@ -131,10 +163,7 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
           />
         ) : (
           <>
-            <p>
-              Keep a private checklist or prepare questions without a report. Nothing is added to a
-              shared calendar.
-            </p>
+            <p>Visits stay private and off shared calendars.</p>
             <button
               type="button"
               className="primary"
@@ -148,14 +177,15 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
             </button>
             <button
               type="button"
-              className="secondary"
+              className="open-record"
               onClick={() => {
                 select('brief');
                 say('');
               }}
             >
               <FileText size={18} />
-              Brief without an appointment
+              <span>Brief without an appointment</span>
+              <ChevronRight size={18} />
             </button>
             {page ? (
               <section className="flow">
@@ -212,7 +242,11 @@ export function Visits(props: VisitProps & { start: string; close: () => void })
                 )}
               </section>
             ) : (
-              !error && <p role="status">Checking your visits…</p>
+              !error && (
+                <p role="status">
+                  <LoadingText>Checking your visits</LoadingText>
+                </p>
+              )
             )}
           </>
         )}

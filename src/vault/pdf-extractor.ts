@@ -24,7 +24,7 @@ const chemistry = [
   ['Vitamin B12', /\b(?:vitamin b[ -]?12|b12|cobalamin)\b/i, 'pg/mL'],
   [
     'Fasting glucose',
-    /\b(?:fasting (?:blood |plasma )?glucose|glucose[ ,/()-]*fasting|glucose)\b/i,
+    /\b(?:fasting\s+(?:(?:blood|plasma)\s+)?glucose\b|glucose\b(?:[\s,/\p{Pd}]*\(?(?:(?:non|not|no)[\s\p{Pd}]*)?fasting\b\)?)?)/iu,
     'mg/dL',
   ],
 ] as const;
@@ -74,6 +74,11 @@ function flagFor(
     mark: range[1] + '–' + range[2],
     flag: value < Number(range[1]) ? 'low' : value > Number(range[2]) ? 'high' : 'normal',
   };
+}
+
+function afterLabel(text: string) {
+  // A comma immediately before digits may be a decimal separator.
+  return text.trim().replace(/^(?:[\s:=]|,(?=\s))+/u, '');
 }
 
 export function readings(text: string, pageStarts: number[] = [0]) {
@@ -129,34 +134,46 @@ export function readings(text: string, pageStarts: number[] = [0]) {
       const age = line.match(
         /\b(?:gestational age|ga)\s*[:=]?\s*(\d{1,2})\s*w(?:eeks?|ks?)?\s*(?:\+?\s*([0-6])\s*d(?:ays?)?)?\b/i,
       );
-      if (age) {
+      if (
+        age &&
+        (age[2] || !/^\s*(?:\+|\d+\s*d(?:ays?)?\b)/i.test(line.slice(age.index! + age[0].length)))
+      ) {
         const value = age[1] + 'w' + (age[2] ? ' ' + age[2] + 'd' : '');
         add({ name: 'Gestational age', value, unit: '', flag: 'info' }, value, '');
       }
       for (const [name, marker, unit] of chemistry) {
         const match = marker.exec(line);
         if (!match) continue;
-        let rest = line
-          .slice(match.index + match[0].length)
-          .trim()
-          .replace(/^[ :=,]+/, '');
+        let rest = afterLabel(line.slice(match.index + match[0].length));
         const unitPattern = new RegExp('^' + unit.replace('/', '\\s*/\\s*') + '\\b', 'i');
         const before = rest.match(/^\(([^)]+)\)/);
-        const unitBefore = before?.[1]?.trim().match(unitPattern)?.[0];
-        if (unitBefore && before) rest = rest.slice(before[0].length).replace(/^[ :=,]+/, '');
+        const unitBefore = before?.[1]?.trim();
+        if (before) {
+          if (!unitBefore || unitBefore.match(unitPattern)?.[0] !== unitBefore) continue;
+          rest = afterLabel(rest.slice(before[0].length));
+        }
         const number = rest.match(/^(\d+(?:[.,]\d+)?)\s*(?:(low|high|normal|[HLN])\b\s*)?/i);
         if (!number || number[1]!.length > 15 || /^\d+,\d{3}$/.test(number[1]!)) continue;
         const value = Number(number[1]!.replace(',', '.'));
         rest = rest.slice(number[0].length);
-        const printedUnit = unitBefore ?? rest.match(unitPattern)?.[0];
+        const unitAfter = rest.match(unitPattern)?.[0];
+        const printedUnit = unitBefore ?? unitAfter;
         if (
           !printedUnit ||
-          (unitBefore && /^[\d.,-]/.test(rest) && !/^\d+(?:[.]\d+)?\s*(?:-|–|to)/i.test(rest))
+          (unitBefore &&
+            !unitAfter &&
+            rest &&
+            !/^[\[(]?\s*(?:(?:low|high|normal|[HLN]|reference|range)\b|\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d)/i.test(
+              rest,
+            ))
         )
           continue;
         const { flag, basis, mark } = flagFor(value, number[2], rest.replace(unitPattern, ''));
         const observedName =
-          name === 'Fasting glucose' && !/fasting/i.test(match[0]) ? 'Glucose' : name;
+          name === 'Fasting glucose' &&
+          (!/\bfasting\b/i.test(match[0]) || /\b(?:non|not|no)[\s\p{Pd}]*fasting\b/iu.test(line))
+            ? 'Glucose'
+            : name;
         add(
           { name: observedName, value, unit: printedUnit, flag },
           number[1]!,

@@ -1,5 +1,7 @@
+import { LoadingText } from './LoadingText';
 import { useEffect, useRef, useState } from 'react';
-import { Download, FilePlus2, FolderLock } from 'lucide-react';
+import { CopyButton } from '../native/CopyButton';
+import { FilePlus2, FolderLock } from 'lucide-react';
 import { fileProblem, uploadBytes } from '../../../src/vault/documents';
 import { useApi, interruptedRequest, errorMessage } from '../api';
 import { digest, downloadBlob } from '../native/download';
@@ -24,26 +26,38 @@ export function ImportReport({
   const [error, report] = useState('');
   const active = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => active.current?.abort(), []);
-  async function select(file: File) {
+  async function select(source: File) {
     active.current?.abort();
     const current = (active.current = new AbortController());
     setReady(undefined);
     report('');
-    progress('Checking the file type and size…');
+    progress('Checking the file');
     try {
-      const issue = fileProblem(file.name, file.type, file.size);
+      const issue = fileProblem(source.name, source.type, source.size);
       if (issue) throw new Error(issue);
+      const headers = new FormData();
+      headers.set('file', new Blob([], { type: source.type }), source.name);
+      const envelope = await new Response(headers).blob();
+      if (current.signal.aborted) return;
+      if (envelope.size + source.size > uploadBytes)
+        throw new Error('Upload over 50 MiB. Choose a smaller report.');
+      // A Files provider may replace or revoke the selected file while the confirmation is open.
+      const bytes = await source.arrayBuffer();
+      if (current.signal.aborted) return;
+      if (bytes.byteLength !== source.size) throw new Error('The report changed. Choose it again.');
+      const sha256 = await digest(bytes);
+      if (current.signal.aborted) return;
+      const file = new File([bytes], source.name, { type: source.type });
       const form = new FormData();
       form.set('file', file);
-      const envelope = await new Response(form).blob();
-      if (envelope.size > uploadBytes)
-        throw new Error(
-          'This upload is over 50 MiB including its headers. Choose a smaller report.',
-        );
-      const sha256 = await digest(file);
-      if (!current.signal.aborted) setReady({ file, sha256, form });
+      setReady({ file, sha256, form });
     } catch (reason) {
-      if (!current.signal.aborted) report(errorMessage(reason));
+      if (!current.signal.aborted)
+        report(
+          reason instanceof DOMException
+            ? 'Can’t read this report. Check it in Files and try again.'
+            : errorMessage(reason),
+        );
     } finally {
       if (!current.signal.aborted) progress('');
     }
@@ -53,11 +67,7 @@ export function ImportReport({
     const { signal } = active.current;
     const { file, form, sha256 } = ready;
     report('');
-    progress(
-      destination
-        ? 'Reading the report and verifying the copy in Box…'
-        : 'Reading the report in your private space…',
-    );
+    progress(destination ? 'Reading the report and checking Box' : 'Reading the report');
     try {
       const { record } = await api<{ record: VaultRecord }>(
         destination ? 'vault/upload' : 'vault/local',
@@ -78,7 +88,7 @@ export function ImportReport({
             record.boxSource.superseded
           : record.boxSource !== null)
       )
-        throw new Error('Couldn’t verify the saved report. Check your Vault before trying again.');
+        throw new Error('Couldn’t verify the report. Check Vault before retrying.');
       open(record);
     } catch (reason) {
       if (!signal.aborted)
@@ -101,14 +111,14 @@ export function ImportReport({
           <h3>{destination ? 'Box and your private space' : 'Only in your private space'}</h3>
           <p>
             {destination
-              ? 'The original will go to your Box account in /HerSpace/Records, folder ' +
+              ? 'Save the original to your Box account in /HerSpace/Records, folder ' +
                 destination.records +
-                '. Remove that copy in Box if you no longer want it.'
-              : 'HerSpace keeps the original and its text in your private space. This import sends nothing to Box or other partners.'}
+                '. Remove that copy in Box.'
+              : 'The file and its text stay private. This sends nothing to Box or other partners.'}
           </p>
           <p className="muted">
-            Choose a searchable PDF up to 250 pages, or UTF-8 text or Markdown. Allow up to 2 MiB of
-            readable text. The whole upload must fit within 50 MiB including headers.
+            Searchable PDF (250 pages), UTF-8 text or Markdown. Limits of 2 MiB of text and 50 MiB
+            including headers.
           </p>
         </div>
         <input
@@ -131,9 +141,14 @@ export function ImportReport({
           <div className="flow">
             <strong>{ready.file.name}</strong>
             <small>{ready.file.size.toLocaleString()} bytes</small>
+            <small>If the file changed, select it again.</small>
           </div>
         )}
-        {status && <p role="status">{status}</p>}
+        {status && (
+          <p role="status">
+            <LoadingText>{status}</LoadingText>
+          </p>
+        )}
         {error && (
           <p role="alert" className="error-note">
             {error}
@@ -167,7 +182,7 @@ export function OriginalFile({ record }: { record: VaultRecord }) {
   const [message, say] = useState('');
   const lifetime = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => lifetime.current?.abort(), []);
-  async function retrieve() {
+  async function retrieve(destination?: string) {
     if (!record.original || busy) return;
     say('');
     const { signal } = (lifetime.current = new AbortController());
@@ -190,6 +205,7 @@ export function OriginalFile({ record }: { record: VaultRecord }) {
         'report',
         signal,
         record.original.sha256,
+        destination,
       );
       if (!signal.aborted) say(result);
     } catch (reason) {
@@ -200,13 +216,15 @@ export function OriginalFile({ record }: { record: VaultRecord }) {
   }
   return (
     <div className="flow">
-      <button className="secondary" disabled={busy} onClick={retrieve}>
-        <Download size={18} />
-        {busy ? 'Verifying…' : 'Download original'}
-      </button>
-      <small>
-        Choose a private folder. It may sync to other devices until you remove the copy.
-      </small>
+      <CopyButton
+        source={record.id + '-' + record.sourceVersion}
+        kind="report"
+        filename={record.filename}
+        busy={busy}
+        save={retrieve}
+        label={busy ? <LoadingText>Verifying</LoadingText> : 'Download original'}
+      />
+      <small>Choose a private folder. Copies may sync to other devices.</small>
       {message && <p role="status">{message}</p>}
       {error && (
         <p role="alert" className="error-note">

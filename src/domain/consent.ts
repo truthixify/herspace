@@ -1,3 +1,4 @@
+import { changedTerms, disclosureHistory, savedTerms } from '../storage/disclosures.js';
 import { retireReports } from '../storage/turns.js';
 import { retireAnswers } from '../storage/citations.js';
 import { invalidatePatterns } from '../storage/patterns.js';
@@ -95,6 +96,7 @@ const decision = z.object({
   version: z.number(),
   granted: z.number(),
   destination: z.string(),
+  terms_json: z.string().nullable(),
   effective_at: z.string(),
 });
 
@@ -126,7 +128,15 @@ export class ConsentLedger {
       globalThis.__HERSPACE_DEV__ && !this.gate && this.config.HERSPACE_CONNECTOR_MODE === 'preview'
     );
   }
-  private disclosure(purpose: Purpose) {
+  private approval(purpose: Purpose, destination: string) {
+    const lastStop = this.db
+      .prepare(
+        "SELECT max(id) AS id FROM consent_events WHERE profile_id='owner' AND purpose IN (?,?) AND granted=0",
+      )
+      .get(purpose, policies[purpose].requires ?? purpose);
+    return digest(JSON.stringify([purpose, destination, lastStop?.id ?? 0]));
+  }
+  private disclosure(purpose: Purpose, forDecision = false, latest = this.latest(purpose)) {
     const policy = policies[purpose];
     const provider = policy.provider;
     const fixture =
@@ -171,38 +181,70 @@ export class ConsentLedger {
       ? 'Reset the example or remove your local entries.'
       : (terms?.removal ?? 'Removal has not been verified.');
     const version = fixture ? 1 : (terms?.version ?? 1);
-    const destination = digest(
-      JSON.stringify([
-        this.gate?.environment,
-        provider,
-        recipient,
-        connection,
-        terms?.account,
-        terms?.commitment,
-        terms?.detail,
-        purpose,
-        retention,
-        removal,
-        policy.fields,
-        version,
-      ]),
-    );
-    return {
+    const legacy = (commitment: string | undefined, revision: number) =>
+      digest(
+        JSON.stringify([
+          this.gate?.environment,
+          provider,
+          recipient,
+          connection,
+          terms?.account,
+          ...(provider === 'workos' ? [this.config.HERSPACE_WORKOS_ORG_ID] : []),
+          commitment,
+          terms?.detail,
+          purpose,
+          retention,
+          removal,
+          policy.fields,
+          revision,
+        ]),
+      );
+    const disclosure = {
       ...policy,
       configured,
       recipient,
       retention,
       removal,
       version,
-      destination,
       fixture,
       detail: terms?.detail,
       checkedAt: terms?.checkedAt,
+    };
+    const use = terms?.reviewedUse;
+    const identity = use
+      ? digest(
+          JSON.stringify([
+            'consent-use',
+            use.identity,
+            purpose,
+            policy.requires,
+            savedTerms(disclosure),
+          ]),
+        )
+      : legacy(terms?.commitment, version);
+    // A legacy decision can only match by reproducing its complete original
+    // destination hash and disclosure. Never rewrite the event or its grant ID.
+    const equivalent =
+      use &&
+      latest?.granted &&
+      latest.destination !== identity &&
+      use.legacy.some(
+        (r) =>
+          r.version === latest.version && legacy(r.commitment, r.version) === latest.destination,
+      ) &&
+      changedTerms(latest.terms_json, disclosure)?.length === 0;
+    const destination = equivalent ? latest.destination : identity;
+    return {
+      ...disclosure,
+      destination,
       approval:
-        terms?.commitment && configured
-          ? digest(JSON.stringify([purpose, destination]))
+        forDecision && terms?.commitment && configured
+          ? this.approval(purpose, identity)
           : undefined,
     };
+  }
+  history(purpose: Purpose, before?: number) {
+    return disclosureHistory(this.db, purpose, before);
   }
   private latest(purpose: Purpose) {
     const row = this.db
@@ -216,12 +258,8 @@ export class ConsentLedger {
     if (globalThis.__HERSPACE_DEV__ && this.demonstration) return 1;
     const record = this.latest(purpose);
     if (!record?.granted) return 0;
-    const info = this.disclosure(purpose);
-    return info.configured &&
-      info.version === record.version &&
-      info.destination === record.destination
-      ? record.id
-      : 0;
+    const info = this.disclosure(purpose, false, record);
+    return info.configured && info.destination === record.destination ? record.id : 0;
   }
   grant(purpose: Purpose): number {
     if (this.gate?.active && !this.gate.active()) return 0;
@@ -276,15 +314,29 @@ export class ConsentLedger {
     return this.evidence.run(check, work);
   }
   authorize(provider: Provider) {
-    this.evidence.getStore()?.();
-    if (
-      ['llm', 'deepgram', 'pinecone', 'workos'].includes(provider) &&
-      openNotice(this.db, 'owner')
-    )
-      throw new SharingError(409, 'Read the urgent guidance before continuing.');
-    const extra = this.extra.getStore();
-    if (extra) this.require(extra);
-    this.require(operation[provider]);
+    const check = this.operations.getStore()?.check;
+    const evidence = this.evidence.getStore();
+    const parent = operation[provider];
+    const purpose = this.extra.getStore() ?? parent;
+    if (policies[purpose].provider !== provider)
+      throw new SharingError(403, 'Review sharing before continuing.');
+    const base = this.grant(parent);
+    const grant = purpose === parent ? base : this.grant(purpose);
+    const verify = () => {
+      check?.();
+      evidence?.();
+      if (provider !== 'box' && openNotice(this.db, 'owner'))
+        throw new SharingError(409, 'Read the urgent guidance before continuing.');
+      if (
+        !base ||
+        !grant ||
+        this.grant(parent) !== base ||
+        (parent !== purpose && this.grant(purpose) !== grant)
+      )
+        throw new SharingError(403, 'Sharing changed. Review Account & privacy.');
+    };
+    verify();
+    return verify;
   }
   beginRequest(provider: Provider, timeout: number, operationId?: string) {
     if (
@@ -295,14 +347,17 @@ export class ConsentLedger {
     const purpose = this.extra.getStore() ?? operation[provider];
     const grant = this.grant(purpose);
     if (!grant) throw new SharingError(403, 'Review sharing before continuing.');
-    const { recipient, version, destination } = this.disclosure(purpose);
+    const record = this.latest(purpose);
+    if (!record || record.id !== grant)
+      throw new SharingError(403, 'Review sharing before continuing.');
+    const { recipient } = this.disclosure(purpose, false, record);
     const finish = beginExchange(
       this.db,
       purpose,
       recipient,
       grant,
-      destination,
-      version,
+      record.destination,
+      record.version,
       timeout,
       this.clock,
       operationId,
@@ -343,10 +398,11 @@ export class ConsentLedger {
   }
   list() {
     return consentPurpose.options.map((purpose) => {
-      const { destination, ...info } = this.disclosure(purpose);
       const latest = this.latest(purpose);
+      const { destination, ...info } = this.disclosure(purpose, true, latest);
       const { recentRequest, latestJob } = serviceActivity(this.context(purpose, destination));
       const granted = !!this.current(purpose);
+      const missingRoute = !info.configured && !this.gate?.providers?.[info.provider];
       const enabled = granted && (!info.requires || !!this.current(info.requires));
       const degraded =
         this.failures.has(info.provider) ||
@@ -372,15 +428,19 @@ export class ConsentLedger {
                 : 'on';
       const issued = this.db
         .prepare(
-          "SELECT effective_at FROM consent_events WHERE profile_id='owner' AND purpose=? AND granted=1 ORDER BY id DESC LIMIT 1",
+          "SELECT effective_at,terms_json,destination FROM consent_events WHERE profile_id='owner' AND purpose=? AND granted=1 ORDER BY id DESC LIMIT 1",
         )
         .get(purpose);
       return {
         ...info,
         purpose,
+        introduction:
+          info.approval && this.gate?.providers?.[info.provider]?.reviewedUse
+            ? digest('introduction:' + info.approval)
+            : undefined,
         availability,
         permission: latest?.granted
-          ? granted
+          ? granted || missingRoute
             ? 'allowed'
             : 'review'
           : !latest
@@ -395,7 +455,10 @@ export class ConsentLedger {
         status,
         grantedAt: issued ? z.iso.datetime().parse(issued.effective_at) : null,
         withdrawnAt: latest && !latest.granted ? latest.effective_at : null,
-        reviewRequired: !!latest?.granted && latest.destination !== destination,
+        reviewRequired: !missingRoute && !!latest?.granted && latest.destination !== destination,
+        ...(info.configured && issued && issued.destination !== destination
+          ? { changes: changedTerms(issued.terms_json, info) }
+          : {}),
       };
     });
   }
@@ -418,30 +481,51 @@ export class ConsentLedger {
         .run(purpose, version, destination, at);
     }
   }
-  decide(purpose: Purpose, granted: boolean, version: number, approval?: string) {
+  decide(
+    purpose: Purpose,
+    granted: boolean,
+    version: number,
+    approval?: string,
+    onlyIfUndecided = false,
+  ) {
     if (globalThis.__HERSPACE_DEV__ && this.demonstration)
       throw new SharingError(403, 'Fictional examples use simulated connectors.');
-    const info = this.disclosure(purpose);
-    if (version !== info.version || (granted && info.configured && info.approval !== approval))
-      throw new SharingError(409, 'The disclosure changed. Review it again.');
-    if (granted && !info.configured) throw new SharingError(403, 'This service is unavailable.');
     transaction(this.db, () => {
       const last = this.latest(purpose);
+      const info = this.disclosure(purpose, true, last);
+      // The inventory can renew while a disclosure is open. Only its exact,
+      // still verified approval can carry that review across the renewal.
+      const sameReview =
+        !!this.gate?.providers?.[info.provider]?.reviewedUse &&
+        !!info.approval &&
+        info.approval === approval &&
+        version > 0 &&
+        version < info.version;
       if (
-        last &&
-        last.granted === Number(granted) &&
-        last.destination === info.destination &&
-        last.version === version
+        (onlyIfUndecided && (granted || last)) ||
+        (version !== info.version && !sameReview) ||
+        (granted && info.configured && info.approval !== approval)
       )
-        return;
+        throw new SharingError(409, 'The disclosure changed. Review it again.');
+      if (granted && !info.configured) throw new SharingError(403, 'This service is unavailable.');
+      if (granted && info.requires && !this.grant(info.requires))
+        throw new SharingError(409, 'Allow the related use first, then review this choice.');
+      if (last && last.granted === Number(granted) && last.destination === info.destination) return;
       const record = (target: Purpose, allow: boolean) => {
         const policy = this.disclosure(target);
         const at = this.clock().toISOString();
         const write = this.db
           .prepare(
-            "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at) VALUES('owner',?,?,?,?,?)",
+            "INSERT INTO consent_events(profile_id,purpose,version,granted,destination,effective_at,terms_json) VALUES('owner',?,?,?,?,?,?)",
           )
-          .run(target, policy.version, Number(allow), policy.destination, at);
+          .run(
+            target,
+            policy.version,
+            Number(allow),
+            policy.destination,
+            at,
+            allow ? savedTerms(policy) : null,
+          );
         if (!allow && target === 'box')
           this.db.prepare("DELETE FROM box_locations WHERE profile_id='owner'").run();
         if (!allow && target === 'memory') invalidatePatterns(this.db, 'owner');

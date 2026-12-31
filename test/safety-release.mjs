@@ -134,6 +134,102 @@ test('all warning families interrupt the compiled service with every optional do
   for (const table of ['audit_events', 'provider_jobs', 'memory_sources'])
     assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0);
 });
+test('spoken and typed changes interrupt routine work even after periods resume', async (t) => {
+  const { a, state, db, chat, voice, listen, requests, acknowledge } = await establish(t);
+  const phone = a.client('ios');
+  const start = await state();
+  const change = async (episode, action) => {
+    const result = await phone.send('pregnancies/' + episode.id, {
+      method: 'PATCH',
+      headers: { 'If-Match': '"' + episode.revision + '"' },
+      body: { action },
+    });
+    assert.equal(result.status, 200);
+    return result.body;
+  };
+  const inspect = async (path, text) => {
+    const result = await path(text);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.safety.rulesVersion, safetyVersion);
+    assert.equal(result.body.safety.level, 'urgent', text);
+    assert.equal(result.body.safety.guidance, 'maternity');
+    assert.equal(result.body.replyText, result.body.safety.bannerBody);
+    assert.equal(result.body.audioBase64, null);
+    assert.equal(result.body.memorySynced, false);
+    const current = await state();
+    assert.equal(current.safetyNotice.action, 'maternity');
+    assert.deepEqual(
+      [current.suggestions, current.care, current.reminderSchedule.items],
+      [[], [], []],
+    );
+    await acknowledge(current.safetyNotice.id);
+  };
+  await inspect(voice, 'I can hardly feel the baby move');
+  await inspect(chat, 'My waters have broken');
+  const ended = await change(start.episode, 'end');
+  const resumed = await change(ended.episode, 'cycle');
+  assert.equal(
+    (await phone.captured('periods', { start_date: resumed.date, flow_intensity: 'medium' }))
+      .status,
+    200,
+  );
+  await inspect(voice, 'My vision has gone blurry');
+  await inspect(chat, 'I have had a headache and dizziness');
+  await inspect(voice, 'I feel lightheaded most days');
+  const result = await state();
+  assert.equal(result.trackingStatus, 'cycle');
+  assert.equal(result.pregnancyContext, 'recent');
+  assert.equal(result.episodeId, null);
+  assert.equal(result.profile.last_period_start, resumed.date);
+  assert.equal(db.prepare('SELECT count(*) n FROM cycle_periods').get().n, 1);
+  assert.deepEqual(
+    requests().map((r) => r.path),
+    [listen, listen, listen],
+  );
+});
+test('an urgent receipt belongs only to its original owner and unmodified check-in', async (t) => {
+  const { s, a, capture, db, state, requests } = await establish(t);
+  const other = await s.account();
+  const ordinary = await capture([], { pain_level: 0 });
+  const urgent = await capture(['reduced_fetal_movement']);
+  const { log, receipt, safety } = urgent.body;
+  const entry = 'history/log/' + log.id;
+  const path = entry + '?urgentReceipt=1';
+  const notice = (await state()).safetyNotice;
+  const count = db.prepare('SELECT count(*) n FROM write_receipts').get().n;
+  const before = requests().length;
+  assert.equal((await other.web.send(path)).status, 404);
+  assert.equal((await a.web.send(path + '&version=1')).status, 400);
+  assert.equal(
+    (await a.web.send('history/log/' + ordinary.body.log.id + '?urgentReceipt=1')).status,
+    404,
+  );
+  assert.equal((await a.web.send(entry)).body.urgentReceipt, undefined);
+  await a.service.stop();
+  await a.service.start();
+  const proof = await a.client('android').send(path);
+  assert.equal(proof.status, 200);
+  assert.deepEqual(proof.body.urgentReceipt, {
+    clientEventId: receipt.clientEventId,
+    action: safety.guidance,
+    memoryStatus: 'off',
+  });
+  assert.equal(proof.body.receivedAt, receipt.receivedAt);
+  assert.equal(proof.body.origin, 'web');
+  assert.equal(proof.body.revision, 1);
+  assert.deepEqual(proof.body.value, log);
+  assert.equal(db.prepare('SELECT count(*) n FROM write_receipts').get().n, count);
+  assert.equal((await state()).safetyNotice.id, notice.id);
+  assert.equal(requests().length, before);
+  const correction = await a.web.send(entry, {
+    method: 'PATCH',
+    headers: { 'If-Match': '"1"', 'Idempotency-Key': randomUUID() },
+    body: { energy_level: 4 },
+  });
+  assert.equal(correction.status, 200);
+  assert.equal((await a.web.send(path)).status, 404);
+});
+
 test('a pending warning survives restart and older acknowledgments, while a new report is independently assessed', async (t) => {
   const { s, a, state, capture, chat, voice, acknowledge, requests, db } = await establish(t);
   const second = a.client('android');

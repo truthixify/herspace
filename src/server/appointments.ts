@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { JobContext } from '../agent/jobs.js';
 import { localTime } from '../domain/dates.js';
 import type { EventBus } from '../domain/events.js';
-import { evaluateClinicalSafety } from '../domain/safety.js';
+import { evaluateClinicalSafety, type Safety } from '../domain/safety.js';
+import { deviceScreen } from '../domain/check-in.js';
 import { wallTime, outsideQuiet } from '../domain/wall-time.js';
 import {
   appointments,
@@ -50,15 +51,22 @@ export function saveAppointment(
     owner = profile.id,
     at = now.toISOString();
   if (!capture) throw new HTTPError(422, 'Include your event receipt to save this appointment.');
-  const result = id ? edit.safeParse(data) : plan.safeParse(data);
-  if (!result.success)
+  const { currentOrRecentPregnancy, minimumLevel, ...details } = deviceScreen
+    .catchall(z.unknown())
+    .parse(data);
+  const result = id ? edit.safeParse(details) : plan.safeParse(details);
+  if (
+    !result.success ||
+    ('cancel' in result.data && (minimumLevel != null || currentOrRecentPregnancy != null))
+  )
     throw new HTTPError(422, 'Check the visit details, time zone, date range and chosen items.');
   const change = result.data;
+  let urgent: Safety | undefined;
   const get = (key: string) => appointments(db, owner, key)[0];
   const { value, receipt } = oncePerEvent(
     scope,
     'appointment',
-    { id, change, expected },
+    { id, change, expected, currentOrRecentPregnancy, minimumLevel },
     capture,
     () => {
       const previous = id ? get(id) : null;
@@ -149,21 +157,22 @@ export function saveAppointment(
           ...fields.questions,
           ...fields.checklist.map((c) => c.text),
         ].join('. ');
-        requireReading(
-          db,
-          owner,
-          evaluateClinicalSafety({
-            text,
-            mode: profile.mode,
-            currentOrRecentPregnancy: current.currentOrRecentPregnancy,
-          }),
-          now,
-        );
+        const safety = evaluateClinicalSafety({
+          text,
+          mode: profile.mode,
+          currentOrRecentPregnancy: current.currentOrRecentPregnancy || currentOrRecentPregnancy,
+          minimumLevel,
+        });
+        if (safety.level === 'urgent') {
+          requireReading(db, owner, safety, now);
+          urgent = safety;
+        }
       }
       return { id: key, value: get(key)! };
     },
     get,
   );
+  if (urgent) scope.events.emit({ type: 'safety_alert', profileId: owner, safety: urgent });
   if (!receipt.replayed) scope.events.emit({ type: 'history_changed', profileId: owner });
   return { appointment: value, receipt };
 }

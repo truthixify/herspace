@@ -3,9 +3,65 @@ import CryptoKit
 import UIKit
 
 final class PrivateCopyTests: XCTestCase {
+    private let owner = CopyOwner(origin: "https://isolated.invalid", scope: UUID(), deviceId: UUID())
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private let bytes = Data((0..<(192 * 1024 + 19)).map { UInt8(truncatingIfNeeded: $0) })
     private var sha: String { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
+
+    func testFileAccessRequiresTheApprovedServiceAndUnexpiredSession() throws {
+        func session(_ origin: String, _ remaining: TimeInterval = 60) throws -> String {
+            let grant = ["origin": origin, "scope": owner.scope.uuidString, "deviceId": owner.deviceId.uuidString,
+                         "expiresAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(remaining)),
+                         "token": String(repeating: "z", count: 43)]
+            return String(decoding: try JSONSerialization.data(withJSONObject: grant), as: UTF8.self)
+        }
+        let valid = try session(owner.origin)
+        XCTAssertEqual(CopyOwner.current(valid, approved: [owner.origin]), owner)
+        XCTAssertNil(CopyOwner.current(valid, approved: ["https://other.invalid"]))
+        XCTAssertNil(CopyOwner.current(try session(owner.origin, -1), approved: [owner.origin]))
+        XCTAssertNil(CopyOwner.current(nil, approved: [owner.origin]))
+        for origin in ["", "https://isolated.invalid/path", "http://isolated.invalid", "http://127.0.0.1:8097"] {
+            XCTAssertNil(CopyOwner.current(try session(origin), approved: [origin]))
+        }
+        let local = try session("http://127.0.0.1:8096")
+        XCTAssertEqual(CopyOwner.current(local, approved: []) != nil,
+                       Bundle.main.bundleIdentifier == "xyz.herspace.app.development")
+    }
+
+    @MainActor
+    func testAccountDeviceAndServiceChangesDiscardAnUnfinishedCopy() async {
+        let picker = CopyPicker(folder: folder)
+        picker.owner = { [owner] in owner }
+        let replacements = [
+            CopyOwner(origin: owner.origin, scope: UUID(), deviceId: owner.deviceId),
+            CopyOwner(origin: owner.origin, scope: owner.scope, deviceId: UUID()),
+            CopyOwner(origin: "https://other.invalid", scope: owner.scope, deviceId: owner.deviceId),
+        ]
+        for replacement in replacements {
+            let id = UUID()
+            let ready = await withCheckedContinuation { next in
+                picker.begin(id: id, format: "brief", bytes: bytes.count, sha256: sha) { next.resume(returning: $0) }
+            }
+            XCTAssertTrue(ready)
+            let refreshed = await withCheckedContinuation { next in
+                picker.sessionChanged(to: owner) { next.resume(returning: $0) }
+            }
+            XCTAssertTrue(refreshed)
+            let received = await withCheckedContinuation { next in
+                picker.append(id: id, offset: 0, data: bytes.prefix(64).base64EncodedString()) { next.resume(returning: $0) }
+            }
+            XCTAssertEqual(received, 64)
+            let cleaned = await withCheckedContinuation { next in
+                picker.sessionChanged(to: replacement) { next.resume(returning: $0) }
+            }
+            XCTAssertTrue(cleaned)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+            let stale = await withCheckedContinuation { next in
+                picker.append(id: id, offset: 64, data: bytes.prefix(32).base64EncodedString()) { next.resume(returning: $0) }
+            }
+            XCTAssertNil(stale)
+        }
+    }
 
     override func tearDownWithError() throws {
         try PrivateCopy.purge(folder)
@@ -59,7 +115,7 @@ final class PrivateCopyTests: XCTestCase {
             picker.begin(id: id, format: "text", bytes: bytes.count, sha256: sha) { next.resume(returning: $0) }
         }
         XCTAssertFalse(denied)
-        picker.readable = { true }
+        picker.owner = { [owner] in owner }
         let ready = await withCheckedContinuation { next in
             picker.begin(id: id, format: "text", bytes: bytes.count, sha256: sha) { next.resume(returning: $0) }
         }
@@ -82,7 +138,7 @@ final class PrivateCopyTests: XCTestCase {
         let host = try XCTUnwrap(scene.windows.first(where: { $0.isKeyWindow })?.rootViewController)
         let id = UUID()
         let picker = CopyPicker(folder: folder)
-        picker.readable = { true }
+        picker.owner = { [owner] in owner }
         let ready = await withCheckedContinuation { next in
             picker.begin(id: id, format: "text", bytes: bytes.count, sha256: sha) { next.resume(returning: $0) }
         }

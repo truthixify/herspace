@@ -111,7 +111,7 @@ function inspect(surface) {
   ].map((m) => m[1]);
   const routes = [...new Set([...direct, ...patterns, ...strings])].sort();
   if (name !== 'provisioner')
-    assert.doesNotMatch(source, /SPRITES_PROVISION_TOKEN|HERSPACE_IMAGE_AUTH/);
+    assert.doesNotMatch(source, /SPRITES_(?:PROVISION|INVENTORY)_TOKEN|HERSPACE_IMAGE_AUTH/);
   else assert.ok(modules.includes('src/provisioning/fly.ts'));
   if (name !== 'dispatcher') {
     assert.doesNotMatch(source, /HERSPACE_(?:APNS_KEY_FILE|VAPID_KEY_FILE|FCM_ACCOUNT_FILE)/);

@@ -1,4 +1,6 @@
+import { LoadingText } from '../components/LoadingText';
 import { localTime } from '../../../src/domain/dates';
+import { pregnancyLabels, type PregnancyContext } from '../../../src/domain/tracking';
 import { fieldName, type Answer } from '../../../src/domain/check-in';
 import { useContext, useState } from 'react';
 import { CloudOff, RefreshCw } from 'lucide-react';
@@ -10,6 +12,7 @@ import { Drafts, RetrySync, usePending } from './drafts';
 
 function details(info: {
   symptoms: string[];
+  pregnancy_context?: PregnancyContext | null;
   declined?: Answer[];
   cravings?: string | null;
   pain_level: number | null;
@@ -20,6 +23,7 @@ function details(info: {
   sleep_hours: number | null;
 }) {
   return [
+    info.pregnancy_context ? pregnancyLabels[info.pregnancy_context] : '',
     info.mood,
     info.symptoms.map((s) => s.replaceAll('_', ' ')).join(', '),
     info.pain_level != null ? 'Pain ' + info.pain_level + '/10' : '',
@@ -39,6 +43,7 @@ function details(info: {
 function Comparison({ entry }: { entry: Draft }) {
   const api = useApi();
   const queue = useContext(Drafts);
+  const retry = useContext(RetrySync);
   const [when, setOriginal] = useState('');
   const [pending, lock] = useState(false);
   const [saved, show] = useState('');
@@ -145,7 +150,10 @@ function Comparison({ entry }: { entry: Draft }) {
           <button
             className="text-btn"
             onClick={() =>
-              void queue?.discard(entry.clientEventId).catch((e) => report(errorMessage(e)))
+              void queue
+                ?.discard(entry.clientEventId)
+                .then(() => retry?.refresh())
+                .catch((e) => report(errorMessage(e)))
             }
           >
             Confirm discard
@@ -172,11 +180,11 @@ export function PendingEntries({ exit = false }: { exit?: boolean }) {
     ' pending · ' +
     {
       ready: 'Saved on this phone',
-      syncing: 'Syncing…',
+      syncing: 'Syncing',
       offline: 'Waiting for connection',
       stalled: 'Sync paused',
       review: 'Review needed',
-      unverified: 'Verify this phone',
+      unverified: 'Save not confirmed',
       storage: 'Check storage',
     }[status];
   const controls = (
@@ -185,6 +193,12 @@ export function PendingEntries({ exit = false }: { exit?: boolean }) {
         <p role="alert">
           We couldn’t confirm these entries after several attempts. They’re still on this phone.
           Check your connection, then choose Sync now.
+        </p>
+      )}
+      {status === 'unverified' && (
+        <p role="alert">
+          Your entry is still on this phone. Choose Sync now to verify this device and check the
+          same entry. Check History before entering it again.
         </p>
       )}
       {status === 'storage' && (
@@ -203,7 +217,7 @@ export function PendingEntries({ exit = false }: { exit?: boolean }) {
           type="button"
           className="secondary"
           disabled={status === 'syncing'}
-          onClick={() => void retry()}
+          onClick={() => void retry.sync()}
         >
           <RefreshCw size={16} />
           Sync now
@@ -237,9 +251,9 @@ export function PendingEntries({ exit = false }: { exit?: boolean }) {
   if (exit) return controls;
   return (
     <div className="pending-strip">
-      <button className="text-btn" onClick={() => show(true)}>
+      <button className="text-btn" aria-live="polite" aria-atomic="true" onClick={() => show(true)}>
         <CloudOff size={17} />
-        <span role="status">{label}</span>
+        <span>{status === 'syncing' ? <LoadingText>{label}</LoadingText> : label}</span>
       </button>
       {open && (
         <Sheet title="Saved on this phone" onClose={() => show(false)}>

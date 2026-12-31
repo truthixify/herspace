@@ -1,4 +1,6 @@
 import type { CopyBridge } from './privateCopy.js';
+import type { CaptureBridge, CaptureEvent } from '../voice/nativeCapture.js';
+import type { ReplyBridge, SpeechUpdate } from '../voice/nativeReply.js';
 import type { Pair } from './offline.js';
 import {
   managedSession,
@@ -8,10 +10,25 @@ import {
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 type Platform = 'web' | 'ios' | 'android';
-type Device = { scope: string; deviceId: string; expiresAt: string };
-type Grant = Device & { token: string; origin: string; recovery?: string };
+export type PhoneDisplay = { dark?: boolean; scale?: number; tablet?: boolean };
+type Device = {
+  scope: string;
+  deviceId: string;
+  expiresAt: string;
+  renewUntil?: string;
+  serviceUntil?: string;
+};
+type Grant = Device & {
+  token: string;
+  origin: string;
+  recovery?: string;
+  renewal?: string;
+  rotation?: string;
+  offlineLimit?: number;
+};
 type Installation = {
   remote?: boolean;
+  authenticationSession?: boolean;
   debug: boolean;
   origin: string;
   linkOrigin?: string;
@@ -31,7 +48,20 @@ export type PrivacyState = {
   checkSession: boolean;
 };
 export type RemoteEvent = { event: 'observed' | 'opened' | 'changed'; reference?: string };
-interface NativeDevice extends CopyBridge {
+export type AlertSettings = {
+  notifications: boolean;
+  remindersMuted: boolean;
+  updatesMuted: boolean;
+  batterySaver: boolean;
+  restricted: boolean;
+};
+export type SettingTarget = 'app' | 'alerts' | 'reminders' | 'updates';
+interface NativeDevice extends CopyBridge, CaptureBridge, ReplyBridge {
+  chooseCopy(options: { source: string; format: string }): Promise<{ id?: string }>;
+  selectedCopy(options: { source: string; format: string }): Promise<{ id?: string }>;
+  alertSettings(): Promise<AlertSettings>;
+  pendingAlerts(options: { ids: number[] }): Promise<{ ids: number[] }>;
+  openAlertSettings(options: { target: SettingTarget }): Promise<void>;
   remoteAddress(): Promise<{ address?: string; muted?: boolean }>;
   stopRemote(): Promise<void>;
   addListener(
@@ -43,22 +73,35 @@ interface NativeDevice extends CopyBridge {
   uncover(options: { generation: number; privateView: boolean }): Promise<{ shown: boolean }>;
   authorization(): Promise<{ value?: string }>;
   saveAuthorization(options: { value?: string }): Promise<void>;
-  openIdentity(options: { origin: string; ticket: string; box?: boolean }): Promise<void>;
+  openIdentity(options: {
+    origin: string;
+    ticket: string;
+    box?: boolean;
+  }): Promise<void | { reply: string } | { cancelled: true } | { failed: true }>;
   drafts(): Promise<{ value?: string }>;
   saveDrafts(options: { value?: string }): Promise<void>;
   open(): Promise<Installation>;
-  voiceReady(options: { before: boolean }): Promise<{ allowed: boolean }>;
+  voiceReady(options: { before: boolean }): Promise<{ allowed: boolean; capture?: boolean }>;
+  microphoneAccess(options: { ask: boolean }): Promise<{ state: 'granted' | 'denied' | 'prompt' }>;
+  addListener(
+    event: 'speechUpdate',
+    listener: (event: SpeechUpdate) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    event: 'recordingUpdate',
+    listener: (event: CaptureEvent) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
   tactile(): Promise<{ enabled: boolean }>;
   addListener(
-    event: 'zoneChanged' | 'interrupted' | 'privacyChanged',
+    event: 'zoneChanged' | 'interrupted' | 'privacyChanged' | 'alertSettingsChanged',
     listener: () => void,
   ): Promise<{ remove: () => Promise<void> }>;
   store(options: { session?: string }): Promise<void>;
   addListener(
-    event: 'textScaleChanged',
-    listener: (event: { scale: number }) => void,
+    event: 'displayChanged',
+    listener: (event: PhoneDisplay) => void,
   ): Promise<{ remove: () => Promise<void> }>;
-  paint(options: { dark: boolean }): Promise<{ scale?: number } | void>;
+  paint(): Promise<PhoneDisplay | void>;
 }
 
 const local = 'http://127.0.0.1:8096';
@@ -117,6 +160,25 @@ function readGrant(value: object, origin: string): Grant {
     value.origin !== origin
   )
     throw new Error('This device needs to be paired again.');
+  const renewal = 'renewal' in value ? value.renewal : undefined;
+  const rotation = 'rotation' in value ? value.rotation : undefined;
+  const { renewUntil, serviceUntil, expiresAt } = value;
+  if (
+    (renewUntil !== undefined &&
+      (typeof renewUntil !== 'string' || !(Date.parse(renewUntil) >= Date.parse(expiresAt)))) ||
+    (serviceUntil !== undefined &&
+      (typeof serviceUntil !== 'string' ||
+        !(Date.parse(serviceUntil) >= Date.parse(renewUntil ?? expiresAt)))) ||
+    (renewal !== undefined &&
+      (!renewUntil ||
+        !serviceUntil ||
+        typeof renewal !== 'string' ||
+        !token.test(renewal) ||
+        renewal === value.token ||
+        ('recovery' in value && renewal === value.recovery))) ||
+    (rotation !== undefined && (!renewal || typeof rotation !== 'string' || !uuid.test(rotation)))
+  )
+    throw new Error('Check the saved sign-in on this device.');
   return {
     origin,
     ...('recovery' in value && typeof value.recovery === 'string' && token.test(value.recovery)
@@ -125,12 +187,26 @@ function readGrant(value: object, origin: string): Grant {
     deviceId: value.deviceId,
     scope: value.scope,
     expiresAt: value.expiresAt,
+    renewUntil,
+    serviceUntil,
+    renewal,
+    rotation,
     token: value.token,
   };
 }
 
 export class PhoneTransport {
   private grant?: Grant;
+  private sessionMemory = {};
+  get formScope() {
+    return this.grant ? this.sessionMemory : undefined;
+  }
+  private sessionWrites = Promise.resolve();
+  private writeSession(operation: () => Promise<void>) {
+    const next = this.sessionWrites.then(operation);
+    this.sessionWrites = next.catch(() => {});
+    return next;
+  }
   private policy?: OfflinePolicy | null;
   private policyRequest = 0;
   private policyReceived = 0;
@@ -148,14 +224,17 @@ export class PhoneTransport {
       expiresAt,
       endpoint: origin,
       platform: this.platform,
-      limit: this.policy === null ? 0 : this.policy?.minutes,
+      limit:
+        this.policy === undefined
+          ? device.offlineLimit
+          : Math.min(this.policy?.minutes ?? 0, device.offlineLimit ?? Infinity),
     };
   }
   private recovery?: string;
   async needsRecovery() {
     if (!this.installed || this.grant) return false;
     await this.finishCleanup();
-    return !!(await this.protectedTarget?.());
+    return (!__HERSPACE_DEV__ && !!this.recovery) || !!(await this.protectedTarget?.());
   }
   private renewal?: Promise<Response>;
   private generation = 0;
@@ -168,6 +247,7 @@ export class PhoneTransport {
   }
   private version = 0;
   suspended = false;
+  authenticationSession = false;
   remoteAvailable = false;
   private approved: string[] = [];
   private base = '';
@@ -196,7 +276,8 @@ export class PhoneTransport {
   }
   constructor(
     readonly platform: Platform,
-    private readonly bridge: Pick<NativeDevice, 'open' | 'store'>,
+    private readonly bridge: Pick<NativeDevice, 'open' | 'store'> &
+      Partial<Pick<NativeDevice, 'privacy'>>,
   ) {}
   get installed() {
     return this.platform !== 'web';
@@ -204,6 +285,20 @@ export class PhoneTransport {
   get paired() {
     return !!this.grant;
   }
+  get termElapsed() {
+    return !!this.grant?.serviceUntil && Date.now() >= Date.parse(this.grant.serviceUntil);
+  }
+  private due(grant: Grant) {
+    const expires = Date.parse(grant.expiresAt);
+    return (
+      !!grant.renewal &&
+      !!grant.renewUntil &&
+      (!!grant.rotation ||
+        expires <= Date.now() ||
+        (expires < Date.parse(grant.renewUntil) && expires - Date.now() <= 300000))
+    );
+  }
+  onRenewed?: (device: Device) => void;
   get preview() {
     return __HERSPACE_DEV__ && this.endpoint === local;
   }
@@ -218,6 +313,8 @@ export class PhoneTransport {
       .open()
       .then(async (device) => {
         const endpoint = verifiedOrigin(device);
+        this.authenticationSession =
+          this.platform === 'ios' && device.authenticationSession === true;
         this.remoteAvailable = device.remote === true;
         this.links = device.linkOrigin
           ? verifiedOrigin({ debug: false, origin: device.linkOrigin })
@@ -248,7 +345,13 @@ export class PhoneTransport {
             token.test(saved.recovery)
           )
             this.recovery = saved.recovery;
-          else if (Object.keys(saved).length !== 1) this.grant = readGrant(saved, this.endpoint);
+          else if (Object.keys(saved).length !== 1) {
+            this.grant = readGrant(saved, this.endpoint);
+            const limit = saved.offlineLimit;
+            if (limit !== undefined)
+              this.grant.offlineLimit =
+                Number.isSafeInteger(limit) && limit >= 0 && limit <= 720 ? limit : 0;
+          }
         }
       })
       .catch((error) => {
@@ -352,6 +455,7 @@ export class PhoneTransport {
     this.version++;
     this.recovery = preserve ? (this.grant?.recovery ?? this.recovery) : undefined;
     this.grant = undefined;
+    this.sessionMemory = {};
     this.policy = undefined;
     this.sample = undefined;
     const session =
@@ -360,7 +464,7 @@ export class PhoneTransport {
         : { session: JSON.stringify({ origin: this.endpoint, recovery: this.recovery }) };
     this.erase = async () => {
       const results = await Promise.allSettled([
-        this.bridge.store(session),
+        this.writeSession(() => this.bridge.store(session)),
         this.onForget?.(preserve, target),
       ]);
       if (results.some((r) => r.status === 'rejected'))
@@ -370,22 +474,117 @@ export class PhoneTransport {
     };
     await this.finishCleanup();
   }
+  // A full draft file must not restore an older permission after a disconnected restart.
+  private async storeLimit(current: Grant, minutes: number) {
+    if (current.offlineLimit === minutes) return;
+    await this.bridge.store({ session: JSON.stringify({ ...current, offlineLimit: minutes }) });
+    current.offlineLimit = minutes;
+  }
+  async pauseOffline(owner: Device) {
+    if (__HERSPACE_DEV__ || !this.installed) return;
+    const grant = this.grant;
+    return this.writeSession(async () => {
+      if (!grant || this.grant !== grant || !matches(grant, owner)) return;
+      await this.storeLimit(grant, 0);
+    });
+  }
+  async confirmWindow(pair: Pair, policy: OfflinePolicy) {
+    return this.writeSession(async () => {
+      const current = this.grant;
+      if (
+        !current ||
+        this.policy !== policy ||
+        !matches(current, pair) ||
+        current.origin !== pair.endpoint ||
+        this.platform !== pair.platform
+      )
+        return;
+      await this.storeLimit(current, policy.minutes);
+    });
+  }
   async send(path: string, init: RequestInit, owner?: Device): Promise<Response> {
+    if (this.installed && !this.grant) await this.prepare();
+    if (this.installed && owner && (!this.grant || !matches(this.grant, owner)))
+      throw new Error('This phone session changed.');
+    if (this.installed && this.suspended && path !== 'session')
+      throw new Error('Unlock this phone to continue.');
     if (this.renewal) {
       const completed = await this.renewal;
       if (path === 'session/refresh') return completed.clone();
+      if (!completed.ok && this.grant) return completed.clone();
     }
-    if (path !== 'session/refresh') return this.exchange(path, init, owner);
-    this.renewal = this.exchange(path, init, owner);
+    if (path === 'session/refresh') return this.renew(init, owner);
+    if (this.grant && this.due(this.grant)) {
+      const previous = this.grant;
+      const restoring = path === 'session';
+      const result = await this.renew(init, previous, restoring);
+      if (!result.ok && (!restoring || this.grant)) return result.clone();
+      // A previously lost response may itself have aged past its short access window.
+      if (previous.rotation && this.grant && this.due(this.grant)) {
+        const next = await this.renew(init, this.grant, restoring);
+        if (!next.ok && (!restoring || this.grant)) return next.clone();
+      }
+    }
+    return this.exchange(path, init, owner);
+  }
+  private async renew(init: RequestInit, owner?: Device, restoring = false): Promise<Response> {
+    if (this.renewal) return (await this.renewal).clone();
+    this.renewal = this.rotate(init, owner, restoring);
     try {
       const result = await this.renewal;
-      if (result.ok) this.generation++;
+      if (result.ok) {
+        this.generation++;
+        if (this.grant) {
+          const { deviceId, scope, expiresAt, renewUntil, serviceUntil } = this.grant;
+          this.onRenewed?.({ deviceId, scope, expiresAt, renewUntil, serviceUntil });
+        }
+      }
       return result;
     } finally {
       this.renewal = undefined;
     }
   }
-  private async exchange(path: string, init: RequestInit, owner?: Device) {
+  private async rotate(init: RequestInit, owner?: Device, restoring = false) {
+    const grant = this.grant;
+    if (!grant?.renewal) return this.exchange('session/refresh', init, owner);
+    if (!owner || !matches(grant, owner)) throw new Error('Check this device first.');
+    if (this.suspended) {
+      const guard = restoring ? await this.bridge.privacy?.() : undefined;
+      if (!guard?.active || guard.locked) throw new Error('Unlock this phone to continue.');
+    }
+    await this.writeSession(async () => {
+      if (grant !== this.grant) throw new Error('This phone session changed.');
+      if (grant.rotation) return;
+      const rotation = crypto.randomUUID();
+      await this.bridge.store({ session: JSON.stringify({ ...grant, rotation }) });
+      grant.rotation = rotation;
+    });
+    if (grant !== this.grant) throw new Error('This phone session changed.');
+    return this.exchange(
+      'session/refresh',
+      {
+        signal: init.signal,
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-HerSpace-Request': '1',
+          'X-HerSpace-Device': grant.deviceId,
+          'X-HerSpace-Scope': grant.scope,
+        },
+        body: JSON.stringify({ renewal: grant.renewal, rotation: grant.rotation }),
+      },
+      grant,
+      restoring,
+    );
+  }
+  private async exchange(
+    path: string,
+    init: RequestInit,
+    owner?: Device,
+    restoring = false,
+    retried = false,
+  ): Promise<Response> {
     const versionAtStart = this.generation;
     const checkRenewal = async (res: Response) => {
       if (
@@ -400,7 +599,8 @@ export class PhoneTransport {
     };
     if (!this.installed) return checkRenewal(await fetch('/api/' + path, init));
     await this.finishCleanup();
-    if (this.suspended && path !== 'session') throw new Error('Unlock this phone to continue.');
+    if (this.suspended && path !== 'session' && !(restoring && path === 'session/refresh'))
+      throw new Error('Unlock this phone to continue.');
     await this.prepare();
     if (!this.endpoint) throw new Error('Personal enrollment is closed for this build.');
     if (__HERSPACE_DEV__ && path.startsWith('identity/preview') && !this.preview)
@@ -425,7 +625,7 @@ export class PhoneTransport {
         throw new Error('Reconnect the original service for your protected entries.');
       headers.set('X-HerSpace-Scope', recovery.scope);
     }
-    if (!current && this.recovery && (path === 'session' || (joining && recovery)))
+    if (!current && this.recovery && (path === 'session' || joining || path === 'account/status'))
       headers.set('X-HerSpace-Recovery', this.recovery);
     if (current) headers.set('Authorization', 'Bearer ' + current.token);
     if (__HERSPACE_DEV__ && !current && this.sample) headers.set('X-HerSpace-Sample', this.sample);
@@ -438,6 +638,35 @@ export class PhoneTransport {
     });
     await checkRenewal(res);
     if (version !== this.version) throw new Error('This phone session ended.');
+    const decision = res.headers.get('X-HerSpace-Session');
+    if (
+      !__HERSPACE_DEV__ &&
+      current?.renewal &&
+      res.status === 401 &&
+      !headers.has('X-HerSpace-Verification') &&
+      decision !== 'revoked' &&
+      decision !== 'expired'
+    )
+      throw new Error('Couldn’t confirm this connection. Try again.');
+    if (
+      !retried &&
+      path !== 'session/refresh' &&
+      current &&
+      current === this.grant &&
+      current.renewal &&
+      current.renewUntil &&
+      decision === 'expired' &&
+      !headers.has('X-HerSpace-Verification') &&
+      (res.status === 401 || (path === 'session' && res.ok))
+    ) {
+      // The service clock can reach a short access deadline before this device does.
+      const renewed = await this.renew(init, current, path === 'session');
+      if (!renewed.ok) return path === 'session' && !this.grant ? res : renewed.clone();
+      if ((init.method ?? 'GET').toUpperCase() !== 'GET') {
+        throw new Error('Access restored. Check your changes before trying again.');
+      }
+      return this.exchange(path, init, owner, restoring, true);
+    }
     if (__HERSPACE_DEV__) {
       const sample = res.headers.get('X-HerSpace-Sample');
       if (!current && sample && token.test(sample) && res.ok) this.sample = sample;
@@ -462,6 +691,29 @@ export class PhoneTransport {
       const data: unknown = await res.clone().json();
       if (!data || typeof data !== 'object') throw new Error('The device could not be paired.');
       const next = readGrant({ ...data, origin: this.endpoint }, this.endpoint);
+      const trustedRotation =
+        !joining &&
+        current?.rotation &&
+        'trustedDevice' in data &&
+        data.trustedDevice === true &&
+        'authenticated' in data &&
+        data.authenticated === true;
+      if (
+        next.rotation ||
+        (current?.renewal &&
+          (!next.renewal ||
+            next.renewal === current.renewal ||
+            next.renewal === current.recovery ||
+            next.token === current.token ||
+            !next.renewUntil ||
+            !next.serviceUntil ||
+            !current.renewUntil ||
+            !current.serviceUntil ||
+            (!trustedRotation &&
+              (Date.parse(next.renewUntil) > Date.parse(current.renewUntil) ||
+                Date.parse(next.serviceUntil) > Date.parse(current.serviceUntil)))))
+      )
+        throw new Error('Couldn’t confirm this sign-in.');
       if (current?.recovery && !joining) next.recovery = current.recovery;
       if (!__HERSPACE_DEV__ && joining && !next.recovery)
         throw new Error('The service could not confirm device recovery.');
@@ -472,12 +724,20 @@ export class PhoneTransport {
         version !== this.version
       )
         throw new Error('The active space changed. Please verify again.');
-      await this.bridge.store({ session: JSON.stringify(next) });
-      if (version !== this.version) throw new Error('This phone session ended.');
-      this.grant = next;
-      if (joining) this.policy = undefined;
-      this.recovery = undefined;
-      this.sample = undefined;
+      await this.writeSession(async () => {
+        if (version !== this.version || current !== this.grant)
+          throw new Error('This phone session ended.');
+        if (!joining) next.offlineLimit = current?.offlineLimit;
+        await this.bridge.store({ session: JSON.stringify(next) });
+        if (version !== this.version) throw new Error('This phone session ended.');
+        this.grant = next;
+        if (joining) {
+          this.policy = undefined;
+          this.sessionMemory = {};
+        }
+        this.recovery = undefined;
+        this.sample = undefined;
+      });
     }
     if (res.ok && path === 'session') {
       const session: unknown = await res.clone().json();
@@ -497,6 +757,14 @@ export class PhoneTransport {
       )
         throw new Error('The paired service could not be confirmed.');
       const verified = !__HERSPACE_DEV__ ? managedSession.parse(session) : undefined;
+      if (
+        verified &&
+        !verified.authenticated &&
+        current?.renewal &&
+        decision !== 'expired' &&
+        decision !== 'revoked'
+      )
+        throw new Error('Couldn’t confirm this connection. Try again.');
       if (!session.authenticated && current && current === this.grant)
         await this.forget(
           current,
@@ -506,14 +774,56 @@ export class PhoneTransport {
         );
       if (session.authenticated && (!current || !hasBinding(session) || !matches(current, session)))
         throw new Error('Check the pairing on this phone.');
-      if (
-        verified?.authenticated &&
-        current === this.grant &&
-        policyRequest > this.policyReceived
-      ) {
-        this.policyReceived = policyRequest;
-        this.policy = verified.offline ?? null;
-        this.onEntryPolicy?.();
+      if (verified?.authenticated && current && policyRequest > this.policyReceived) {
+        try {
+          await this.writeSession(async () => {
+            const paired = this.grant;
+            if (
+              !paired ||
+              version !== this.version ||
+              paired !== current ||
+              !matches(paired, current) ||
+              policyRequest <= this.policyReceived
+            )
+              return;
+            this.policyReceived = policyRequest;
+            this.policy = verified.offline ?? null;
+            const limit = Math.min(this.policy?.minutes ?? 0, paired.offlineLimit ?? Infinity);
+            const earlier = (saved: string | undefined, checked: string | undefined) =>
+              !saved || (checked && Date.parse(checked) < Date.parse(saved)) ? checked : saved;
+            const expiresAt = earlier(paired.expiresAt, verified.expiresAt)!;
+            const renewUntil = earlier(paired.renewUntil, verified.renewUntil);
+            const serviceUntil = earlier(paired.serviceUntil, verified.serviceUntil);
+            const changed =
+              expiresAt !== paired.expiresAt ||
+              renewUntil !== paired.renewUntil ||
+              serviceUntil !== paired.serviceUntil;
+            if (changed || paired.offlineLimit !== limit) {
+              const adjusted = {
+                ...paired,
+                expiresAt,
+                renewUntil,
+                serviceUntil,
+                offlineLimit: limit,
+              };
+              await this.bridge.store({ session: JSON.stringify(adjusted) });
+              if (paired !== this.grant || version !== this.version) return;
+              Object.assign(paired, adjusted);
+              if (changed)
+                this.onRenewed?.({
+                  deviceId: paired.deviceId,
+                  scope: paired.scope,
+                  expiresAt,
+                  renewUntil,
+                  serviceUntil,
+                });
+            }
+            if (paired === this.grant) this.onEntryPolicy?.();
+          });
+        } catch {
+          await this.forget(current, true);
+          throw new Error('Check phone storage and sign in again to recover pending entries.');
+        }
       }
     }
     if (

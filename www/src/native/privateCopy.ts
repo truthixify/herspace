@@ -28,8 +28,9 @@ export function format(kind: CopyKind, name: string): Destination {
   }
 }
 
-export async function digest(file: Blob) {
-  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+export async function digest(file: Blob | ArrayBuffer) {
+  const bytes = file instanceof ArrayBuffer ? file : await file.arrayBuffer();
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(hash)].map((n) => n.toString(16).padStart(2, '0')).join('');
 }
 
@@ -49,6 +50,7 @@ export async function saveCopy(
   signal: AbortSignal,
   current: () => boolean,
   verifiedHash?: string,
+  id: string = crypto.randomUUID(),
 ) {
   if (!file.size || file.size > downloadBytes)
     throw new Error('Choose a nonempty file up to 64 MiB.');
@@ -57,7 +59,6 @@ export async function saveCopy(
     if (!current()) throw new Error('Open your private space to save a file.');
   }
   check();
-  const id = crypto.randomUUID();
   const sha256 = verifiedHash ?? (await digest(file));
   check();
   const abort = () => {

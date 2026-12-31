@@ -6,6 +6,69 @@ import { daily } from './daily-harness.mjs';
 import { reviewAccount, choices } from './review-harness.mjs';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 
+test('Homegirl keeps an unsent draft across a tap outside and keyboard Escape', async (t) => {
+  const { page, click, close } = await daily(t, undefined, { width: 320, height: 568 });
+  await click('Homegirl');
+  const input = page.getByLabel('Your message');
+  const draft = 'What did I save last time?';
+  await input.fill(draft);
+  assert.deepEqual(
+    await page
+      .locator('.composer button')
+      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
+    ['Send message'],
+  );
+  const geometry = await input.evaluate((field) => ({
+    input: field.getBoundingClientRect().width,
+    composer: field.form.getBoundingClientRect().width,
+    send: field.form.querySelector('button').getBoundingClientRect().right,
+    right: field.getBoundingClientRect().right,
+  }));
+  assert.equal(geometry.input, geometry.composer);
+  assert.ok(geometry.send <= geometry.right);
+  await page.getByRole('heading', { name: 'Homegirl', exact: true }).click();
+  assert.equal(await input.evaluate((field) => field === document.activeElement), false);
+  assert.equal(await input.inputValue(), draft);
+  await input.focus();
+  await input.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  assert.equal(await input.evaluate((field) => field === document.activeElement), true);
+  await input.press('Escape');
+  assert.equal(await input.evaluate((field) => field === document.activeElement), false);
+  assert.equal(await input.inputValue(), draft);
+  assert.equal(await page.locator('.my-message').count(), 0);
+  await click('Send message');
+  await page.locator('.my-message p').filter({ hasText: draft }).waitFor();
+  assert.equal(await page.locator('.my-message').count(), 1);
+  await close();
+});
+
+test('a retired estimate opens only its original saved message and stays out of Homegirl', async (t) => {
+  const { a, setup, page, click, close } = await daily(t);
+  const phone = a.client('ios');
+  assert.equal(
+    (await phone.captured('periods', { start_date: setup.date, flow_intensity: 'light' })).status,
+    200,
+  );
+  await click('Homegirl');
+  const question = 'When should my next period start?';
+  await page.getByLabel('Your message').fill(question);
+  await click('Send message');
+  const answer = await page.locator('.reply > p').first().innerText();
+  assert.match(answer, /\d{4}-\d\d-\d\d/);
+  assert.equal((await phone.captured('pregnancies', {})).status, 200);
+  await page.getByText(/This reply used earlier tracking settings/).waitFor();
+  assert.equal(await page.getByText(answer, { exact: true }).count(), 0);
+  await click('View saved message in History');
+  const history = page.getByRole('dialog', { name: 'History' });
+  await history.getByText(question, { exact: true }).waitFor();
+  await history.getByText(answer, { exact: true }).waitFor();
+  await click('Close');
+  await click('Homegirl');
+  await page.getByText(/This reply used earlier tracking settings/).waitFor();
+  assert.equal(await page.getByText(answer, { exact: true }).count(), 0);
+  await close();
+});
+
 async function speak(v) {
   await v.page.evaluate(() => {
     window.started = 0;
@@ -40,12 +103,16 @@ test('a voice question can be edited locally before an explicit request, keeping
   await speak(v);
   const evidence = page.getByRole('group', { name: 'History evidence' });
   await evidence.getByText('Personal memory · Pinecone').waitFor();
+  const details = page.locator('.assistance summary');
+  assert.equal(await page.getByText(/Assisted by OpenAI/).isVisible(), false);
+  await details.click();
   await page.getByText(/Assisted by OpenAI/).waitFor();
+  await details.click();
   await page.getByLabel('Your message').fill('A separate note');
   await click('Review message');
   const sheet = page.getByRole('dialog', { name: 'Review message' });
   assert.equal(await sheet.getByLabel('Transcript').inputValue(), v.question);
-  await auditScreen(page, 'light', 'Friend transcript');
+  await auditScreen(page, 'light', 'Homegirl transcript');
   const revised = 'What helped with my headache before?';
   await sheet.getByLabel('Transcript').fill(revised);
   await click('Save correction');
@@ -101,7 +168,7 @@ test('history can review a transcript and ask again silently, then remove an uns
   await sheet.getByText(/You marked this reply unsupported/).waitFor();
   await click('Done');
   await page.reload();
-  await click('Friend');
+  await click('Homegirl');
   await page.getByText(/You marked this reply unsupported/).waitFor();
   assert.equal(await button('Replay').count(), 0);
   assert.equal(await page.locator('.sources').count(), 0);
@@ -120,7 +187,7 @@ test('a report is only linked and shared at its reviewed revision and withdrawal
     await vault.approve('document-model');
     return vault;
   });
-  await click('Friend');
+  await click('Homegirl');
   const question = async (n) => {
     await page.getByLabel('Your message').fill('Can we look at my lab report?');
     await click('Send message');
@@ -146,7 +213,7 @@ test('a report is only linked and shared at its reviewed revision and withdrawal
   await page.getByText(/Extraction 1 · Revision 3/).waitFor();
   assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), '21.6');
   await click('Close');
-  await click('Friend');
+  await click('Homegirl');
   await link.waitFor();
   await v.approve('document-model', false);
   await page.getByText(/This report is no longer in use/).waitFor();

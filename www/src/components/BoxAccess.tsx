@@ -1,7 +1,9 @@
+import { LoadingText } from './LoadingText';
 import { useEffect, useRef, useState } from 'react';
 import { FolderLock, Link2, RefreshCw, Upload } from 'lucide-react';
 import { boxResult, type BoxResult } from '../../../src/connectors/box-flow';
 import { launchBox, takeBoxReturn } from '../access/boxReturn';
+import { SharingHistory, SharingSummary } from '../access/Sharing';
 import { ApiFailure, errorMessage, useApi, type State } from '../api';
 import { BoxFolders, type BoxEntry, type BoxListing } from './BoxFolders';
 import type { VaultRecord } from './RecordViewer';
@@ -10,20 +12,63 @@ import { Sheet } from './Sheet';
 type Status = Extract<BoxResult, { type: 'status' }>;
 type Candidate = Extract<BoxResult, { type: 'finish' }>;
 type Grant = State['consents'][number];
-const unavailable = () =>
-  new Error('Couldn’t confirm this Box account. Please check the connection again.');
+function BoxPermission({
+  grant,
+  busy,
+  allow,
+  cancel,
+}: {
+  grant: Grant;
+  busy: boolean;
+  allow: (item: Grant) => void;
+  cancel?: () => void;
+}) {
+  const [reviewed, review] = useState(grant);
+  if (reviewed.version !== grant.version || reviewed.approval !== grant.approval)
+    return (
+      <>
+        <p role="alert">Box access changed. Review the update to continue.</p>
+        <button className="secondary" disabled={busy} onClick={() => review(grant)}>
+          Review updated access
+        </button>
+        {cancel && (
+          <button className="text-btn" onClick={cancel}>
+            Cancel
+          </button>
+        )}
+      </>
+    );
+  return (
+    <>
+      <SharingSummary item={grant} boxScope />
+      <p>You pick the folders and files. Nothing goes to your clinician automatically.</p>
+      <SharingHistory item={grant} />
+      <button disabled={busy} className="primary" onClick={() => allow(reviewed)}>
+        Allow Box file access
+      </button>
+      {cancel && (
+        <button className="text-btn" disabled={busy} onClick={cancel}>
+          Cancel
+        </button>
+      )}
+    </>
+  );
+}
+const unavailable = () => new Error('Couldn’t confirm this Box account. Reconnect to try again.');
 type Props = {
   data: State;
   refresh: () => Promise<void>;
   open: (record: VaultRecord) => void;
   upload: (destination: NonNullable<BoxListing['selected']>) => void;
   pending: boolean;
+  returnToBrief?: () => void;
 };
-export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
+export function BoxAccess({ data, refresh, open, upload, pending, returnToBrief }: Props) {
   const api = useApi();
   const grant = data.consents.find((row) => row.purpose === 'box')!;
   const [visible, show] = useState(false);
   const [link, status] = useState<Status | null>();
+  const [retried, setRetried] = useState(false);
   const [candidate, confirm] = useState<Candidate>();
   const [view, list] = useState<BoxListing>();
   const [error, report] = useState('');
@@ -95,10 +140,22 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
   function present(sync = false) {
     show(true);
     ask(false);
+    setRetried(false);
     void run(async () => {
-      await check();
+      await Promise.all([check(), refresh()]);
       if (sync) await browse();
     });
+  }
+  const fromBrief = !!returnToBrief;
+  useEffect(() => {
+    if (fromBrief) present();
+  }, [fromBrief]);
+  function closePanel() {
+    show(false);
+    ask(false);
+    list(undefined);
+    confirm(undefined);
+    returnToBrief?.();
   }
   async function browse() {
     const original = latest.current;
@@ -120,11 +177,22 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
     if (next.invalidated) await refresh();
   }
   async function decide(item: Grant, granted: boolean) {
+    if (
+      granted &&
+      (latest.current.enabled ||
+        latest.current.approval !== item.approval ||
+        latest.current.version !== item.version ||
+        !latest.current.configured)
+    )
+      throw unavailable();
     const response = await api<Pick<State, 'consents'>>(
       'consents/box',
       { granted, version: item.version, approval: item.approval },
       'PUT',
-    );
+    ).catch(async (error: unknown) => {
+      if (error instanceof ApiFailure && error.status === 409) await refresh();
+      throw error;
+    });
     const recorded = response.consents.find((r) => r.purpose === 'box');
     if (
       !recorded ||
@@ -145,7 +213,7 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
       const result = boxResult.safeParse(await api('box/start', { terms: link.terms }));
       if (!result.success || result.data.type !== 'start') throw unavailable();
       await launchBox(result.data.ticket);
-      say('Finish in your browser and return to this device to check the account.');
+      say('Finish in your browser, then return to verify.');
     });
   }
   function complete(approved: boolean) {
@@ -160,9 +228,7 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
         if (!reply.success || reply.data.type !== (approved ? 'connect' : 'cancel'))
           throw unavailable();
         say(
-          approved
-            ? 'Account verified. Review permission before selecting a folder.'
-            : 'Connection cancelled.',
+          approved ? 'Account verified. Review access to choose folders.' : 'Connection cancelled.',
         );
       } finally {
         await check();
@@ -173,15 +239,14 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
   function stop() {
     void run(async () => {
       ask(false);
-      if (grant.enabled || grant.permission === 'review') await decide(grant, false);
+      if (grant.permission === 'allowed' || grant.permission === 'review')
+        await decide(grant, false);
       say('File sharing is off. Copies in Box remain there until you remove them.');
       if (link?.linked || link?.pendingDisconnect) {
         try {
           const result = boxResult.safeParse(await api('box/disconnect', {}));
           if (!result.success || result.data.type !== 'disconnect') throw unavailable();
-          say(
-            'Box was disconnected. Existing copies remain in Box. You can also remove the app in your Box account.',
-          );
+          say('Box was disconnected. Copies stay in Box. Remove app access in Box settings.');
         } finally {
           await check();
           await refresh();
@@ -222,13 +287,9 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
     });
   }
   const connected = link?.linked || grant.configured;
+  const reviewAccess = grant.configured && !grant.enabled && !link?.pendingDisconnect;
   return (
     <>
-      <p className="muted">
-        {grant.enabled
-          ? 'Select the reports you want to bring into your private space.'
-          : 'File sharing is off. You can still prepare a visit brief here.'}
-      </p>
       {grant.enabled && (
         <div className="action-pair">
           <button className="secondary" disabled={pending || busy} onClick={() => present(true)}>
@@ -248,24 +309,25 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
         </div>
       )}
       <button
-        className={grant.enabled ? 'text-btn' : 'secondary'}
+        className="open-record vault-access"
         disabled={pending || busy}
         onClick={() => present()}
       >
         <FolderLock size={17} />
-        {grant.enabled ? 'Manage Box access' : 'Review Box access'}
+        <span>{grant.enabled ? 'Manage Box access' : 'Review Box access'}</span>
+        <small aria-hidden="true">{grant.enabled ? 'On' : 'Off'}</small>
       </button>
       {visible && (
-        <Sheet
-          title="Your Box account"
-          onClose={() => {
-            show(false);
-            ask(false);
-            list(undefined);
-            confirm(undefined);
-          }}
-        >
+        <Sheet title="Your Box account" onClose={closePanel}>
           <div className="form-stack box-panel" aria-busy={busy}>
+            {fromBrief && (
+              <div className="access-note flow">
+                <p>Choosing a folder won’t send your brief.</p>
+                <button className="secondary" disabled={busy} onClick={closePanel}>
+                  Return to visit brief
+                </button>
+              </div>
+            )}
             {error && (
               <p className="error-note" role="alert">
                 {error}
@@ -274,19 +336,18 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
             {message && <p role="status">{message}</p>}
             {busy && (
               <p role="status">
-                {transferring
-                  ? 'Checking the file version, downloading and reading the report…'
-                  : 'Checking Box…'}
+                {transferring ? (
+                  <LoadingText>Reading the report</LoadingText>
+                ) : (
+                  <LoadingText>Checking Box</LoadingText>
+                )}
               </p>
             )}
             {candidate ? (
               <div className="flow">
                 <h3>Check the account you chose</h3>
                 <p>Box account {candidate.account}</p>
-                <p>
-                  Only continue if this is your own account. This connects the account to your
-                  private space. You’ll approve file access separately.
-                </p>
+                <p>Connect only your own account. Approve file access separately.</p>
                 <button disabled={busy} className="primary" onClick={() => complete(true)}>
                   Connect this account
                 </button>
@@ -332,51 +393,79 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
                   </button>
                 )}
                 <div className="flow">
-                  <h3>{connected ? 'Box access' : 'Before you connect'}</h3>
-                  {grant.configured && <strong>{grant.detail}</strong>}
-                  <p>
-                    Box requires <b>root_readwrite</b>. That can read and write across your Box
-                    account, including folders outside HerSpace.
-                  </p>
-                  <p>
-                    HerSpace checks folder names and ownership to find private Records and
-                    VisitBriefs folders under HerSpace. You choose the folders, the reports to
-                    import and the exact visit briefs to save. Files are never sent to a clinician
-                    automatically.
-                  </p>
-                  {(link || grant.configured) && (
-                    <>
-                      <p>
-                        {grant.configured
-                          ? grant.fields
-                          : 'Box receives your sign-in and permission request. No reports are transferred when you connect.'}
-                      </p>
-                      <p>{grant.configured ? grant.retention : link?.retention}</p>
-                      <p>{grant.configured ? grant.removal : link?.removal}</p>
-                    </>
-                  )}
-                  <p>
-                    Disconnecting stops new transfers. Remove originals and saved copies in Box.
-                    Your local records stay here.
-                  </p>
-                  {grant.configured && !grant.enabled && !link?.pendingDisconnect && (
-                    <button
-                      disabled={busy}
-                      className="primary"
-                      onClick={() =>
+                  {reviewAccess ? (
+                    <BoxPermission
+                      grant={grant}
+                      busy={busy}
+                      cancel={fromBrief ? undefined : closePanel}
+                      allow={(item) =>
                         void run(async () => {
-                          await decide(grant, true);
+                          await decide(item, true);
                           say('Sharing is on. Choose your private folders.');
                         })
                       }
-                    >
-                      Allow Box file access
-                    </button>
+                    />
+                  ) : grant.enabled ? (
+                    <details className="sharing-more">
+                      <summary>Box access and approval history</summary>
+                      <div className="form-stack">
+                        <SharingSummary item={grant} boxScope />
+                        <SharingHistory item={grant} />
+                      </div>
+                    </details>
+                  ) : (
+                    <>
+                      <h3>{connected ? 'Box access' : 'Before you connect'}</h3>
+                      {grant.configured && <strong>{grant.detail}</strong>}
+                      <p>
+                        Box requires <b>root_readwrite</b>. That can read and write across your Box
+                        account, including folders outside HerSpace.
+                      </p>
+                      <p>
+                        HerSpace checks folder names and owners for private Records and VisitBriefs
+                        folders. You choose each transfer. Nothing goes to a clinician
+                        automatically.
+                      </p>
+                      {(link || grant.configured) && (
+                        <>
+                          <p>
+                            {grant.configured
+                              ? grant.fields
+                              : 'Box receives your sign-in and access request. No reports move yet.'}
+                          </p>
+                          <p>{grant.configured ? grant.retention : link?.retention}</p>
+                          <p>{grant.configured ? grant.removal : link?.removal}</p>
+                        </>
+                      )}
+                      <p>
+                        Disconnecting stops transfers. Local records stay here. Remove Box copies in
+                        Box.
+                      </p>
+                    </>
                   )}
                   {link === null && !grant.configured && (
-                    <p>
-                      Box sign-in is unavailable right now. You can keep using your local Vault.
-                    </p>
+                    <>
+                      {!busy && (
+                        <p role="status">
+                          {retried
+                            ? 'Box is still unavailable.'
+                            : 'Box sign-in is unavailable right now.'}{' '}
+                          You can keep using your local Vault.
+                        </p>
+                      )}
+                      <button
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            await Promise.all([check(), refresh()]);
+                            setRetried(true);
+                          })
+                        }
+                      >
+                        Check Box access again
+                      </button>
+                    </>
                   )}
                   {link?.pendingDisconnect && (
                     <p role="alert">
@@ -402,7 +491,7 @@ export function BoxAccess({ data, refresh, open, upload, pending }: Props) {
                       Check Box availability
                     </button>
                   )}
-                  {(grant.enabled ||
+                  {(grant.permission === 'allowed' ||
                     link?.linked ||
                     link?.pendingDisconnect ||
                     grant.permission === 'review') &&

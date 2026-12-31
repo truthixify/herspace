@@ -14,9 +14,11 @@ import {
 import { createServer } from 'node:http';
 import { basename, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { sendError, serveWeb } from '../src/server/http.ts';
+import { sendError } from '../src/server/http.ts';
+import { serveDownload } from '../src/server/downloads.ts';
 import {
   artifacts,
+  approvedService,
   candidates,
   describe,
   digest,
@@ -80,7 +82,13 @@ export function testFlight(record, release, now = Date.now()) {
       expiry - verified <= 90 * 86400000,
     'Provide a current, tested TestFlight invitation for the signed IPA.',
   );
-  return { url: record.url, expiresAt: new Date(expiry).toISOString(), installVerified: true };
+  return {
+    url: record.url,
+    expiresAt: new Date(expiry).toISOString(),
+    installVerified: true,
+    verifiedAt: new Date(verified).toISOString(),
+    ipaSha256: record.ipaSha256,
+  };
 }
 
 export function continuity(previous, current) {
@@ -93,25 +101,35 @@ export function continuity(previous, current) {
     if (!old) continue;
     requireCheck(
       current[channel] &&
-        (channel !== 'android' || old.signerSha256 === current[channel].signerSha256),
+        (channel === 'android'
+          ? old.signerSha256 === current[channel].signerSha256
+          : old.team
+            ? old.team === current[channel].team
+            : old.signerSha256 === current[channel].signerSha256),
       'Restore the verified ' + channel + ' channel and check the signing identity.',
     );
     if (previous.build === current.build)
       requireCheck(
         previous.revision === current.revision &&
           previous.version === current.version &&
-          old.sha256 === current[channel].sha256,
+          old.sha256 === current[channel].sha256 &&
+          previous.webSha256 === current.webSha256 &&
+          previous.bundleSha256 === current.bundleSha256,
         'Increment the build before replacing a signed package.',
       );
   }
 }
 
-export async function verifyDownload(directory, manifest) {
+export async function verifyDownload(directory, manifest, policy) {
   const server = createServer(
     (req, res) =>
-      void serveWeb(join(root, 'www/dist'), req.url, res, req.method === 'HEAD', directory).catch(
-        (error) => sendError(res, error),
-      ),
+      void serveDownload(
+        directory,
+        req.url,
+        res,
+        req.method === 'HEAD',
+        manifest.rehearsal ? 'rehearsal' : policy,
+      ).catch((error) => sendError(res, error)),
   );
   server.listen(0, '127.0.0.1');
   try {
@@ -165,6 +183,62 @@ export async function verifyDownload(directory, manifest) {
   }
 }
 
+export async function publicFiles(output, manifest) {
+  const folder = join(output, 'public');
+  mkdirSync(folder, { mode: 0o700 });
+  const {
+    schemaVersion,
+    appId,
+    version,
+    build,
+    revision,
+    rehearsal,
+    webSha256,
+    bundleSha256,
+    origin,
+    linkOrigin,
+    android,
+    ios,
+    testFlight,
+  } = manifest;
+  const client = {
+    schemaVersion,
+    appId,
+    version,
+    build,
+    revision,
+    rehearsal,
+    webSha256,
+    bundleSha256,
+    origin,
+    linkOrigin,
+  };
+  if (testFlight && ios) {
+    const { team, sha256, signerSha256, signatureVerified } = ios;
+    client.ios = { team, sha256, signerSha256, signatureVerified };
+    const { url, expiresAt, installVerified, verifiedAt, ipaSha256 } = testFlight;
+    client.testFlight = { url, expiresAt, installVerified, verifiedAt, ipaSha256 };
+  }
+  if (android) {
+    const { bytes, sha256, signerSha256, minSdk, signatureVerified, installVerified } = android;
+    client.android = { bytes, sha256, signerSha256, minSdk, signatureVerified, installVerified };
+    copyFileSync(join(output, apk), join(folder, apk));
+  }
+  const file = join(folder, 'manifest.json');
+  saveJson(file, client);
+  const manifestSha256 = describe(file).sha256;
+  const policy = {
+    manifestSha256,
+    webSha256: manifest.webSha256,
+    origin: manifest.origin,
+    linkOrigin: manifest.linkOrigin,
+    appleTeam: ios?.team,
+    androidCertificates: manifest.android ? [manifest.android.signerSha256] : [],
+  };
+  await verifyDownload(folder, manifest, policy);
+  return manifestSha256;
+}
+
 async function packageMobile() {
   const hasAndroid = existsSync(join(candidates, 'android.json')),
     hasIOS = existsSync(join(candidates, 'ios.json'));
@@ -177,7 +251,10 @@ async function packageMobile() {
   const versions = join(artifacts, 'releases');
   mkdirSync(versions, { recursive: true, mode: 0o700 });
   const output = mkdtempSync(join(versions, release.version + '-' + release.build + '-'));
-  const manifest = { schemaVersion: 1, ...release, rehearsal };
+  const service = approvedService(
+    json(join(root, 'android/app/src/main/assets/capacitor.config.json')),
+  );
+  const manifest = { schemaVersion: 2, ...release, rehearsal, ...service };
   if (hasAndroid) {
     const ticket = copyCandidate(
       'android',
@@ -227,7 +304,8 @@ async function packageMobile() {
     continuity(json(join(latest, 'manifest.json')), manifest);
   }
   saveJson(join(output, 'manifest.json'), manifest);
-  await verifyDownload(output, manifest);
+  const publication = await publicFiles(output, manifest);
+  if (!rehearsal) console.log('Approved manifest SHA-256 for the access host: ' + publication);
   console.log(
     'Verified local GET and HEAD, public manifest, private store packages and download bytes.',
   );

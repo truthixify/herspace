@@ -6,7 +6,7 @@ import { guidance, strongerGuidance, type Guidance } from '../../../src/domain/s
 import { useApi, type State, type Safety } from '../api';
 import { readSetting, saveSetting } from '../storage';
 
-type Notice = { local?: Guidance; read?: string };
+type Notice = { local?: Guidance; read?: string; revision?: number };
 const key = (scope: string) => 'herspace-notice-' + scope;
 
 function restore(scope: string): Notice {
@@ -64,14 +64,18 @@ export function useSafetyNotice(data: State | undefined, refresh: () => Promise<
 
   function warn(safety: Safety) {
     if (!scope || safety.level !== 'urgent') return;
-    generation.current++;
+    const revision = ++generation.current;
     const next = safety.guidance ?? 'general';
     flushSync(() =>
       setNotices((previous) => {
         const current = previous[scope] ?? notice;
         return {
           ...previous,
-          [scope]: { ...current, local: strongerGuidance(current.local ?? 'general', next) },
+          [scope]: {
+            ...current,
+            revision,
+            local: strongerGuidance(current.local ?? 'general', next),
+          },
         };
       }),
     );
@@ -101,5 +105,6 @@ export function useSafetyNotice(data: State | undefined, refresh: () => Promise<
   }
   const status =
     error || (unavailable ? 'This device couldn’t store the alert. Keep this screen open.' : '');
-  return { message, acknowledge, warn, saving, status };
+  const revision = (notice.revision ?? 0) + ':' + (unread?.id ?? '');
+  return { message, revision, acknowledge, warn, saving, status };
 }

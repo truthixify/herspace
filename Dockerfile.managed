@@ -13,6 +13,7 @@ COPY --from=dependencies /opt/herspace/node_modules ./node_modules
 COPY --from=dependencies /opt/herspace/package.json ./
 COPY --chmod=0644 dist/release/access/server.js ./dist/release/access/
 COPY --chmod=0644 scripts/managed-host.mjs ./scripts/
+COPY --chmod=0644 scripts/managed-budget.mjs ./scripts/
 RUN chmod -R a+rX scripts dist && test -r scripts/managed-host.mjs
 EXPOSE 8080
 USER node

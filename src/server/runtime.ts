@@ -20,6 +20,7 @@ export interface Options {
   internal?: (
     req: import('node:http').IncomingMessage,
     res: import('node:http').ServerResponse,
+    consent: ConsentLedger,
   ) => Promise<void>;
   removalLedger?: import('../access/removals.js').RemovalLedger;
   db: DatabaseSync;

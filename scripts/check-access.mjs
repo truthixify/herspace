@@ -191,7 +191,7 @@ export async function checkAccess(browser, directory) {
         assert.equal(saved.records.length, 0);
         assert.equal(saved.pregnancy, null);
         assert.equal(saved.cycle, null);
-        await click('Friend');
+        await click('Homegirl');
         assert.equal(await page.getByText('Hold to talk or tap to record').count(), 0);
         await click('Vault');
         assert.equal(await page.locator('[aria-label="Preview profile"]').count(), 0);
@@ -264,13 +264,11 @@ export async function checkAccess(browser, directory) {
         await page.route('**/api/session', (r) => r.abort('internetdisconnected'), { times: 1 });
         await page.reload();
         await page.getByText('Can’t reach HerSpace').waitFor();
-        await click('Get urgent help');
-        await page.getByText('Please get urgent help now').waitFor();
-        await click('Close');
+        assert.equal(await client.button('Get urgent help').count(), 0);
         await click('Try again');
         await client.button('Start privately').waitFor();
         assert.equal(await page.locator('.cycle-ring,.guided').count(), 0);
-        console.log('Passed capacity, connection failure and access to urgent help');
+        console.log('Passed capacity, connection failure and tab-only Help');
       } finally {
         await client.close();
       }

@@ -2,14 +2,22 @@ import { careEnd, preference } from '../storage/inbox.js';
 import { openNotice } from '../storage/notices.js';
 import { outsideQuiet } from './wall-time.js';
 import { randomUUID } from 'node:crypto';
-import { reconcileOccurrences, registerPending } from '../storage/occurrences.js';
+import {
+  actionableUntil,
+  dueRegistrations,
+  reconcileOccurrences,
+  registerPending,
+} from '../storage/occurrences.js';
+import { fingerprint } from '../storage/preparation.js';
+import { sourceMatches, trackingFor } from '../storage/episodes.js';
+import { localTime } from './dates.js';
 import { visitPrefix, liveVisit } from '../storage/appointments.js';
 import { deviceCapacity, pendingReminders } from './reminder-plan.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { transaction } from '../storage/db.js';
-import { schemas, type Store, type Profile } from '../storage/repositories.js';
-import { candidates } from './scheduler.js';
+import { schemas, type Store, type Profile, type Reminder } from '../storage/repositories.js';
+import { candidates, dueCandidates, isQuiet } from './scheduler.js';
 import type { EventBus } from './events.js';
 import type { FutureReminder, ReminderSchedule } from './reminder-plan.js';
 
@@ -101,8 +109,11 @@ export function scheduleFor(
       byId.delete(entry.id);
     }
     const timer = careEnd(db, profile.id);
+    const tracking = timer && trackingFor(store, profile, localTime(now, profile.timezone).date);
     if (
       timer &&
+      tracking?.remindersEnabled &&
+      sourceMatches(store, profile.id, timer.id, tracking, true) &&
       timer.dueAt > generatedAt &&
       timer.dueAt <= through &&
       outsideQuiet(profile, timer.dueAt) === timer.dueAt &&
@@ -146,7 +157,7 @@ export function scheduleFor(
     if (changed) {
       reconcileOccurrences(db, profile.id, snapshot);
       db.prepare(
-        'INSERT INTO schedule_versions VALUES(?,?) ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision',
+        'INSERT INTO schedule_versions(profile_id,revision) VALUES(?,?) ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision',
       ).run(profile.id, revision);
       db.prepare(
         'INSERT INTO schedule_snapshots VALUES(?,?) ON CONFLICT(profile_id) DO UPDATE SET snapshot_json=excluded.snapshot_json',
@@ -172,6 +183,51 @@ export function devicePlan(plan: ReminderSchedule, device?: string): ReminderSch
       .map(({ device: _, ...item }) => item),
     cancelledIds: plan.cancelledIds.filter((id) => !id.includes(':timer:')),
   };
+}
+
+export function finishingDeliveries(
+  store: Store,
+  profile: Profile,
+  device: string,
+  now: Date,
+  active: Reminder[],
+): NonNullable<ReminderSchedule['inFlight']> {
+  const db = store.profiles.connection();
+  const { date, time } = localTime(now, profile.timezone);
+  if (isQuiet(profile, time)) return [];
+  const rows = dueRegistrations(db, profile.id, device, now);
+  if (!rows.length) return [];
+  const tracking = trackingFor(store, profile, date);
+  if (!tracking.remindersEnabled || openNotice(db, profile.id)) return [];
+  const current = new Map<string, { kind: FutureReminder['kind']; expiresAt: string }>();
+  const remember = (
+    r: { id: string; kind: FutureReminder['kind']; due_at: string },
+    expires: number,
+  ) => {
+    if (expires > now.getTime())
+      current.set(fingerprint(profile.id, r.id) + '|' + r.due_at, {
+        kind: r.kind,
+        expiresAt: new Date(expires).toISOString(),
+      });
+  };
+  // The phone can reach the due instant before the service's next dispatch.
+  for (const entry of dueCandidates(now, store, profile, tracking))
+    remember(entry.reminder, entry.expires);
+  for (const r of active) remember(r, actionableUntil(db, profile.id, r.id, r.due_at));
+  const timer = careEnd(db, profile.id);
+  if (timer && timer.device === device && timer.dueAt <= now.toISOString()) {
+    const care = preference(db, profile.id, 'care');
+    if (
+      care.enabled &&
+      care.changed <= Date.parse(timer.dueAt) &&
+      sourceMatches(store, profile.id, timer.id, tracking, true)
+    )
+      remember({ id: timer.key, kind: 'care_timer', due_at: timer.dueAt }, timer.expires);
+  }
+  return rows.flatMap((row) => {
+    const matched = current.get(String(row.occurrence) + '|' + String(row.due_at));
+    return matched ? [{ marker: String(row.marker), ...matched }] : [];
+  });
 }
 export function recordDevicePlan(
   db: DatabaseSync,

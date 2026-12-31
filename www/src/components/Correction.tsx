@@ -1,6 +1,15 @@
+import { LoadingText } from './LoadingText';
+import { pregnancyContext, pregnancyLabels } from '../../../src/domain/tracking';
+import { PregnancyContextField } from './PregnancyContextField';
 import { periodSafety } from '../../../src/domain/period';
 import { localTime } from '../../../src/domain/dates';
-import { fieldName, observationText, checkAnswers } from '../../../src/domain/check-in';
+import {
+  fieldName,
+  observationText,
+  checkAnswers,
+  safetyFloor,
+  type DeviceScreen,
+} from '../../../src/domain/check-in';
 import { DeclinedAnswers, declinedFields } from './DeclinedAnswers';
 import { useState, useRef, useLayoutEffect, type FormEvent } from 'react';
 import type { HistoryItem } from '../../../src/server/history';
@@ -14,7 +23,7 @@ import {
   type Safety,
   type State,
 } from '../api';
-import { receiptSchema } from '../logReceipt';
+import { receiptSchema, confirmsMinimum } from '../logReceipt';
 import { validateSpace } from '../access/session';
 import { entryLabels } from '../access/Removal';
 
@@ -46,6 +55,7 @@ export function EntryFacts({ item }: { item: HistoryItem }) {
       ['Pain', v.pain_level === null ? null : v.pain_level + '/10'],
       ['Sleep', v.sleep_hours === null ? null : v.sleep_hours + ' h'],
       ['Hydration', v.hydration_glasses === null ? null : v.hydration_glasses + ' glasses'],
+      ['Pregnancy context', v.pregnancy_context ? pregnancyLabels[v.pregnancy_context] : null],
       ['Symptoms', v.symptoms_json.map((s) => s.replaceAll('_', ' ')).join(', ')],
       ['Movements', v.fetal_kicks],
       ['Cravings', v.cravings],
@@ -216,6 +226,9 @@ function Fields({ item, date }: { item: HistoryItem; date: string }) {
                 />
               </label>
             </div>
+            {(!item.episodeId || v.pregnancy_context) && (
+              <PregnancyContextField value={v.pregnancy_context} />
+            )}
             <label>
               Symptoms, separated by commas
               <textarea
@@ -357,7 +370,7 @@ export function Correction({
   const [error, report] = useState('');
   const [busy, setBusy] = useState(false);
   const [conflict, set] = useState<HistoryItem>();
-  const [review, show] = useState<ReturnType<typeof fields>>();
+  const [review, show] = useState<{ edits: DraftChanges; screen: DeviceScreen }>();
   const form = useRef<HTMLFormElement>(null);
   const base = useRef<DraftChanges>({});
   const initial = useRef(data);
@@ -375,33 +388,38 @@ export function Correction({
   useLayoutEffect(() => {
     form.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
   }, [conflict, review, warning, error]);
+  function assessCorrection(patch: DraftChanges) {
+    const safety =
+      item.kind === 'period'
+        ? periodSafety(
+            String(patch.flow_intensity),
+            String(patch.notes ?? ''),
+            data.currentOrRecentPregnancy,
+          )
+        : evaluateClinicalSafety({
+            mode: data.profile.mode,
+            currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
+            pregnancyContext: pregnancyContext.safeParse(patch.pregnancy_context).data,
+            symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
+            painLevel:
+              [patch.pain_level, patch.pain_before, patch.pain_after]
+                .filter((p): p is number => typeof p === 'number')
+                .sort((a, b) => b - a)[0] ?? null,
+            text: observationText({
+              free_text: String(patch.free_text ?? patch.notes ?? ''),
+              cravings: String(patch.cravings ?? ''),
+            }),
+          });
+    warn(safety);
+    return safety;
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || pending.current || conflict) return;
     report('');
     if (!review) {
       const patch = fields(e.currentTarget);
-      const safety =
-        item.kind === 'period'
-          ? periodSafety(
-              String(patch.flow_intensity),
-              String(patch.notes ?? ''),
-              data.currentOrRecentPregnancy,
-            )
-          : evaluateClinicalSafety({
-              mode: data.profile.mode,
-              currentOrRecentPregnancy: data.currentOrRecentPregnancy || !!item.episodeId,
-              symptoms: Array.isArray(patch.symptoms) ? patch.symptoms : [],
-              painLevel:
-                [patch.pain_level, patch.pain_before, patch.pain_after]
-                  .filter((p): p is number => typeof p === 'number')
-                  .sort((a, b) => b - a)[0] ?? null,
-              text: observationText({
-                free_text: String(patch.free_text ?? patch.notes ?? ''),
-                cravings: String(patch.cravings ?? ''),
-              }),
-            });
-      warn(safety);
+      const safety = assessCorrection(patch);
       if ('free_text' in patch) {
         const invalid = checkAnswers({
           ...patch,
@@ -421,10 +439,21 @@ export function Correction({
         report('There are no changes to save.');
         return;
       }
-      show(changes);
+      show({
+        edits: changes,
+        screen: safetyFloor(safety, data.currentOrRecentPregnancy || !!item.episodeId),
+      });
       return;
     }
-    const changes = JSON.stringify(review);
+    const datesOnly = Object.keys(review.edits).every((key) =>
+      ['start_date', 'end_date', 'log_date'].includes(key),
+    );
+    // For a date-only merge the service already has the reviewed observations.
+    const body =
+      datesOnly && !review.screen.currentOrRecentPregnancy
+        ? review.edits
+        : { ...review.edits, ...review.screen };
+    const changes = JSON.stringify(body);
     if (operation.current?.changes !== changes)
       operation.current = { changes, id: crypto.randomUUID() };
     const key = operation.current.id;
@@ -437,11 +466,18 @@ export function Correction({
         state,
         safety,
         receipt,
+        memoryStatus,
       } = await confirmCorrection(
         (signal) =>
-          api<{ item: HistoryItem; state: State; safety?: Safety; receipt: unknown }>(
+          api<{
+            item: HistoryItem;
+            state: State;
+            safety?: Safety | null;
+            receipt: unknown;
+            memoryStatus: string;
+          }>(
             url,
-            review,
+            body,
             'PATCH',
             {
               'If-Match': '"' + item.revision + '"',
@@ -456,6 +492,9 @@ export function Correction({
       const proof = receiptSchema.safeParse(receipt);
       if (
         !proof.success ||
+        ((!proof.data.replayed || safety != null) && !confirmsMinimum(review.screen, safety)) ||
+        ((review.screen.minimumLevel === 'urgent' || safety?.level === 'urgent') &&
+          memoryStatus !== 'off') ||
         proof.data.clientEventId !== key ||
         proof.data.entryId !== item.id ||
         proof.data.revision !== item.revision + 1 ||
@@ -466,7 +505,7 @@ export function Correction({
         next.origin !== item.origin ||
         next.occurredAt !== item.occurredAt ||
         next.timeZone !== item.timeZone ||
-        next.localDate !== (review.start_date ?? review.log_date ?? item.localDate)
+        next.localDate !== (review.edits.start_date ?? review.edits.log_date ?? item.localDate)
       )
         throw new Error('Couldn’t confirm the new version. Check History before saving again.');
       if (!__HERSPACE_DEV__) validateSpace(state, true);
@@ -494,7 +533,20 @@ export function Correction({
     }
   }
   return (
-    <form className="form-stack" ref={form} onSubmit={submit} autoComplete="off">
+    <form
+      className="form-stack"
+      ref={form}
+      onSubmit={submit}
+      autoComplete="off"
+      onInvalidCapture={(e) => assessCorrection(fields(e.currentTarget))}
+      onChange={(e) => {
+        if (
+          e.target instanceof HTMLSelectElement &&
+          ['flow_intensity', 'pregnancy_context'].includes(e.target.name)
+        )
+          assessCorrection(fields(e.currentTarget));
+      }}
+    >
       {error && (
         <p className="access-error" role="alert">
           {error}
@@ -513,13 +565,17 @@ export function Correction({
             before saving. You can also use the saved version and reopen your draft until you close
             History.
           </p>
-          <button type="button" className="primary" onClick={() => latest(conflict, review!, true)}>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => latest(conflict, review!.edits, true)}
+          >
             Review my edits on this version
           </button>
           <button
             type="button"
             className="secondary"
-            onClick={() => latest(conflict, review!, false)}
+            onClick={() => latest(conflict, review!.edits, false)}
           >
             Use saved version
           </button>
@@ -558,7 +614,13 @@ export function Correction({
       </fieldset>
       {!conflict && (
         <button className="primary" disabled={busy}>
-          {busy ? 'Confirming your correction…' : review ? 'Save correction' : 'Review changes'}
+          {busy ? (
+            <LoadingText>Confirming your correction</LoadingText>
+          ) : review ? (
+            'Save correction'
+          ) : (
+            'Review changes'
+          )}
         </button>
       )}
       <button className="text-btn" type="button" disabled={busy} onClick={cancel}>

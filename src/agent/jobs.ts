@@ -10,7 +10,7 @@ import type { ConsentLedger } from '../domain/consent.js';
 import type { Store, Profile } from '../storage/repositories.js';
 import { bindMemory } from '../storage/memory.js';
 import { transaction } from '../storage/db.js';
-import { logMemory, outcomeMemory, memoryTopics } from './memory.js';
+import { logMemory, outcomeMemory, outcomeSummary, memoryTopics } from './memory.js';
 
 export type JobContext = {
   queueMemory?: () => void;
@@ -50,7 +50,7 @@ export function enqueueMemory(
     WHERE profile_id=? AND source_id=? AND removed_at IS NULL`,
   ).run(grant, extra, randomUUID(), randomUUID(), scope.now.toISOString(), profile.id, sourceId);
 }
-function jobFor(scope: JobContext, sourceId: string) {
+function jobFor(scope: Pick<JobContext, 'db' | 'profile'>, sourceId: string) {
   const row = scope.db
     .prepare(
       `SELECT * FROM provider_jobs WHERE profile_id=? AND source_id=? AND destination='memory' ORDER BY revision DESC LIMIT 1`,
@@ -58,6 +58,31 @@ function jobFor(scope: JobContext, sourceId: string) {
     .get(scope.profile.id, sourceId);
   return row ? jobRecord.parse(row) : null;
 }
+
+export async function recallConfirmedOutcome(
+  scope: Omit<JobContext, 'now'>,
+  id: string,
+  revision: number,
+  date: string,
+) {
+  const { db, profile, store, consent, memory } = scope;
+  const job = jobFor(scope, id);
+  const session = store.sessions.get(id);
+  if (
+    !session?.completed_at ||
+    session.profile_id !== profile.id ||
+    job?.status !== 'complete' ||
+    job.revision !== revision ||
+    job.document_grant_id !== null ||
+    job.grant_id !== consent.grant('memory') ||
+    !consent.canRecall(id, false, revision)
+  )
+    return null;
+  const copy = bindMemory(db, job, outcomeSummary(session, date), memory.routing, 'existing');
+  const result = await memory.recallOutcome(copy.outgoing, copy.accepted);
+  return result?.id === id ? result : null;
+}
+
 function source(scope: JobContext, job: Job): Memory | null {
   const { store, profile, db, consent } = scope;
   const preview = globalThis.__HERSPACE_DEV__ && scope.memory.preview;
@@ -101,15 +126,9 @@ function source(scope: JobContext, job: Job): Memory | null {
   if (row.kind === 'care') {
     const value = store.sessions.get(id);
     if (value?.profile_id !== profile.id || !value.completed_at) return null;
-    const outcome = outcomeMemory(preview ? value : { ...value, notes: memoryTopics(value.notes) });
+    if (!preview) return outcomeSummary(value, String(row.local_date));
+    const outcome = outcomeMemory(value);
     outcome.metadata.recordedDate = String(row.local_date);
-    if (!preview && value.helped !== null)
-      outcome.text +=
-        value.helped === 1
-          ? ' Reported helpful.'
-          : value.helped === -1
-            ? ' Reported unhelpful.'
-            : ' Unsure whether it helped.';
     outcome.text = outcome.text.replace(/\s+/g, ' ').trim();
     return outcome;
   }
@@ -244,7 +263,21 @@ export async function processMemory(scope: JobContext, sourceId: string) {
     const copy = bindMemory(db, job, current, memory.routing);
     accepted = copy.accepted;
     const deliver = async () => {
-      if (!uncertain && !accepted && (!copy.sent || job.status === 'retry')) {
+      const reconcile =
+        job.status === 'uncertain' &&
+        attempts === 3 &&
+        copy.sent &&
+        !accepted &&
+        !current.document &&
+        (current.kind === 'symptom_episode' || current.kind === 'relief_outcome');
+      if (reconcile) {
+        // A missing acknowledgement alone never authorizes another write. Match the exact
+        // destination and revision again after the delayed reads, before reusing its ID.
+        verify();
+        if (await memory.hasRevision(copy.outgoing, { accepted })) return true;
+        verify();
+      }
+      if (reconcile || (!uncertain && !accepted && (!copy.sent || job.status === 'retry'))) {
         await memory.upsertMemory(copy.outgoing, () => {
           verify();
           copy.mark('sent_at', time());
@@ -260,7 +293,7 @@ export async function processMemory(scope: JobContext, sourceId: string) {
         });
       }
       verify();
-      return memory.hasRevision(copy.outgoing);
+      return memory.hasRevision(copy.outgoing, { accepted });
     };
     const found = await consent.whileCurrent(verify, () =>
       current.document ? consent.withDocument('document-memory', deliver) : deliver(),

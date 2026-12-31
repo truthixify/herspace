@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { PendingEntries } from '../native/PendingEntries';
 import { useState, type FormEvent, useEffect } from 'react';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
@@ -225,7 +226,9 @@ export function EntryList({ reload, done }: { reload: () => Promise<void>; done:
           </button>
         </>
       ) : !page ? (
-        <p role="status">Checking history…</p>
+        <p role="status">
+          <LoadingText>Checking history</LoadingText>
+        </p>
       ) : !page.items.length ? (
         <p>No entries here.</p>
       ) : (
@@ -338,7 +341,8 @@ export function Removal({
           </details>
           <p>
             Box files and downloads remain yours to remove. Other providers follow their retention
-            terms.
+            terms. If a memory copy remains, the service stays locked for cleanup. You can authorize
+            that separately with your receipt.
           </p>
         </>
       ) : (

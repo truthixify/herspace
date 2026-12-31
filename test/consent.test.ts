@@ -212,7 +212,7 @@ async function services(fetchImpl: typeof fetch, mode: 'live' | 'preview' = 'liv
     HERSPACE_SURFACE: 'personal',
   });
   const runtime = createRuntime({ db, config, fetchImpl, gate, clock: () => new Date(now) });
-  return { ...(await runtime.forProfile('owner')), gate };
+  return { ...(await runtime.forProfile('owner')), gate, config };
 }
 
 it.each(['memory', 'model', 'voice', 'box', 'audit'] as const)(
@@ -419,4 +419,159 @@ it('distinguishes an explicit decline from a failed request and a withdrawal fro
     latestJob: null,
   });
   expect(consent.inspectOperation(request.id)).toBeNull();
+});
+
+const transfers = [
+  ['box', 'box', 'folders/0', null],
+  ['voice', 'deepgram', 'listen', null],
+  ['model', 'llm', 'chat/completions', null],
+  ['memory', 'pinecone', 'documents/search', null],
+  ['document-memory', 'pinecone', 'documents/upsert', 'memory'],
+  ['document-model', 'llm', 'chat/completions', 'model'],
+  ['audit', 'workos', 'audit_logs/events', null],
+] as const;
+
+it.each(transfers)(
+  'pins %s permission at dispatch and through the final response byte, including outside the original request',
+  async (purpose, provider, path, parent) => {
+    const blocked = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    const transport = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              async pull(controller) {
+                reading.resolve();
+                await blocked.promise;
+                controller.enqueue(Uint8Array.of(57));
+                controller.close();
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        ),
+    );
+    const { consent, config, db, gate } = await services(transport);
+    gate.verifyConnector = async () => () => {};
+    const gateway = new SpritesConnectorClient(config, db, transport, consent, gate);
+    const request = async (beforeSend?: () => void) => {
+      const send = () => gateway.request({ provider, path, method: 'POST', beforeSend });
+      return purpose === 'document-model' || purpose === 'document-memory'
+        ? consent.withDocument(purpose, send)
+        : send();
+    };
+    const allow = () => {
+      if (parent) consent.decide(parent, true, 1);
+      consent.decide(purpose, true, 1);
+    };
+    const stop = () => consent.decide(parent ?? purpose, false, 1);
+    if (parent) expect(() => consent.decide(purpose, true, 1)).toThrow(/related use/);
+    await expect(request()).rejects.toThrow();
+    allow();
+    expect(
+      consent
+        .list()
+        .filter((c) => c.enabled)
+        .map((c) => c.purpose),
+    ).toEqual(parent ? [parent, purpose] : [purpose]);
+    await expect(
+      request(() => {
+        stop();
+        allow();
+      }),
+    ).rejects.toThrow(/Sharing changed/);
+    expect(transport).not.toHaveBeenCalled();
+    const reply = await consent.run(() => request());
+    const pending = reply.text();
+    await reading.promise;
+    stop();
+    expect(consent.allows(purpose)).toBe(false);
+    allow();
+    blocked.resolve();
+    await expect(pending).rejects.toThrow(/Sharing changed/);
+    expect(transport).toHaveBeenCalledTimes(1);
+    const history = consent.history(purpose);
+    expect(history.grants).toHaveLength(3);
+    expect(history.grants[1]).toMatchObject({
+      requests: 1,
+      lastRequest: now,
+      withdrawnAt: now,
+      terms: { retention: 'Fixture only', removal: 'Fixture cleanup' },
+    });
+    expect(history.grants[0]?.requests).toBe(0);
+    expect(JSON.stringify(history)).not.toMatch(
+      /example|env1|destination|account_digest|commitment|approval|provider_id/,
+    );
+    if (parent) {
+      expect(consent.history(parent).grants.every((c) => c.requests === 0)).toBe(true);
+      consent.decide(purpose, false, 1);
+      expect(consent.allows(parent)).toBe(true);
+      expect(consent.allows(purpose)).toBe(false);
+    }
+  },
+);
+
+it('keeps the original source guard and device check attached to a detached document response', async () => {
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response('isolated'));
+  const { consent, config, db, gate } = await services(transport);
+  const gateway = new SpritesConnectorClient(config, db, transport, consent, gate);
+  consent.decide('model', true, 1);
+  consent.decide('document-model', true, 1);
+  let active = true,
+    original = true;
+  const fetchReply = () =>
+    consent.run(
+      () =>
+        consent.whileCurrent(
+          () => {
+            if (!original) throw new Error('Revision retired');
+          },
+          () =>
+            consent.withDocument('document-model', () =>
+              gateway.request({ provider: 'llm', path: 'messages', method: 'POST' }),
+            ),
+        ),
+      () => {
+        if (!active) throw new Error('Device disconnected');
+      },
+    );
+  const changed = await fetchReply();
+  original = false;
+  await expect(changed.text()).rejects.toThrow(/Revision retired/);
+  original = true;
+  const revoked = await fetchReply();
+  active = false;
+  await expect(revoked.text()).rejects.toThrow(/Device disconnected/);
+  active = true;
+  const withdrawn = await fetchReply();
+  consent.decide('document-model', false, 1);
+  expect(consent.allows('model')).toBe(true);
+  await expect(withdrawn.text()).rejects.toThrow(/Sharing changed/);
+});
+
+it('rejects an approval replay and a changed organization or terms without overwriting previous copy instructions', async () => {
+  const { config, consent, gate } = await services(vi.fn<typeof fetch>());
+  const audit = gate.providers!.workos!;
+  audit.commitment = 'isolated-route';
+  const current = () => consent.list().find((c) => c.purpose === 'audit')!;
+  const approve = (approval: string | undefined) => consent.decide('audit', true, 1, approval);
+  const first = current().approval;
+  approve(first);
+  consent.decide('audit', false, 1);
+  expect(() => approve(first)).toThrow(/disclosure changed/);
+  approve(current().approval);
+  const old = current().approval;
+  config.HERSPACE_WORKOS_ORG_ID = 'org_different';
+  expect(current()).toMatchObject({ enabled: false, reviewRequired: true });
+  expect(() => approve(old)).toThrow(/disclosure changed/);
+  approve(current().approval);
+  const original = current().approval;
+  audit.removal = 'Revised removal process';
+  expect(current()).toMatchObject({ enabled: false, reviewRequired: true });
+  expect(() => approve(original)).toThrow(/disclosure changed/);
+  expect(consent.history('audit').grants.every((g) => g.terms?.removal === 'Fixture cleanup')).toBe(
+    true,
+  );
+  expect(JSON.stringify(consent.history('audit'))).not.toMatch(/org_different|isolated-route/);
 });

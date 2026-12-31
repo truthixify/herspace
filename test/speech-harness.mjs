@@ -31,9 +31,9 @@ export function holdControl(a, partner) {
   return { proceed, wait };
 }
 
-export async function speechService(t) {
-  const s = await privateServices(t);
-  const a = await s.account();
+export async function speechService(t, context) {
+  const s = context?.s ?? (await privateServices(t));
+  const a = context?.a ?? (await s.account());
   assert.equal(
     (
       await a.web.captured(
@@ -45,6 +45,7 @@ export async function speechService(t) {
     ).status,
     200,
   );
+  await context?.afterSetup?.();
   const voice = await speechOwner(t, { s, a });
   const db = new DatabaseSync(a.service.env.HERSPACE_DB_PATH, { readOnly: true });
   t.after(() => db.close());

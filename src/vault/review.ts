@@ -1,4 +1,5 @@
 import { documentInfo } from './original.js';
+import { reportValueProblem } from './documents.js';
 import { forMemory, locateValues, reviewPermissions } from './evidence.js';
 import { sourceInfo } from './import.js';
 import { sampleRecordPdf } from './pdf.js';
@@ -212,6 +213,10 @@ export function reviewEvidence(
   input.decisions.sort((a, b) => a.index - b.index);
   for (const choice of input.decisions) {
     const reading = evidence[choice.index];
+    if (choice.action === 'amend') {
+      const issue = reportValueProblem(choice.result.value);
+      if (issue) throw new HTTPError(422, issue);
+    }
     if (
       choice.action === 'confirm' &&
       (!reading || reading.basis === 'uncertain' || reading.clipped)

@@ -1,3 +1,4 @@
+import { LoadingText } from './LoadingText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -246,7 +247,7 @@ export function Inbox({ data, refresh, route, close, target }: Props) {
           </section>
         )}
         <div role="status" className="inbox-status">
-          {message || (loading && !feed ? 'Checking for updates…' : '')}
+          {message || (loading && !feed ? <LoadingText>Checking for updates</LoadingText> : '')}
         </div>
         {error && (
           <p role="alert" className="error-note">
@@ -260,58 +261,60 @@ export function Inbox({ data, refresh, route, close, target }: Props) {
             <p>New updates will appear here.</p>
           </div>
         )}
-        {feed?.items.map((item) => (
-          <article
-            key={item.id + ':' + item.revision}
-            className="inbox-entry"
-            aria-label={item.title}
-          >
-            <small>
-              {item.openedAt ? 'Opened' : 'New'} ·{' '}
-              <time dateTime={item.dueAt}>{readableTime(item.dueAt)}</time>
-            </small>
-            <h3>{item.title}</h3>
-            <div className="inbox-actions">
-              <button
-                className="text-btn"
-                disabled={busy || loading}
-                onClick={() => act(item, 'open')}
-              >
-                {item.actionLabel}
-                <ArrowUpRight size={16} />
-              </button>
-              {item.actions.includes('snooze') && (
+        {feed?.items
+          .filter((item) => item.category !== 'period' || data.cycleEnabled)
+          .map((item) => (
+            <article
+              key={item.id + ':' + item.revision}
+              className="inbox-entry"
+              aria-label={item.title}
+            >
+              <small>
+                {item.openedAt ? 'Opened' : 'New'} ·{' '}
+                <time dateTime={item.dueAt}>{readableTime(item.dueAt)}</time>
+              </small>
+              <h3>{item.title}</h3>
+              <div className="inbox-actions">
                 <button
                   className="text-btn"
                   disabled={busy || loading}
-                  onClick={() => act(item, 'snooze')}
+                  onClick={() => act(item, 'open')}
                 >
-                  <Clock3 size={16} />
-                  Snooze 15 min
+                  {item.actionLabel}
+                  <ArrowUpRight size={16} />
                 </button>
-              )}
-              {item.actions.includes('acknowledge') && (
-                <button
-                  className="text-btn"
-                  disabled={busy || loading}
-                  onClick={() => act(item, 'acknowledge')}
-                >
-                  <Check size={16} />
-                  Got it
-                </button>
-              )}
-              {item.actions.includes('dismiss') && (
-                <button
-                  className="text-btn"
-                  disabled={busy || loading}
-                  onClick={() => act(item, 'dismiss')}
-                >
-                  Dismiss
-                </button>
-              )}
-            </div>
-          </article>
-        ))}
+                {item.actions.includes('snooze') && (
+                  <button
+                    className="text-btn"
+                    disabled={busy || loading}
+                    onClick={() => act(item, 'snooze')}
+                  >
+                    <Clock3 size={16} />
+                    Snooze 15 min
+                  </button>
+                )}
+                {item.actions.includes('acknowledge') && (
+                  <button
+                    className="text-btn"
+                    disabled={busy || loading}
+                    onClick={() => act(item, 'acknowledge')}
+                  >
+                    <Check size={16} />
+                    Got it
+                  </button>
+                )}
+                {item.actions.includes('dismiss') && (
+                  <button
+                    className="text-btn"
+                    disabled={busy || loading}
+                    onClick={() => act(item, 'dismiss')}
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
         {feed?.after && (
           <button className="secondary" disabled={busy || loading} onClick={() => void more()}>
             Show earlier updates

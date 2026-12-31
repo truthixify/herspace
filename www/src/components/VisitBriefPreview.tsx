@@ -1,7 +1,9 @@
+import { LoadingText } from './LoadingText';
 import { useState } from 'react';
 import type { appointmentBrief, Selection } from '../../../src/vault/appointment-brief';
 import { interruptedRequest, errorMessage, useApi } from '../api';
-import { BriefText, type Brief } from './RecordViewer';
+import { BriefText } from './BriefText';
+import type { Brief } from './RecordViewer';
 
 type Preview = Extract<Awaited<ReturnType<typeof appointmentBrief>>, { preview: true }>;
 export type PendingPreview = { copy: Preview; selection: Selection };
@@ -19,12 +21,14 @@ export function VisitBriefPreview({
   lock: (state: boolean) => void;
 }) {
   const { copy, selection } = preview;
+  const omitted = selection.omissions.count;
   const api = useApi();
   const [ready, setReady] = useState(false);
   const [error, report] = useState('');
   const [saving, save] = useState(false);
 
   const [zoom, enlarge] = useState(false);
+  const [showPage, display] = useState(false);
   async function keep() {
     if (!ready || saving || changed) return;
     save(true);
@@ -57,13 +61,36 @@ export function VisitBriefPreview({
   }
   return (
     <div className="form-stack viewer visit-preview">
+      <section aria-label="Accessible text">
+        <BriefText text={copy.markdown} />
+      </section>
       <div className="flow">
-        <h3>Review one page</h3>
-        <p>
-          Only the items below will be saved. {selection.omissions.count} dated items and your
-          private checklist stay out of the brief.
+        <p className="preview-caption">
+          {selection.appointmentId
+            ? 'Your checklist stays private.'
+            : 'Only your choices are included.'}
+          {omitted > 0 && ` ${omitted} ${omitted === 1 ? 'entry' : 'entries'} left out.`}
         </p>
-        {ready && (
+        {ready ? (
+          <button
+            className="text-btn"
+            disabled={saving}
+            aria-expanded={showPage}
+            onClick={() => {
+              display(!showPage);
+              enlarge(false);
+            }}
+          >
+            {showPage ? 'Hide PDF' : 'View PDF'}
+          </button>
+        ) : (
+          !error && (
+            <p className="preview-status" role="status">
+              <LoadingText>Opening your PDF</LoadingText>
+            </p>
+          )
+        )}
+        {ready && showPage && (
           <button
             className="text-btn"
             disabled={saving}
@@ -73,16 +100,17 @@ export function VisitBriefPreview({
             {zoom ? 'Fit to screen' : 'Enlarge PDF'}
           </button>
         )}
-        {!ready && !error && <p role="status">Rendering the PDF…</p>}
         <div
           className={'visit-page' + (zoom ? ' enlarged' : '')}
+          hidden={!showPage || !ready}
+          aria-busy={!ready}
           role="region"
           tabIndex={zoom ? 0 : undefined}
           aria-label="PDF preview"
         >
           <img
             hidden={!ready}
-            alt="Single-page visit brief. Full text follows."
+            alt="Single-page visit brief. Full text above."
             src={'data:image/png;base64,' + copy.page}
             onLoad={(e) => {
               if (e.currentTarget.naturalHeight === 1684) setReady(true);
@@ -94,9 +122,6 @@ export function VisitBriefPreview({
           />
         </div>
       </div>
-      <section aria-label="Accessible text">
-        <BriefText text={copy.markdown} />
-      </section>
       {changed && (
         <p role="alert">
           Your appointment changed. Compare your notes with the latest visit and prepare a new
@@ -110,14 +135,12 @@ export function VisitBriefPreview({
       )}
 
       <button className="primary" disabled={!ready || saving || changed} onClick={keep}>
-        {saving ? 'Checking both files…' : 'Keep privately in Vault'}
+        {saving ? <LoadingText>Saving in Vault</LoadingText> : 'Keep privately in Vault'}
       </button>
       <button className="secondary" disabled={saving} onClick={back}>
         Change selection
       </button>
-      <p className="muted">
-        Nothing goes to Box or to your clinician. Review again after 30 minutes.
-      </p>
+      <p className="muted">Saving won’t send it to anyone. Preview expires in 30 minutes.</p>
     </div>
   );
 }

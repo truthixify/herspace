@@ -10,23 +10,25 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
     private var registrationRequest: CAPPluginCall?
     private var lastOpening: String?
     private let copies = CopyPicker()
+    private var microphoneRequest: CAPPluginCall?
+    private var permissionRequest: CAPPluginCall?
+    private var recording: VoiceCapture?
+    private var reply: SpokenReply?
+    private var audioOwner: CopyOwner?
+    #if !DEBUG
+    private var signIn: HostedSignIn?
+    #if !HERSPACE_RESTRICTED_AUTH
+    @MainActor func receiveUniversalLink(_ url: URL) -> Bool {
+        signIn?.receiveUniversalLink(url) == true
+    }
+    #endif
+    #endif
 
-    private struct CopyGrant: Decodable {
-        let origin: String
-        let scope: UUID
-        let deviceId: UUID
-        let expiresAt: String
-        let token: String
-
-        static func check(_ session: String?) -> Bool {
-            guard let session, let grant = try? JSONDecoder().decode(CopyGrant.self, from: Data(session.utf8)),
-                  !grant.origin.isEmpty, grant.token.utf8.count == 43 else { return false }
-            let stamp = ISO8601DateFormatter()
-            stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            guard let expires = stamp.date(from: grant.expiresAt) ?? ISO8601DateFormatter().date(from: grant.expiresAt)
-            else { return false }
-            return expires > Date()
-        }
+    private func copyOwner(_ session: String?) -> CopyOwner? {
+        let config = getConfig()
+        let origins = [config.getString("origin") ?? ""] +
+            (config.getString("approved") ?? "").components(separatedBy: ",")
+        return CopyOwner.current(session, approved: Set(origins))
     }
 
     public let identifier = "HerSpaceDevice"
@@ -39,6 +41,14 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         CAPPluginMethod(name: "remoteAddress", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopRemote", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "voiceReady", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "microphoneAccess", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "speechPart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "playReply", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopReply", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "beginRecording", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "endRecording", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recordingPart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "discardRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "privacy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "uncover", returnType: CAPPluginReturnPromise),
@@ -59,10 +69,10 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
 
     public override func load() {
         Self.current = self
-        copies.readable = { [weak self] in
-            guard let self else { return false }
-            return self.guardScreen.readable && !self.guardScreen.checkSession &&
-                UIApplication.shared.applicationState == .active && CopyGrant.check(try? self.session.read())
+        copies.owner = { [weak self] in
+            guard let self, self.guardScreen.readable, !self.guardScreen.checkSession,
+                  UIApplication.shared.applicationState == .active else { return nil }
+            return self.copyOwner(try? self.session.read())
         }
         bridge?.notificationRouter.pushNotificationHandler = self
         if let response = SceneDelegate.pendingUpdate {
@@ -74,7 +84,7 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         center.addObserver(self, selector: #selector(cover), name: UIScene.willDeactivateNotification, object: nil)
         center.addObserver(self, selector: #selector(suspendApp), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resumeApp), name: UIScene.didActivateNotification, object: nil)
-        center.addObserver(self, selector: #selector(textChanged), name: UIContentSizeCategory.didChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(displayChanged), name: UIContentSizeCategory.didChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemTimeZoneDidChange, object: nil)
         center.addObserver(self, selector: #selector(clockChanged), name: UIApplication.significantTimeChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(stopInput), name: AVAudioSession.mediaServicesWereLostNotification, object: nil)
@@ -167,6 +177,9 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
     @objc private func stopInput() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.cancelRecording()
+            self.clearReply()
+            self.audioOwner = nil
             if let web = self.bridge?.webView, web.microphoneCaptureState != .none {
                 web.setMicrophoneCaptureState(.none, completionHandler: nil)
             }
@@ -174,14 +187,212 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         }
     }
 
+    private var hasMicrophonePermission: Bool {
+        if #available(iOS 17, *) { return AVAudioApplication.shared.recordPermission == .granted }
+        return AVAudioSession.sharedInstance().recordPermission == .granted
+    }
+
+    private func requestMicrophone(_ completion: @escaping @Sendable (Bool) -> Void) {
+        if #available(iOS 17, *) {
+            AVAudioApplication.requestRecordPermission(completionHandler: completion)
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission(completion)
+        }
+    }
+
+    @objc func microphoneAccess(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.audioAvailable, self.copyOwner(try? self.session.read()) != nil else {
+                return call.reject("Unlock this device first.")
+            }
+            let undetermined: Bool
+            if #available(iOS 17, *) {
+                undetermined = AVAudioApplication.shared.recordPermission == .undetermined
+            } else {
+                undetermined = AVAudioSession.sharedInstance().recordPermission == .undetermined
+            }
+            guard undetermined, call.getBool("ask") == true else {
+                return call.resolve(["state": undetermined ? "prompt" : self.hasMicrophonePermission ? "granted" : "denied"])
+            }
+            guard self.permissionRequest == nil, self.microphoneRequest == nil else {
+                return call.reject("A microphone request is already open.")
+            }
+            self.permissionRequest = call
+            self.requestMicrophone { [weak self] granted in
+                DispatchQueue.main.async {
+                    let pending = self?.permissionRequest
+                    self?.permissionRequest = nil
+                    pending?.resolve(["state": granted ? "granted" : "denied"])
+                }
+            }
+        }
+    }
+
+    private var audioAvailable: Bool {
+        guardScreen.readable && !guardScreen.checkSession && UIApplication.shared.applicationState == .active
+    }
+
+    private func bindAudio() -> Bool {
+        guard audioAvailable, let current = copyOwner(try? session.read()),
+              audioOwner == nil || audioOwner == current else { return false }
+        audioOwner = current
+        return true
+    }
+
+    private func clearReply() {
+        reply?.close()
+        reply = nil
+    }
+
+    @objc func speechPart(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let id = call.getString("id"), self.reply == nil || self.reply?.id == id else {
+                return call.reject("Reply unavailable.")
+            }
+            do {
+                guard self.audioAvailable, self.recording == nil, self.microphoneRequest == nil,
+                      let offset = call.getInt("offset"), let data = call.getString("data"),
+                      let size = call.getInt("size") else { throw SpokenReply.Failure.invalid }
+                if self.reply == nil {
+                    guard offset == 0, self.bindAudio() else { throw SpokenReply.Failure.invalid }
+                    let page = try SpokenReply(id: id, size: size)
+                    page.position = { [weak self] ms in
+                        guard let self, self.reply?.id == id else { return }
+                        guard self.audioAvailable else { self.stopInput(); return }
+                        self.notifyListeners("speechUpdate", data: ["id": id, "positionMs": ms])
+                    }
+                    page.ended = { [weak self] success in
+                        guard let self, self.reply?.id == id else { return }
+                        self.reply = nil
+                        self.notifyListeners("speechUpdate", data: ["id": id, "ended": true, "failed": !success])
+                    }
+                    self.reply = page
+                }
+                try self.reply?.append(offset: offset, size: size, data: data)
+                call.resolve()
+            } catch {
+                self.clearReply()
+                call.reject("Reply unavailable.")
+            }
+        }
+    }
+
+    @objc func playReply(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let reply = self.reply, reply.id == call.getString("id") else {
+                return call.reject("Reply unavailable.")
+            }
+            do {
+                guard self.bindAudio() else { throw SpokenReply.Failure.unavailable }
+                try reply.play()
+                call.resolve()
+            } catch {
+                self.clearReply()
+                call.reject("Could not play this reply.")
+            }
+        }
+    }
+
+    @objc func stopReply(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if self.reply?.id == call.getString("id") { self.clearReply() }
+            call.resolve()
+        }
+    }
+
+    private func cancelRecording() {
+        microphoneRequest?.reject("Microphone access unavailable.")
+        microphoneRequest = nil
+        recording?.discard()
+        recording = nil
+    }
+
+    private func startIfReady() {
+        guard let call = microphoneRequest, audioAvailable, hasMicrophonePermission,
+              let id = call.getString("id") else { return }
+        guard bindAudio() else { cancelRecording(); return }
+        microphoneRequest = nil
+        let input = VoiceCapture(id: id)
+        recording = input
+        input.interrupted = { [weak self] in self?.stopInput() }
+        input.update = { [weak self] level, limit in
+            guard let self, self.recording?.id == id else { return }
+            guard self.audioAvailable, self.hasMicrophonePermission else { self.stopInput(); return }
+            self.notifyListeners("recordingUpdate", data: ["id": id, "level": level, "limit": limit])
+        }
+        do {
+            try input.start()
+            call.resolve()
+        } catch {
+            cancelRecording()
+            call.reject("Microphone unavailable.")
+        }
+    }
+
+    @objc func beginRecording(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.recording == nil, self.microphoneRequest == nil, self.permissionRequest == nil, self.bindAudio(),
+                  let id = call.getString("id"), UUID(uuidString: id) != nil else {
+                return call.reject("Microphone unavailable.")
+            }
+            self.clearReply()
+            self.microphoneRequest = call
+            if self.hasMicrophonePermission { self.startIfReady(); return }
+            let completion: @Sendable (Bool) -> Void = { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self, self.microphoneRequest?.getString("id") == id else { return }
+                    guard granted else { self.cancelRecording(); return }
+                    self.startIfReady()
+                    if self.microphoneRequest != nil {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5)) { [weak self] in
+                            if self?.microphoneRequest?.getString("id") == id { self?.cancelRecording() }
+                        }
+                    }
+                }
+            }
+            self.requestMicrophone(completion)
+        }
+    }
+
+    @objc func endRecording(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let input = self.recording, input.id == call.getString("id") else {
+                return call.reject("Recording unavailable.")
+            }
+            guard self.bindAudio(), self.hasMicrophonePermission, let frames = try? input.finish() else {
+                self.cancelRecording()
+                return call.reject("Recording interrupted.")
+            }
+            call.resolve(["frames": frames, "rate": VoiceSamples.rate, "limit": input.limited])
+        }
+    }
+
+    @objc func recordingPart(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let input = self.recording, input.id == call.getString("id") else {
+                return call.reject("Recording unavailable.")
+            }
+            guard self.audioAvailable, self.hasMicrophonePermission, let offset = call.getInt("offset"),
+                  let (data, last) = try? input.next(offset) else {
+                self.cancelRecording()
+                return call.reject("Recording interrupted.")
+            }
+            if last { self.cancelRecording() }
+            call.resolve(["data": data])
+        }
+    }
+
+    @objc func discardRecording(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let id = call.getString("id"), id == self.microphoneRequest?.getString("id") || id == self.recording?.id {
+                self.cancelRecording()
+            }
+            call.resolve()
+        }
+    }
+
     @objc func voiceReady(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let permitted: Bool
-            if #available(iOS 17, *) {
-                permitted = AVAudioApplication.shared.recordPermission == .granted
-            } else {
-                permitted = AVAudioSession.sharedInstance().recordPermission == .granted
-            }
             let active = self.guardScreen.readable && UIApplication.shared.applicationState == .active
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-SyntheticMicrophone") {
@@ -189,12 +400,15 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
                 return call.resolve(["allowed": active])
             }
             #endif
-            call.resolve(["allowed": active && (permitted || call.getBool("before") == true)])
+            call.resolve(["allowed": active && self.bindAudio() && (self.hasMicrophonePermission || call.getBool("before") == true),
+                          "capture": true])
         }
     }
 
     @objc private func cover() {
         guardScreen.cover(bridge?.webView?.window)
+        clearReply()
+        if recording != nil { cancelRecording() }
     }
 
     @objc private func suspendApp() {
@@ -202,7 +416,13 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         copies.cancel()
         stopInput()
     }
-    @objc private func resumeApp() { guardScreen.resume() }
+    @MainActor private var opening: OpeningState? {
+        (bridge?.viewController as? CompanionController)?.opening
+    }
+
+    @MainActor @objc private func resumeApp() {
+        guardScreen.resume(showingOpening: opening.map { $0.phase != .ready } ?? false)
+    }
 
     @objc func privacy(_ call: CAPPluginCall) {
         DispatchQueue.main.async { call.resolve(self.guardScreen.state()) }
@@ -216,6 +436,10 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
         DispatchQueue.main.async {
             let ok = self.guardScreen.reveal(call.getInt("generation"), privateView: call.getBool("privateView") == true)
             call.resolve(["shown": ok])
+            if ok {
+                self.opening?.painted()
+                self.startIfReady()
+            }
         }
     }
 
@@ -274,6 +498,31 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
                   ticket.range(of: "^[a-zA-Z0-9_-]{43}$", options: .regularExpression) != nil,
                   let url = URL(string: origin + endpoint + ticket), url.scheme == "https"
             else { return call.reject("Check your sign-in service.") }
+            #if !DEBUG
+            if call.getBool("box") != true {
+                #if HERSPACE_RESTRICTED_AUTH
+                guard origin == config.getString("origin") else {
+                    return call.reject("Check your sign-in service.")
+                }
+                #endif
+                guard self.signIn == nil, let window = self.bridge?.webView?.window,
+                      let links = config.getString("linkOrigin"), links != origin,
+                      let callback = SignInCallback(linkOrigin: links) else {
+                    return call.reject("Unable to open sign-in. Please try again.")
+                }
+                let signIn = HostedSignIn(window: window, callback: callback)
+                self.signIn = signIn
+                signIn.open(url) { [weak self] result in
+                    self?.signIn = nil
+                    switch result {
+                    case .returned(let reply): call.resolve(["reply": reply])
+                    case .cancelled: call.resolve(["cancelled": true])
+                    case .failed: call.resolve(["failed": true])
+                    }
+                }
+                return
+            }
+            #endif
             UIApplication.shared.open(url, options: [:]) { opened in
                 if opened { call.resolve() } else { call.reject("Could not open your browser.") }
             }
@@ -301,6 +550,10 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
             result["debug"] = true
             #else
             result["debug"] = false
+            result["authenticationSession"] = true
+            #if HERSPACE_RESTRICTED_AUTH
+            result["remote"] = false
+            #endif
             #endif
             if let grant = try session.read() { result["session"] = grant }
             call.resolve(result)
@@ -354,16 +607,15 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
 
     @objc func store(_ call: CAPPluginCall) {
         do {
-            try session.write(call.getString("session"))
-            if !CopyGrant.check(call.getString("session")) {
-                DispatchQueue.main.async {
-                    self.copies.cancel { cleaned in
-                        if cleaned { call.resolve() } else { call.reject("Couldn’t clear the temporary file.") }
-                    }
+            let value = call.getString("session")
+            try session.write(value)
+            DispatchQueue.main.async {
+                let owner = self.copyOwner(value)
+                if self.audioOwner != nil && self.audioOwner != owner { self.stopInput() }
+                self.copies.sessionChanged(to: owner) { cleaned in
+                    if cleaned { call.resolve() } else { call.reject("Couldn’t clear the temporary file.") }
                 }
-                return
             }
-            call.resolve()
         } catch {
             call.reject("The phone could not save this session securely.")
         }
@@ -375,17 +627,31 @@ public final class HerSpaceDevice: CAPPlugin, CAPBridgedPlugin, NotificationHand
             UIFont.preferredFont(forTextStyle: .body, compatibleWith: baseline).pointSize
     }
 
-    @objc private func textChanged() {
-        notifyListeners("textScaleChanged", data: ["scale": textScale])
+    var darkAppearance: Bool? {
+        didSet {
+            guard oldValue != darkAppearance, bridge != nil else { return }
+            displayChanged()
+        }
+    }
+
+    private var display: [String: Any] {
+        let style = bridge?.webView?.window?.windowScene?.traitCollection.userInterfaceStyle
+        return [
+            "scale": textScale,
+            "tablet": UIDevice.current.userInterfaceIdiom == .pad,
+            "dark": darkAppearance ?? (style == .dark)
+        ]
+    }
+
+    @objc private func displayChanged() {
+        notifyListeners("displayChanged", data: display)
     }
 
     @objc func paint(_ call: CAPPluginCall) {
-        let dark = call.getBool("dark") == true
         DispatchQueue.main.async {
             let window = self.bridge?.webView?.window
-            window?.overrideUserInterfaceStyle = dark ? .dark : .light
             window?.backgroundColor = UIColor(named: "Canvas")
-            call.resolve(["scale": self.textScale])
+            call.resolve(self.display)
         }
     }
 }

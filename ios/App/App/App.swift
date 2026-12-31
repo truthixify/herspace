@@ -7,13 +7,16 @@ struct CapacitorApp: App {
 
     var body: some Scene {
         WindowGroup {
-            CapacitorView()
-                .background(Color("Canvas"))
-                .ignoresSafeArea(.container)
+            OpeningScreen()
                 .onOpenURL { url in
                     SceneDelegateProxy.shared.handle(openURL: url)
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    #if !DEBUG && !HERSPACE_RESTRICTED_AUTH
+                    if let url = activity.webpageURL, HerSpaceDevice.current?.receiveUniversalLink(url) == true {
+                        return
+                    }
+                    #endif
                     SceneDelegateProxy.shared.handle(userActivity: activity)
                 }
         }

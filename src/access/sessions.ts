@@ -57,12 +57,17 @@ export type Authority = RequestAuthority & {
 export interface ProviderTerms {
   environment: string;
   connection: string;
+  gatewayProvider?: string;
   retention: string;
   removal: string;
   account?: string;
   recipient?: string;
   detail?: string;
   commitment?: string;
+  reviewedUse?: {
+    identity: string;
+    legacy: { version: number; commitment: string }[];
+  };
   actions?: string[];
   checkedAt?: string;
   until?: number;
@@ -71,6 +76,7 @@ export interface ProviderTerms {
 export interface PersonalGate {
   control?: (req: IncomingMessage) => Promise<void>;
   seal?: () => void;
+  prepareCleanup?: (receipt: import('../connectors/assignment.js').ScopeReceipt) => Promise<void>;
   active?: () => boolean;
   withdrawn?: (purpose: string, id: number, at: string) => void;
   synthetic?: boolean;

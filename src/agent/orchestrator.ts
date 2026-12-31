@@ -1,3 +1,4 @@
+import { compareReply } from '../qualification/activity.js';
 import { saveTurn, reviewOf, assertCorrection, type Correction } from '../storage/turns.js';
 import { reportQuestion, vaultQuestion } from './topic.js';
 import { recallHistory, checkReference } from './recall.js';
@@ -86,19 +87,6 @@ export async function companionTurn(
       throw new HTTPError(409, 'Read the urgent guidance before continuing the conversation.');
   };
   const original = latestEpisode(services.db, profile.id);
-  function checkTracking() {
-    if (correction) assertCorrection(services.db, profile.id, correction, answered);
-    const current = latestEpisode(services.db, profile.id);
-    if (
-      atStart !== contentRevision() ||
-      original?.id !== current?.id ||
-      original?.revision !== current?.revision
-    )
-      throw new HTTPError(
-        409,
-        'Your tracking preferences changed. Review them before sending another message.',
-      );
-  }
   const isVoice = 'bytes' in input;
   if (isVoice) {
     review();
@@ -110,10 +98,11 @@ export async function companionTurn(
     const unsubscribe = events.subscribe(profile.id, (event) => {
       if (
         event.type === 'safety_alert' ||
+        (output && event.type === 'tracking_changed') ||
         (event.type === 'consents_changed' && consent.grant('voice') !== grant) ||
         (output &&
           event.type === 'history_changed' &&
-          !store.profiles.get(profile.id)?.voice_enabled)
+          (event.datesChanged || !store.profiles.get(profile.id)?.voice_enabled))
       )
         controller.abort();
     });
@@ -136,6 +125,51 @@ export async function companionTurn(
     currentOrRecentPregnancy: maternal,
     text: transcript,
   });
+  let staleWarning: Safety | undefined;
+  let modelGrant = 0;
+  function confirmModelGrant() {
+    if (modelGrant && consent.grant('model') !== modelGrant)
+      throw new HTTPError(
+        409,
+        'Your sharing choice changed. Ask again with the current settings.',
+        staleWarning?.guidance,
+      );
+  }
+  function checkTracking() {
+    if (correction) assertCorrection(services.db, profile.id, correction, answered);
+    const current = latestEpisode(services.db, profile.id);
+    if (
+      atStart === contentRevision() &&
+      original?.id === current?.id &&
+      original?.revision === current?.revision
+    )
+      return;
+    // A second device may widen the safety screen while recognition or a reply is in flight.
+    // Recheck only the submitted words. The stale turn must never be committed or spoken.
+    if (!maternal && first.level !== 'urgent' && !staleWarning) {
+      const latest = store.profiles.get(profile.id);
+      if (
+        latest &&
+        trackingFor(store, latest, localTime(now, latest.timezone).date).currentOrRecentPregnancy
+      ) {
+        const checked = evaluateClinicalSafety({
+          mode: latest.mode,
+          currentOrRecentPregnancy: true,
+          text: transcript,
+        });
+        if (checked.level === 'urgent') {
+          staleWarning = checked;
+          alertUrgent(services, profile.id, checked);
+        }
+      }
+    }
+    confirmModelGrant();
+    throw new HTTPError(
+      409,
+      'Your tracking preferences changed. Review them before sending another message.',
+      staleWarning?.guidance,
+    );
+  }
   function urgentTurn(safety: Safety) {
     alertUrgent(services, profile.id, safety);
     const id = correction?.id ?? randomUUID();
@@ -293,7 +327,9 @@ export async function companionTurn(
   }
   checkDocuments();
   const prompt = {
-    reference: reference ? { text: reference.text, id: reference.match?.id } : undefined,
+    reference: reference
+      ? { text: reference.text, dateFirst: reference.dateFirst, id: reference.match?.id }
+      : undefined,
     example: globalThis.__HERSPACE_DEV__ && consent.demonstration,
     context: {
       ...context,
@@ -307,7 +343,7 @@ export async function companionTurn(
     ),
     safety: initial,
   };
-  const modelGrant = consent.grant('model');
+  modelGrant = consent.grant('model');
   const response = modelGrant
     ? prompt.context.records.length
       ? await consent.whileCurrent(checkDocuments, () =>
@@ -316,8 +352,7 @@ export async function companionTurn(
       : await consent.whileCurrent(checkDocuments, () => model.reply(prompt))
     : model.local(prompt, consent.modelUnavailable() ? 'unavailable' : 'off');
   const confirmChoice = () => {
-    if (modelGrant && consent.grant('model') !== modelGrant)
-      throw new HTTPError(409, 'Your sharing choice changed. Ask again with the current settings.');
+    confirmModelGrant();
     if (response.assistance.kind !== 'assisted') return;
     const id = response.assistance.selection.activityId;
     if (id) {
@@ -332,8 +367,8 @@ export async function companionTurn(
         );
     }
   };
-  confirmChoice();
   checkTracking();
+  confirmChoice();
   checkDocuments();
   if (!consent.allows('memory')) memoryCitations.length = 0;
   const candidate = sanitizeCompanionReply(response.text, initial);
@@ -349,6 +384,14 @@ export async function companionTurn(
   if (safety.level === 'urgent') return urgentTurn(safety);
   const activities = response.activities;
   const replyText = safety === initial ? candidate : sanitizeCompanionReply(response.text, safety);
+  if (response.assistance.kind === 'assisted')
+    compareReply(services.db, () => {
+      const local = model.local(prompt);
+      return (
+        sanitizeCompanionReply(local.text, safety) !== replyText ||
+        local.activities.map((a) => a.id).join(',') !== activities.map((a) => a.id).join(',')
+      );
+    });
   const requested = input.spoken === true || (globalThis.__HERSPACE_DEV__ && consent.demonstration);
   const maySpeak = () =>
     requested &&

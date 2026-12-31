@@ -1,8 +1,8 @@
 import { delivery } from '../native/phoneEffects';
 import { phone } from '../native/runtime';
 import { validateSpace } from '../access/session';
-import { useLog } from '../native/drafts';
-import { useState, useRef, type FormEvent } from 'react';
+import { PendingTracking, useLog } from '../native/drafts';
+import { useContext, useState, useRef, type FormEvent } from 'react';
 import { ArrowRight, CalendarDays, Pause, Plus, Settings2 } from 'lucide-react';
 import { ApiFailure, errorMessage, shortDate, useApi, type State } from '../api';
 import { useWrite } from '../hooks/useWrite';
@@ -20,13 +20,14 @@ const title = {
 };
 type Action = keyof typeof title;
 type Options = { data: State; refresh: () => Promise<void>; apply: (next: State) => void };
-function TrackingChange({
+export function TrackingChange({
   action,
   data,
   apply,
   refresh,
   close,
-}: Options & { action: Action; close: () => void }) {
+  onSaved,
+}: Options & { action: Action; close: () => void; onSaved?: () => void }) {
   const api = useApi();
   const write = useWrite(data);
   const [original] = useState(data.episode);
@@ -38,7 +39,10 @@ function TrackingChange({
   const [busy, pause] = useState(false);
   const dates = action === 'start' || action === 'dates';
   const ending = action === 'end' || action === 'support';
-  const stale = original?.id !== data.episode?.id || original?.revision !== data.episode?.revision;
+  const stale =
+    useContext(PendingTracking) === 'refresh' ||
+    original?.id !== data.episode?.id ||
+    original?.revision !== data.episode?.revision;
   const ask = ending ? support !== 'quiet' : action !== 'dates' && action !== 'pause';
   const prenatal = !ending && action !== 'cycle';
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -96,7 +100,7 @@ function TrackingChange({
         );
         return;
       }
-      close();
+      (onSaved ?? close)();
       void refresh();
     } catch (e) {
       if (e instanceof ApiFailure && e.status === 412) await refresh();
@@ -124,11 +128,8 @@ function TrackingChange({
           {dates && (
             <>
               <p>
-                {action === 'start'
-                  ? 'This starts a separate timeline and pauses cycle estimates. '
-                  : ''}
-                Both dates are optional. A due date takes priority. Clear both to track without
-                weekly estimates.
+                {action === 'start' ? 'Period estimates and reminders will pause. ' : ''}
+                You can add dates later. We’ll use the due date if you enter both.
               </p>
               <label>
                 Due date, if known
@@ -151,28 +152,18 @@ function TrackingChange({
           )}
           {action === 'pause' && (
             <p>
-              Stop weekly updates, suggestions and reminders right away. Keep your history and use
-              check-ins when you want. You can resume whenever you’re ready.
+              Weekly updates, suggestions and reminders stop. Keep checking in and resume anytime.
             </p>
           )}
-          {action === 'resume' && (
-            <p>
-              Continue in the same timeline. Your dates and entries stay together. You can change
-              your dates separately.
-            </p>
-          )}
+          {action === 'resume' && <p>Resume with your saved dates and entries.</p>}
           {action === 'cycle' && (
-            <p>
-              Show estimates again once you log a new period. Earlier pregnancy entries stay in
-              their own timeline.
-            </p>
+            <p>Log a new period to restart estimates. Pregnancy history stays separate.</p>
           )}
           {action === 'end' && (
             <>
               <p>
-                End this timeline and keep your history. Weekly updates and current reminders will
-                stop. You don’t need to give a reason. To resume this same timeline later, choose
-                pause instead.
+                Updates and reminders stop. Your history stays. Choose Pause if you may want to
+                resume.
               </p>
               <label>
                 What happened, if you’d like to share
@@ -278,10 +269,12 @@ function TrackingChange({
   );
 }
 
-export function Tracking({ data, refresh, apply }: Options) {
+export function Tracking({ data, refresh, apply, onSaved }: Options & { onSaved?: () => void }) {
   const [action, open] = useState<Action>();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const { episode, pregnancy, trackingStatus: status } = data;
+  const pending = useContext(PendingTracking);
+  const checking = pending === 'refresh';
   const [error, report] = useState('');
   const [busy, pause] = useState(false);
   const [saved, confirmSave] = useState<{ id: string | null; text: string }>();
@@ -289,19 +282,23 @@ export function Tracking({ data, refresh, apply }: Options) {
   const current = episode && episode.status !== 'ended';
   const quiet = status === 'quiet' || status === 'recovery';
   const heading =
-    status === 'cycle'
-      ? 'Cycle tracking'
-      : status === 'quiet'
-        ? 'At your pace'
-        : status === 'recovery'
-          ? episode?.support === 'postpartum'
-            ? 'Postpartum support'
-            : 'Recovery support'
-          : status === 'paused'
-            ? 'Updates paused'
-            : status === 'beyond-range'
-              ? 'Check your dates'
-              : 'Pregnancy tracking';
+    status === 'wellbeing'
+      ? 'Everyday wellbeing'
+      : status === 'cycle'
+        ? data.cycleEnabled || pending === 'dates'
+          ? 'Cycle tracking'
+          : 'Cycle estimates paused'
+        : status === 'quiet'
+          ? 'At your pace'
+          : status === 'recovery'
+            ? episode?.support === 'postpartum'
+              ? 'Postpartum support'
+              : 'Recovery support'
+            : status === 'paused'
+              ? 'Updates paused'
+              : status === 'beyond-range'
+                ? 'Check your dates'
+                : 'Pregnancy tracking';
   async function movement() {
     if (busy) return;
     pause(true);
@@ -335,7 +332,7 @@ export function Tracking({ data, refresh, apply }: Options) {
   return (
     <section className="flow tracking" aria-label="Tracking settings">
       <h2 tabIndex={-1} ref={titleRef} aria-live="polite">
-        {heading}
+        {checking ? 'Tracking changed' : heading}
       </h2>
       {pregnancy ? (
         <>
@@ -343,35 +340,31 @@ export function Tracking({ data, refresh, apply }: Options) {
             Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
           </strong>
           <p>Estimated due date · {shortDate(pregnancy.estimatedDueDate, true)}</p>
-          <p>
-            Based on {episode?.due_date ? 'your due date' : 'your last period'}. You can update this
-            estimate with your clinician’s dates.
-          </p>
+          <p>Based on {episode?.due_date ? 'your due date' : 'your last period'}.</p>
           {pregnancy.milestone ? (
             <>
               <p>{pregnancy.milestone.bodyChanges}</p>
               <p>{pregnancy.milestone.question}</p>
             </>
           ) : (
-            <p>Weekly guidance is off. Your reported dates and entries remain available.</p>
+            <p>Weekly guidance is off.</p>
           )}
         </>
       ) : (
         data.trackingPrompt && (
           <p>
-            {status === 'paused'
-              ? 'Your entries are still in History. Weekly updates and reminders are off.'
-              : data.trackingPrompt}
+            {!checking && status === 'paused'
+              ? 'Updates and reminders are paused. Your history is saved.'
+              : !checking && status === 'cycle' && !data.cycleEnabled && !pending
+                ? 'Period reminders are paused too.'
+                : data.trackingPrompt}
           </p>
         )
       )}
-      {status === 'recovery' && (
-        <p>
-          Check in when you want. You can bring a note to your clinician about what’s changed, how
-          you’re feeling and what support would help.
-        </p>
+      {!checking && status === 'recovery' && (
+        <p>You can bring a note to your clinician about recovery.</p>
       )}
-      {(status === 'active' || status === 'undated') && (
+      {!checking && (status === 'active' || status === 'undated') && (
         <div className="movement-panel">
           <div className="section-head">
             <strong>
@@ -396,29 +389,32 @@ export function Tracking({ data, refresh, apply }: Options) {
           {error && <p role="alert">{error}</p>}
         </div>
       )}
-      <div className="rights-menu">
-        {current ? (
-          <>
-            {option('dates')}
-            {episode.status === 'active' && status !== 'beyond-range' && option('preferences')}
-            {option(episode.status === 'paused' ? 'resume' : 'pause')}
-            {option('end')}
-          </>
-        ) : (
-          <>
-            {quiet && (
-              <>
-                {option('support')}
-                {option('cycle')}
-              </>
-            )}
-            {option('start')}
-          </>
-        )}
-      </div>
+      {!checking && (
+        <div className="rights-menu">
+          {current ? (
+            <>
+              {option('dates')}
+              {episode.status === 'active' && status !== 'beyond-range' && option('preferences')}
+              {option(episode.status === 'paused' ? 'resume' : 'pause')}
+              {option('end')}
+            </>
+          ) : (
+            <>
+              {quiet && (
+                <>
+                  {option('support')}
+                  {option('cycle')}
+                </>
+              )}
+              {option('start')}
+            </>
+          )}
+        </div>
+      )}
       {action && (
         <TrackingChange
           action={action}
+          onSaved={onSaved}
           data={data}
           apply={apply}
           refresh={refresh}

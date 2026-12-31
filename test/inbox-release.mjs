@@ -136,6 +136,9 @@ test('a dismissed device change stays retired and a new device creates a fresh p
   const notice = actions.requests.find((r) => r.notice.reference === row.ref).notice;
   assert.deepEqual(Object.keys(notice).sort(), ['expires', 'reference']);
   const result = success(await ios.observed(row.ref, 'opened'));
+  const opened = receipt(ios, item.marker);
+  assert.ok(opened.tapped >= row.dispatched);
+  assert.equal(opened.observed, null, 'A tap is not a foreground observation');
   assert.equal(success(await resolve(ios.client, result)).id, item.id);
   assert.equal(success(await choose(ios.client, item, 'open')).destination.kind, 'devices');
   assert.equal((await preference(a.web, 'access', true)).status, 409);
@@ -143,6 +146,8 @@ test('a dismissed device change stays retired and a new device creates a fresh p
   assert.equal((await preference(ios.client, 'access', false, 1)).status, 409);
   assert.equal((await resolve(ios.client, item)).status, 409);
   assert.equal(success(await ios.observed(row.ref, 'opened')).current, false);
+  assert.equal(receipt(ios, item.marker).tapped, opened.tapped);
+  assert.equal(receipt(ios, item.marker).observed, null);
   assert.equal((await preference(android.client, 'access', true)).status, 409);
   assert.equal(success(await preference(ios.client, 'access', true, 1)).receipt.revision, 2);
   assert.deepEqual(await family(a.web, 'access'), []);
@@ -537,4 +542,42 @@ test('revocation blocks an outstanding tap and closure leaves only a separately 
   } finally {
     erased.close();
   }
+});
+
+test('pregnancy withdraws an already due period alert from the other devices, even after a pause and a return to cycles', async (t) => {
+  const { a, phones, change, state } = await pushHarness(t);
+  await change({ timezone: localAfternoon() });
+  const day = (await state()).date;
+  const phone = phones.ios.client;
+  const android = phones.android.client;
+  success(
+    await a.web.captured('periods', { start_date: addDays(day, -26), flow_intensity: 'light' }),
+  );
+  const [alert] = await family(phone, 'period');
+  assert.ok(alert);
+  assert.equal(success(await choose(android, alert, 'open')).destination.kind, 'calendar');
+  let next = success(await a.web.captured('pregnancies', { reminders: true }));
+  const checkWithdrawn = async () => {
+    assert.deepEqual(await family(phone, 'period'), []);
+    assert.equal((await resolve(android, alert)).status, 409);
+    assert.equal((await choose(phone, alert, 'open')).status, 409);
+    assert.equal(
+      (await state()).reminderSchedule.items.some((item) => item.kind === 'period_upcoming'),
+      false,
+    );
+  };
+  await checkWithdrawn();
+  for (const action of ['pause', 'end', 'cycle']) {
+    next = success(
+      await revise(
+        a.web,
+        'pregnancies/' + next.episode.id,
+        next.episode.revision,
+        action === 'cycle' ? { action, reminders: true } : { action },
+      ),
+    );
+    await checkWithdrawn();
+  }
+  assert.equal(next.cycleEnabled, true);
+  assert.equal(next.cycle, null);
 });

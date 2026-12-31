@@ -1,22 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { isolated, secret } from './identity-harness.mjs';
 
-async function exerciseInside(role) {
-  const { get } = await import('node:http');
+import { reviewRecord, fingerprint } from './intake-harness.mjs';
+
+async function exerciseInside(role, decision) {
+  const { request } = await import('node:http');
   const { setTimeout: wait } = await import('node:timers/promises');
-  const { statSync } = await import('node:fs');
+  const { statSync, writeFileSync, chownSync } = await import('node:fs');
   const origin =
     role === 'links' ? process.env.HERSPACE_LINK_ORIGIN : process.env.HERSPACE_ACCESS_ORIGIN;
   const host = new URL(origin).host;
-  const send = (path, headers = {}) =>
+  const send = (path, headers = {}, payload) =>
     new Promise((resolve, reject) => {
-      get(
+      request(
         {
           hostname: '127.0.0.1',
           port: 8080,
+          method: payload ? 'POST' : 'GET',
           path,
           headers: { host, 'x-forwarded-proto': 'https', ...headers },
         },
@@ -25,7 +28,9 @@ async function exerciseInside(role) {
           res.on('data', (d) => (body += d));
           res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }));
         },
-      ).on('error', reject);
+      )
+        .on('error', reject)
+        .end(payload);
     });
   const start = role === 'links' ? '/.well-known/apple-app-site-association' : '/api/health';
   let result;
@@ -65,8 +70,31 @@ async function exerciseInside(role) {
     assert.equal(statSync('/data/registry').mode & 0o777, 0o700);
     assert.equal(statSync('/data/registry/access.sqlite').mode & 0o777, 0o600);
     assert.equal((await send('/app')).status, 200);
+    const closed = JSON.parse((await send('/api/session', { 'x-herspace-request': '1' })).body);
+    assert.equal(closed.capabilities.enroll, false);
+    assert.equal(closed.enrollment, null);
+    writeFileSync(process.env.HERSPACE_INTAKE_FILE, JSON.stringify(decision), {
+      mode: 0o600,
+      flag: 'wx',
+    });
+    chownSync(process.env.HERSPACE_INTAKE_FILE, 1000, 1000);
     const session = await send('/api/session', { 'x-herspace-request': '1' });
     assert.equal(session.status, 200);
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const inventory = readdirSync('/proc').filter((id) => {
+      if (!/^\d+$/.test(id)) return false;
+      try {
+        const args = readFileSync('/proc/' + id + '/cmdline', 'utf8').split('\0');
+        return (
+          args.includes('dist/release/provisioner/worker.js') &&
+          args.includes('--watch-connections')
+        );
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return false;
+      }
+    });
+    assert.equal(inventory.length, process.env.HERSPACE_PROCESSOR_MANIFEST ? 1 : 0);
     const state = JSON.parse(session.body);
     assert.equal(state.synthetic, false);
     assert.equal(state.authenticated, false);
@@ -82,11 +110,53 @@ async function exerciseInside(role) {
     });
     assert.equal(ios.status, 200);
     assert.equal(ios.headers['access-control-allow-origin'], 'capacitor://localhost');
+    if (process.env.HERSPACE_IOS_AUTH_SESSION) {
+      const { randomBytes, randomUUID } = await import('node:crypto');
+      const opaque = () => randomBytes(32).toString('base64url');
+      const response = await send(
+        '/api/identity/start',
+        {
+          'content-type': 'application/json',
+          'x-herspace-request': '1',
+          origin: 'capacitor://localhost',
+        },
+        JSON.stringify({
+          purpose: 'start',
+          operation: randomUUID(),
+          installation: opaque(),
+          challenge: opaque(),
+        }),
+      );
+      assert.equal(response.status, 200);
+      const { ticket } = JSON.parse(response.body);
+      const launch = await send('/api/identity/open?ticket=' + ticket + '&session=apple');
+      assert.equal(launch.status, 303);
+      const auth = new URL(launch.headers.location);
+      assert.equal(auth.origin, 'https://api.workos.com');
+      const reply = await send(
+        '/api/identity/callback?state=' + auth.searchParams.get('state') + '&error=access_denied',
+        {
+          cookie: launch.headers['set-cookie'][0].split(';')[0],
+        },
+      );
+      assert.equal(reply.status, 303);
+      assert.match(
+        reply.headers.location,
+        /^xyz\.herspace\.app\.auth:\/identity\/return#[\w-]{43}$/,
+      );
+    }
   }
 }
-for (const role of ['links', 'access'])
+for (const [role, appleSession] of [
+  ['links', false],
+  ['access', false],
+  ['access', true],
+])
   test(
-    'bundled ' + role + ' service from a private network with no provider connectivity',
+    'bundled ' +
+      (appleSession ? 'restricted iOS ' : '') +
+      role +
+      ' service from a private network with no provider connectivity',
     async (t) => {
       const { config } = isolated(t);
       const selected = [
@@ -121,8 +191,23 @@ for (const role of ['links', 'access'])
           HERSPACE_PILOT_REVISION: 'restricted',
           HERSPACE_PILOT_CAPACITY: '1',
         });
+        if (appleSession) {
+          settings.HERSPACE_HOST_UNTIL = new Date(Date.now() + 7200000).toISOString();
+          settings.HERSPACE_IOS_AUTH_SESSION = 'restricted';
+          settings.HERSPACE_PROCESSOR_MANIFEST = '/data/registry/providers.json';
+          settings.SPRITES_INVENTORY_TOKEN = secret();
+        }
       }
       settings.HERSPACE_ANDROID_CERTIFICATES = config.HERSPACE_ANDROID_CERTIFICATES.join(',');
+      if (role === 'links')
+        settings.HERSPACE_HOST_UNTIL = new Date(Date.now() + 20000).toISOString();
+      const decision = role === 'access' ? reviewRecord(settings) : null;
+      if (decision)
+        Object.assign(settings, {
+          HERSPACE_INTAKE_FILE: '/data/registry/intake.json',
+          HERSPACE_INTAKE_SHA256: fingerprint(JSON.stringify(decision)),
+          HERSPACE_INTAKE_LOCALE: decision.locale,
+        });
       const env = Object.fromEntries(
         Object.entries(settings).filter(
           ([k, v]) => /^(WORKOS_|SPRITES_|HERSPACE_)/.test(k) && typeof v === 'string',
@@ -152,10 +237,75 @@ for (const role of ['links', 'access'])
         exerciseInside.toString() +
         ')(' +
         JSON.stringify(role) +
+        ',' +
+        JSON.stringify(decision) +
         ');';
       execFileSync('docker', ['exec', '-i', id, 'node', '--input-type=module'], {
         input,
         stdio: ['pipe', 'inherit', 'inherit'],
       });
+      if (role === 'links') {
+        const cleanStop = () => {
+          const exit = execFileSync('docker', ['wait', id], { encoding: 'utf8', timeout: 25000 });
+          assert.equal(exit.trim(), '0');
+        };
+        cleanStop();
+        const finished = execFileSync(
+          'docker',
+          ['inspect', '--format', '{{.State.FinishedAt}}', id],
+          {
+            encoding: 'utf8',
+          },
+        );
+        assert.ok(Date.parse(finished.trim()) >= Date.parse(settings.HERSPACE_HOST_UNTIL));
+        execFileSync('docker', ['start', id]);
+        cleanStop();
+      }
+      if (appleSession) {
+        const outside = spawnSync(
+          'docker',
+          [
+            'exec',
+            '-e',
+            'HERSPACE_PROCESSOR_MANIFEST=/data/registry/../external.json',
+            id,
+            'node',
+            'scripts/managed-host.mjs',
+            'access',
+          ],
+          { encoding: 'utf8' },
+        );
+        assert.equal(outside.status, 1);
+        assert.match(outside.stderr, /private processor manifest/);
+        for (const value of [
+          '',
+          settings.SPRITES_ROUTE_TOKEN,
+          settings.SPRITES_PROVISION_TOKEN,
+          settings.WORKOS_API_KEY,
+        ]) {
+          const mixed = spawnSync(
+            'docker',
+            [
+              'exec',
+              '-e',
+              'SPRITES_INVENTORY_TOKEN',
+              id,
+              'node',
+              'scripts/managed-host.mjs',
+              'access',
+            ],
+            { encoding: 'utf8', env: { ...process.env, SPRITES_INVENTORY_TOKEN: value } },
+          );
+          assert.equal(mixed.status, 1);
+          assert.match(mixed.stderr, /separate read-only credential/);
+        }
+        const unbounded = spawnSync(
+          'docker',
+          ['exec', '-e', 'HERSPACE_HOST_UNTIL=', id, 'node', 'scripts/managed-host.mjs', 'access'],
+          { encoding: 'utf8' },
+        );
+        assert.equal(unbounded.status, 1);
+        assert.match(unbounded.stderr, /Apple authentication sessions require a time-limited host/);
+      }
     },
   );

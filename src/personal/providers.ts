@@ -6,6 +6,7 @@ import {
   connectorKey,
   endpoints,
   recipient,
+  reviewedUse,
   routeDetails,
   scopeReceipt,
   stamp,
@@ -84,6 +85,7 @@ function term(receipt: ScopeReceipt, r: ReviewedRoute): ProviderTerms {
     actions: r.role === 'workos' ? r.actions : undefined,
     detail: routeDetails(r),
     commitment: stamp([receipt.assignment.job, receipt.assignment.sprite, r]),
+    reviewedUse: reviewedUse(receipt.assignment, r),
     checkedAt: new Date(receipt.observed).toISOString(),
     until: receipt.until,
   };
@@ -100,6 +102,7 @@ function configure(config: Config, roles: ReviewedRoute[], owner: string) {
   if (memory) {
     config.HERSPACE_PINECONE_INDEX = memory.index;
     config.HERSPACE_PINECONE_INDEX_KIND = memory.kind;
+    config.HERSPACE_PINECONE_DOCUMENT_FIELD = memory.textField ?? 'text';
   }
   config.HERSPACE_LLM_CONN_ID = model?.connection;
   config.HERSPACE_LLM_MODEL = model?.model;
@@ -119,7 +122,11 @@ export class OwnerProviders {
   onChange?: () => void;
   private revision() {
     return stamp(
-      Object.entries(this.providers).map(([role, policy]) => [role, policy?.commitment]),
+      Object.entries(this.providers).map(([role, policy]) => [
+        role,
+        policy?.commitment,
+        policy?.gatewayProvider,
+      ]),
     );
   }
   constructor(
@@ -139,6 +146,21 @@ export class OwnerProviders {
       (!this.retryAt || this.retryAt > Date.now())
       ? stamp(this.receipt)
       : undefined;
+  }
+  async cleanup(receipt: ScopeReceipt, sealed: () => boolean) {
+    const current = this.receipt;
+    if (current && current.sequence === receipt.sequence) {
+      const only = {
+        ...current,
+        assignment: {
+          ...current.assignment,
+          roles: current.assignment.roles.filter((r) => r.role === 'pinecone'),
+        },
+      };
+      if (stamp(only) !== stamp(receipt)) throw denied();
+      await this.apply({ receipt: current }, sealed);
+    } else await this.apply({ receipt }, sealed);
+    if (!sealed() || !this.providers.pinecone) throw denied();
   }
   apply(input: unknown, active: () => boolean) {
     this.waiting++;
@@ -190,22 +212,27 @@ export class OwnerProviders {
     }
     this.retryAt = 0;
     const approved: ReviewedRoute[] = [];
+    const terms: Providers = {};
     if (a.roles.length) {
       const list = await gatewayConnections(this.transport).catch(() => undefined);
       if (!active() || receipt.until <= Date.now()) throw denied();
       if (list) {
-        for (const route of a.roles)
+        for (const route of a.roles) {
+          const gatewayProvider = list.get(route.connection);
           if (
-            list.get(route.connection) === connectorKey(route) &&
+            gatewayProvider === connectorKey(route, gatewayProvider) &&
             (route.role !== 'workos' || auditRegion(process.env))
-          )
+          ) {
             approved.push(route);
+            terms[route.role] = { ...term(receipt, route), gatewayProvider };
+          }
+        }
       }
       if (approved.length !== a.roles.length) this.retryAt = Date.now() + 15000;
     }
     this.receipt = receipt;
     configure(this.config, approved, a.owner);
-    this.terms = Object.fromEntries(approved.map((r) => [r.role, term(receipt, r)]));
+    this.terms = terms;
     return stamp(receipt);
   }
   async check(role: ReviewedRoute['role'], provider: string, connection: string, path: string) {
@@ -216,7 +243,8 @@ export class OwnerProviders {
       !review ||
       !approved ||
       !r ||
-      connectorKey(r) !== provider ||
+      approved.gatewayProvider !== provider ||
+      connectorKey(r, provider) !== provider ||
       r.connection !== connection ||
       !endpoints(r, this.binding.environment).some((p) =>
         p.endsWith('*') ? path.startsWith(p.slice(0, -1)) : path === p,
@@ -233,7 +261,10 @@ export class OwnerProviders {
       throw denied();
     }
     const recheck = () => {
-      if (!this.providers[role] || this.providers[role]?.commitment !== approved.commitment)
+      if (
+        this.providers[role]?.gatewayProvider !== provider ||
+        this.providers[role]?.commitment !== approved.commitment
+      )
         throw denied();
     };
     recheck();

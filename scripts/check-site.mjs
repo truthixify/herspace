@@ -75,7 +75,7 @@ export async function checkSite(browser, directory, base) {
             assert.equal(await role('link', 'Get mobile app').getAttribute('href'), '/download');
             await tab('Cycle').focus();
             for (const [name, copy] of [
-              ['Friend', /cramps/],
+              ['Homegirl', /cramps/],
               ['Care', /Breathe out/],
               ['Pregnancy', /Week 18/],
               ['Cycle', /Day 2/],

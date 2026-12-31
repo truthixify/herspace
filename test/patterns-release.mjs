@@ -217,6 +217,43 @@ test('evidence stays on the selected timeline and stops during urgent guidance a
   assert.deepEqual([stopped.items, stopped.dismissed, stopped.periods], [[], [], []]);
 });
 
+test('resuming cycles on the same day keeps recovery, past care and earlier preferences out of current outcomes', async (t) => {
+  const { a, patch, state } = await start(t);
+  const phone = a.client('android');
+  const first = await record(a.web, 1);
+  const started = await phone.captured('pregnancies', {});
+  assert.equal(started.status, 200);
+  const path = 'pregnancies/' + started.body.episodeId;
+  assert.equal((await patch(phone, path, 1, { action: 'end', support: 'recovery' })).status, 200);
+  const recovery = await record(a.web, -1);
+  assert.deepEqual((await state()).currentSessionIds, [recovery]);
+  const resumed = await patch(phone, path, 2, { action: 'cycle' });
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.body.pregnancyContext, 'recent');
+  assert.deepEqual((await state()).currentSessionIds, []);
+  const own = await record(phone, 1);
+  const current = (await read(a.web)).items[0];
+  assert.equal(current.denominator, 1);
+  assert.equal(current.strength, 'once');
+  assert.deepEqual((await state()).currentSessionIds, [own]);
+  const choose = (tracking_preference) =>
+    phone.send('profile', { method: 'PATCH', body: { tracking_preference } });
+  assert.equal((await choose('wellbeing')).status, 200);
+  assert.deepEqual((await state()).currentSessionIds, []);
+  const general = await record(a.web, 0);
+  assert.equal((await read(phone)).items[0].denominator, 1);
+  assert.equal((await choose('cycle')).status, 200);
+  assert.deepEqual((await state()).currentSessionIds, []);
+  const newest = await record(phone, -1);
+  const later = (await read(a.web)).items[0];
+  assert.notEqual(later.id, current.id);
+  assert.equal(later.denominator, 1);
+  assert.equal(later.numerator, 0);
+  assert.deepEqual((await state()).currentSessionIds, [newest]);
+  for (const id of [first, recovery, own, general, newest])
+    assert.equal((await phone.send('history/care/' + id)).status, 200);
+});
+
 test('a westward trip keeps the original date and zone for accepted check-ins, including a local date ahead of the new calendar', async (t) => {
   const { a } = await start(t);
   const captureZone = 'Pacific/Kiritimati';

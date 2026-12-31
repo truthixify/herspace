@@ -4,4 +4,8 @@
     <string name="title_activity_main">HerSpace</string>
     <string name="package_name">xyz.herspace.app</string>
     <string name="custom_url_scheme">xyz.herspace.app</string>
+    <string name="cannot_open">HerSpace couldn’t open</string>
+    <string name="opening_label">Opening HerSpace…</string>
+    <string name="restart_app">Check that Android System WebView is enabled and up to date. You can try again without clearing the app’s data.</string>
+    <string name="try_again">Try again</string>
 </resources>

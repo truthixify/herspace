@@ -34,6 +34,7 @@ function device(a, channel) {
     remove: async (ids) => {
       for (const id of ids) saved.delete(id);
     },
+    delivered: async () => [],
     clearDelivered: async () => {},
     pulse: async () => {},
   });

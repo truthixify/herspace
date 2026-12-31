@@ -1,3 +1,4 @@
+import { completeLogReceipt, confirmedLog, confirmedPeriod } from '../www/src/logReceipt.js';
 import { requiresAttention } from '../www/src/native/attention.js';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -70,12 +71,144 @@ const response = (clientEventId: string) => {
     episodeId: original.episodeId,
     timeZone: original.timeZone,
     origin: original.origin,
-    log: { id, created_at: original.occurredAt, log_date: '2026-12-27' },
+    log: {
+      id,
+      created_at: original.occurredAt,
+      log_date: '2026-12-27',
+      symptoms_json: original.payload.symptoms,
+      mood: original.payload.mood,
+      energy_level: original.payload.energy_level,
+      sleep_hours: original.payload.sleep_hours,
+      hydration_glasses: original.payload.hydration_glasses,
+      pain_level: original.payload.pain_level,
+      free_text: original.payload.free_text,
+      fetal_kicks: null,
+      cravings: null,
+      declined_json: [],
+    },
     memoryStatus: 'off',
     safetyLevel: 'urgent',
     safety: localSafety({ ...original, review: false }),
   };
 };
+it('requires independent evidence of the original urgent action after a lower service reply', async () => {
+  const sent = { ...original, ...original.payload };
+  const full = response(sent.clientEventId);
+  const lowered = { ...full, safetyLevel: 'normal', safety: { ...full.safety, level: 'normal' } };
+  const row = {
+    kind: 'log',
+    revision: 1,
+    id: full.log.id,
+    localDate: full.log.log_date,
+    occurredAt: sent.occurredAt,
+    receivedAt: full.receipt.receivedAt,
+    episodeId: sent.episodeId,
+    origin: sent.origin,
+    timeZone: sent.timeZone,
+    value: full.log,
+    urgentReceipt: { clientEventId: sent.clientEventId, memoryStatus: 'off', action: 'maternity' },
+  };
+  const read = vi.fn(async () => row);
+  const restored = await completeLogReceipt(lowered, sent, read);
+  expect(read).toHaveBeenCalledWith('history/log/' + full.log.id + '?urgentReceipt=1');
+  expect(confirmedLog(restored, original, sent)?.safety).toMatchObject({
+    level: 'urgent',
+    guidance: 'maternity',
+    addToVisitBrief: false,
+  });
+  for (const change of [
+    { id: randomUUID() },
+    { kind: 'movement' },
+    { revision: 2 },
+    { episodeId: randomUUID() },
+    { origin: 'web' },
+    { timeZone: 'UTC' },
+    { receivedAt: '2020-01-01T00:00:00Z' },
+    { value: { ...full.log, free_text: 'changed' } },
+    { value: { ...full.log, symptoms_json: [] } },
+    { urgentReceipt: undefined },
+    { urgentReceipt: { ...row.urgentReceipt, action: 'missing' } },
+    { urgentReceipt: { ...row.urgentReceipt, clientEventId: randomUUID() } },
+    { urgentReceipt: { ...row.urgentReceipt, memoryStatus: 'pending' } },
+  ]) {
+    const result = await completeLogReceipt(lowered, sent, async () => ({ ...row, ...change }));
+    expect(confirmedLog(result, original, sent)).toBeUndefined();
+  }
+  const lost = await completeLogReceipt(lowered, sent, async () => undefined);
+  expect(confirmedLog(lost, original, sent)).toBeUndefined();
+  await expect(
+    completeLogReceipt(lowered, sent, async () => {
+      throw new TypeError('Disconnected');
+    }),
+  ).rejects.toThrow(/Disconnected/);
+  const inconsistent = { ...lowered, memoryStatus: 'sending' };
+  expect(await completeLogReceipt(inconsistent, sent, read)).toBe(inconsistent);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('reconciles an older receipt only against the matching stored capture and source revision', async () => {
+  const full = response(original.clientEventId);
+  const { origin, timeZone, ...legacy } = full;
+  const row = {
+    id: legacy.log.id,
+    kind: 'log',
+    revision: 1,
+    origin,
+    timeZone,
+    localDate: legacy.log.log_date,
+    occurredAt: original.occurredAt,
+    receivedAt: legacy.receipt.receivedAt,
+    episodeId: null,
+  };
+  const read = vi.fn(async () => row);
+  expect(await completeLogReceipt(full, original, read)).toBe(full);
+  for (const invalid of [
+    { ...legacy, origin },
+    { ...legacy, timeZone },
+    { ...legacy, receipt: { ...legacy.receipt, clientEventId: randomUUID() } },
+    { ...legacy, receipt: { ...legacy.receipt, revision: 2 } },
+    { ...legacy, log: { ...legacy.log, id: randomUUID() } },
+    {
+      ...legacy,
+      log: { ...legacy.log, id: '../state' },
+      receipt: { ...legacy.receipt, entryId: '../state' },
+    },
+  ]) {
+    expect(
+      confirmedLog(await completeLogReceipt(invalid, original, read), original, original.payload),
+    ).toBeUndefined();
+  }
+  expect(read).not.toHaveBeenCalled();
+  const value = await completeLogReceipt(legacy, original, read);
+  expect(read).toHaveBeenCalledWith('history/log/' + row.id);
+  expect(value).toEqual(full);
+  expect(confirmedLog(value, original, original.payload)?.safety.level).toBe('urgent');
+  for (const changed of [
+    { id: randomUUID() },
+    { revision: 2 },
+    { kind: 'movement' },
+    { episodeId: randomUUID() },
+    { localDate: '2026-12-28' },
+    { occurredAt: '2026-12-28T07:59:59.001Z' },
+    { receivedAt: '2025-01-01T00:00:00.000Z' },
+    { origin: 'web' },
+    { timeZone: 'UTC' },
+  ]) {
+    const reply = await completeLogReceipt(legacy, original, async () => ({ ...row, ...changed }));
+    expect(confirmedLog(reply, original, original.payload)).toBeUndefined();
+  }
+  const movement = vi.fn(async (path: string) =>
+    path.startsWith('history/movement/') ? { ...row, kind: 'movement' } : undefined,
+  );
+  expect(await completeLogReceipt(legacy, { ...original, fetal_kicks: 1 }, movement)).toEqual(full);
+  expect(movement.mock.calls).toEqual([['history/log/' + row.id], ['history/movement/' + row.id]]);
+  await expect(
+    completeLogReceipt(legacy, original, async () => {
+      throw new Error('offline');
+    }),
+  ).rejects.toThrow('offline');
+});
+
 type Sink = Parameters<DraftQueue['sync']>[0];
 async function paired() {
   fixture = await accessFixture();
@@ -593,4 +726,141 @@ it('backs off repeated interruptions without passing later entries or accepting 
   expect(sink.accepted).toHaveBeenCalledTimes(2);
   expect(queue.read().book.items).toHaveLength(0);
   expect(requiresAttention(queue.read())).toBe(false);
+});
+
+it('requires exact context and symptom confirmation before releasing a saved check-in', () => {
+  const saved = response(original.clientEventId);
+  const payload = {
+    ...original.payload,
+    pregnancy_context: 'recent',
+    symptoms: ['spotting', 'fatigue', 'spotting'],
+  };
+  const correct = {
+    ...saved.log,
+    pregnancy_context: 'recent',
+    symptoms_json: ['fatigue', 'spotting'],
+  };
+  for (const log of [
+    { ...correct, pregnancy_context: 'current' },
+    { ...correct, pregnancy_context: null },
+    { ...correct, symptoms_json: undefined },
+    { ...correct, symptoms_json: ['fatigue'] },
+    { ...correct, symptoms_json: ['bleeding', 'fatigue'] },
+  ])
+    expect(confirmedLog({ ...saved, log }, original, payload)).toBeUndefined();
+  expect(confirmedLog({ ...saved, log: correct }, original, payload)?.log).toMatchObject(correct);
+});
+
+it.each(['ios', 'android'] as const)(
+  'stores an uncertainty answer alone and preserves it across reopening on %s',
+  async (origin) => {
+    const storage = new DeviceFile();
+    const file = new DraftFile(storage);
+    const queue = await file.open(target, origin);
+    const payload = {
+      ...original.payload,
+      minimumLevel: 'normal' as const,
+      symptoms: [],
+      pain_level: null,
+      pregnancy_context: 'uncertain' as const,
+    };
+    await queue.append({ ...original, origin, payload });
+    expect(queue.read().book.alert).toBe(false);
+    queue.close();
+    const reopened = await new DraftFile(storage).open(target, origin);
+    expect(reopened.read().book.items).toHaveLength(1);
+    expect(reopened.read().book.items[0]).toMatchObject({
+      origin,
+      episodeId: null,
+      payload,
+      clientEventId: original.clientEventId,
+    });
+  },
+);
+
+it('releases only the saved check-in values, warnings and movement count, including exact zero ratings and declined fields', async () => {
+  const book = new DeviceFile();
+  const queue = await new DraftFile(book).open(target, 'ios');
+  const payload = {
+    ...original.payload,
+    cravings: 'Pears',
+    declined: ['mood' as const],
+    sleep_hours: 0,
+    hydration_glasses: 0,
+    energy_level: 2,
+    free_text: 'Took a walk',
+  };
+  await queue.append({ ...original, payload });
+  const accepted = vi.fn();
+  const result = response(original.clientEventId);
+  const log = {
+    ...result.log,
+    cravings: 'Pears',
+    declined_json: ['mood'],
+    sleep_hours: 0,
+    hydration_glasses: 0,
+    energy_level: 2,
+    free_text: 'Took a walk',
+  };
+  const saved = { ...result, log };
+  const attempt = async (value: object) =>
+    queue.sync({ verify: async () => target, send: async () => value, accepted });
+  for (const invalid of [
+    ...[
+      { free_text: '' },
+      { cravings: null },
+      { mood: 'low' },
+      { declined_json: [] },
+      { energy_level: 3 },
+      { hydration_glasses: null },
+      { pain_level: null },
+      { sleep_hours: null },
+      { fetal_kicks: 1 },
+    ].map((patch) => ({ ...saved, log: { ...log, ...patch } })),
+    { ...saved, safetyLevel: 'normal', safety: { ...result.safety, level: 'normal' } },
+    { ...saved, memoryStatus: 'sending' },
+  ]) {
+    await attempt(invalid);
+    expect(queue.read().status).toBe('unverified');
+    expect(queue.read().book.items[0]?.payload).toEqual(payload);
+    expect(accepted).not.toHaveBeenCalled();
+  }
+  await attempt(saved);
+  expect(queue.read().book.items).toEqual([]);
+  expect(accepted).toHaveBeenCalledOnce();
+  const movement = {
+    ...result,
+    log: { ...result.log, symptoms_json: [], pain_level: null, fetal_kicks: 1 },
+  };
+  const kick = { fetal_kicks: 1 };
+  expect(confirmedLog(movement, original, kick)).toBeDefined();
+  for (const count of [0, null, 2, undefined])
+    expect(
+      confirmedLog({ ...movement, log: { ...movement.log, fetal_kicks: count } }, original, kick),
+    ).toBeUndefined();
+});
+
+it('does not replace a period form with a receipt for a different flow, end, note or revision', () => {
+  const payload = {
+    start_date: '2026-12-24',
+    end_date: '2026-12-26',
+    flow_intensity: 'light',
+    notes: 'Morning',
+  };
+  const { receipt } = response(original.clientEventId);
+  const period = { ...payload, id: receipt.entryId, created_at: original.occurredAt };
+  expect(confirmedPeriod({ receipt, period }, original, payload)).toBe(true);
+  const screened = { ...payload, currentOrRecentPregnancy: true, minimumLevel: 'urgent' };
+  expect(confirmedPeriod({ receipt, period }, original, screened)).toBe(false);
+  for (const level of ['normal', 'caution', 'urgent'])
+    expect(confirmedPeriod({ receipt, period, safety: { level } }, original, screened)).toBe(
+      level === 'urgent',
+    );
+  for (const patch of [{ end_date: null }, { flow_intensity: 'heavy' }, { notes: '' }])
+    expect(confirmedPeriod({ receipt, period: { ...period, ...patch } }, original, payload)).toBe(
+      false,
+    );
+  expect(confirmedPeriod({ receipt: { ...receipt, revision: 2 }, period }, original, payload)).toBe(
+    false,
+  );
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { nativeDevice, type PrivacyState } from './runtime';
+import { nativeDevice, phone, type PrivacyState } from './runtime';
+import { effectiveWindow } from './offline';
 import { usePending } from './drafts';
 
 const choices = [
@@ -9,7 +10,8 @@ const choices = [
   [300, 'After five minutes'],
 ] as const;
 export function AppLock() {
-  const window = usePending()?.book.offline;
+  const book = usePending()?.book;
+  const window = book && effectiveWindow(book, phone.pairing);
   const [status, set] = useState<PrivacyState>();
   const [busy, wait] = useState(false);
   const [notice, say] = useState('');

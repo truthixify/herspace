@@ -4,7 +4,7 @@ import {
   cravings,
   observationText,
 } from '../../../src/domain/check-in.js';
-import { confirmedLog } from '../logReceipt.js';
+import { confirmedLog, type SavedLog } from '../logReceipt.js';
 import { z } from 'zod';
 import {
   evaluateClinicalSafety,
@@ -12,7 +12,8 @@ import {
   type Safety,
 } from '../../../src/domain/safety-rules.js';
 
-import { permission, type WindowRecord } from './offline.js';
+import { pregnancyContext } from '../../../src/domain/tracking.js';
+import { effectiveWindow, permission, type Pair, type WindowRecord } from './offline.js';
 const level = z.enum(['normal', 'caution', 'urgent']);
 const checkIn = z.strictObject({
   log_date: z.iso.date().optional(),
@@ -28,6 +29,7 @@ const checkIn = z.strictObject({
   sleep_hours: z.number().min(0).max(24).nullable(),
   hydration_glasses: z.int().nonnegative().nullable(),
   currentOrRecentPregnancy: z.boolean(),
+  pregnancy_context: pregnancyContext.nullable().optional(),
   free_text: z.string().max(4000),
   minimumLevel: level,
 });
@@ -55,6 +57,13 @@ const item = record
   .extend({ review: z.boolean(), resolution: z.literal('original').optional() })
   .refine((row) => !row.resolution || (!!row.episodeId && 'fetal_kicks' in row.payload));
 const address = { scope: z.uuid(), endpoint: z.string().min(1) };
+const notificationId = z.int().positive().max(0x7fffffff);
+const registration = z.strictObject({ id: notificationId, marker: z.uuid() });
+const periodAlerts = z.strictObject({
+  deviceId: z.uuid(),
+  ids: z.array(notificationId).max(128),
+  registrations: z.array(registration).max(512).optional(),
+});
 const previous = z.strictObject({ version: z.literal(1), ...address, items: z.array(record) });
 const current = z.strictObject({
   version: z.literal(2),
@@ -62,6 +71,7 @@ const current = z.strictObject({
   items: z.array(item),
   alert: z.boolean(),
   offline: permission.optional(),
+  periodAlerts: periodAlerts.optional(),
   read: z.string().max(128).optional(),
 });
 type Book = z.infer<typeof current>;
@@ -82,6 +92,7 @@ export type Status =
 const wrongSpace =
   'These drafts belong to another space. Reconnect the original account and service.';
 const storageError = 'Protected storage is unavailable. Check free space and try again.';
+class ProtectedWriteFailure extends Error {}
 const empty = (owner: Target): Book => ({
   version: 2,
   items: [],
@@ -100,6 +111,7 @@ export function localSafety(draft: Draft): Safety {
           minimumLevel: info.minimumLevel,
           painLevel: info.pain_level,
           currentOrRecentPregnancy: info.currentOrRecentPregnancy,
+          pregnancyContext: info.pregnancy_context,
         }
       : {}),
   });
@@ -120,11 +132,55 @@ function matches(saved: Target, expected: Target) {
   return saved.scope === expected.scope && saved.endpoint === expected.endpoint;
 }
 
+function restrictWindow(book: Book, pair: Pair) {
+  const entry = book.offline;
+  if (
+    !entry ||
+    pair.limit === undefined ||
+    !matches(book, pair) ||
+    entry.deviceId !== pair.deviceId ||
+    entry.platform !== pair.platform
+  )
+    return book;
+  const offline = effectiveWindow(book, pair);
+  return offline === entry ? book : { ...book, offline };
+}
+
 export class DraftFile {
   private writes: Promise<void> = Promise.resolve();
   private version = 0;
   private current?: DraftQueue;
   constructor(private store: Storage) {}
+  private async persist(next: Book) {
+    try {
+      await this.store.saveDrafts(
+        next.items.length || next.alert || next.read || next.offline || next.periodAlerts
+          ? { value: JSON.stringify(next) }
+          : {},
+      );
+    } catch {
+      throw new ProtectedWriteFailure(storageError);
+    }
+  }
+  async restrict(pair: Pair) {
+    if (pair.limit === undefined) return true;
+    try {
+      const writer = await this.serial(async () => {
+        if (this.current?.isOpen) return this.current;
+        const { value } = await this.store.drafts();
+        if (value === undefined) return;
+        const book = decode(value);
+        if (book.version !== 2) return;
+        const next = restrictWindow(book, pair);
+        if (next !== book) await this.persist(next);
+      });
+      await writer?.restrict(pair);
+      return true;
+    } catch (error) {
+      if (error instanceof ProtectedWriteFailure) return false;
+      throw error;
+    }
+  }
   private serial<T>(operation: () => Promise<T>) {
     const next = this.writes.then(operation);
     this.writes = next.then(
@@ -187,15 +243,7 @@ export class DraftFile {
         (next) =>
           this.serial(async () => {
             check();
-            try {
-              await this.store.saveDrafts(
-                next.items.length || next.alert || next.read || next.offline
-                  ? { value: JSON.stringify(next) }
-                  : {},
-              );
-            } catch {
-              throw new Error(storageError);
-            }
+            await this.persist(next);
             check();
           }),
         platform,
@@ -212,6 +260,7 @@ export class DraftQueue {
   private interruptions = 0;
   private abort = new AbortController();
   private listeners = new Set<() => void>();
+  private confirmations = new Set<(receipt: SavedLog) => void>();
   private snapshot: { book: Book; status: Status };
   private closed = false;
   constructor(
@@ -228,7 +277,19 @@ export class DraftQueue {
       this.listeners.delete(fn);
     };
   };
+  onConfirmed(fn: (receipt: SavedLog) => void) {
+    this.confirmations.add(fn);
+    return () => {
+      this.confirmations.delete(fn);
+    };
+  }
   read = () => this.snapshot;
+  get isOpen() {
+    return !this.closed;
+  }
+  restrict(pair: Pair) {
+    return this.update((book) => restrictWindow(book, pair), undefined, true);
+  }
   private show(status: Status) {
     if (this.closed) return;
     this.snapshot = { book: this.book, status };
@@ -269,6 +330,38 @@ export class DraftQueue {
     });
     this.work = operation.catch(() => {});
     return operation;
+  }
+  periodAlerts(deviceId: string) {
+    return {
+      read: () => {
+        this.guard();
+        const saved = this.book.periodAlerts;
+        return saved?.deviceId === deviceId ? [...saved.ids] : [];
+      },
+      registrations: () => {
+        this.guard();
+        const saved = this.book.periodAlerts;
+        return saved?.deviceId === deviceId ? [...(saved.registrations ?? [])] : [];
+      },
+      save: (ids: number[], registrations: z.infer<typeof registration>[] = []) =>
+        this.update(
+          (book) => {
+            const next =
+              ids.length || registrations.length
+                ? periodAlerts.parse({
+                    deviceId,
+                    ids,
+                    registrations: registrations.length ? registrations : undefined,
+                  })
+                : undefined;
+            return JSON.stringify(book.periodAlerts) === JSON.stringify(next)
+              ? book
+              : { ...book, periodAlerts: next };
+          },
+          undefined,
+          true,
+        ),
+    };
   }
   configure(offline?: WindowRecord) {
     return this.update(
@@ -338,6 +431,7 @@ export class DraftQueue {
     this.closed = true;
     this.abort.abort();
     this.listeners.clear();
+    this.confirmations.clear();
   }
   sync(service: Sync) {
     this.running ??= this.drain(service).finally(() => {
@@ -410,6 +504,7 @@ export class DraftQueue {
       } catch {
         return;
       }
+      for (const receive of this.confirmations) receive(reply);
     }
     if (!this.closed && this.snapshot.status === 'syncing') this.show('ready');
   }

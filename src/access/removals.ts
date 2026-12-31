@@ -1,3 +1,5 @@
+import { retireReports } from '../storage/turns.js';
+import { invalidatePatterns } from '../storage/patterns.js';
 import { retireAnswers } from '../storage/citations.js';
 import { memoryTargets } from '../storage/memory.js';
 import { randomUUID } from 'node:crypto';
@@ -63,7 +65,26 @@ const status = (request: Request, now: number) => ({
   otherProviders: 'check-retention',
   devices: request.kind === 'memory' ? 'not-requested' : 'clear-on-contact',
 });
-export type RemovalStatus = ReturnType<typeof status>;
+export type RemovalStatus = ReturnType<typeof status> & {
+  service?: 'waiting' | 'pending' | 'blocked' | 'retired';
+  serviceAt?: string | null;
+};
+
+export function initializeRemovalStorage(db: DatabaseSync, schema: 'main' | 'rights') {
+  db.exec(`CREATE TABLE IF NOT EXISTS ${schema}.removals(
+        id TEXT PRIMARY KEY,environment TEXT NOT NULL,operation TEXT NOT NULL,kind TEXT NOT NULL,created INTEGER NOT NULL,
+        active TEXT NOT NULL,active_at INTEGER,memory TEXT NOT NULL,backup_at INTEGER,authorized INTEGER NOT NULL,
+        UNIQUE(environment,operation)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS ${schema}.suppressed(
+        environment TEXT NOT NULL,source TEXT NOT NULL,receipt TEXT NOT NULL,PRIMARY KEY(environment,source)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS ${schema}.suppressed_files(environment TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(environment,digest)) STRICT;
+      CREATE TABLE IF NOT EXISTS ${schema}.withdrawn(environment TEXT NOT NULL,purpose TEXT NOT NULL,decision INTEGER NOT NULL,at TEXT NOT NULL,PRIMARY KEY(environment,purpose)) STRICT;
+      CREATE TABLE IF NOT EXISTS ${schema}.retired_memory(environment TEXT NOT NULL,source TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(environment,source)) STRICT;
+      CREATE TABLE IF NOT EXISTS ${schema}.cleanup_targets(receipt TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(receipt,source)) STRICT;
+`);
+}
 
 export class RemovalLedger {
   private working = new Map<string, Promise<RemovalStatus>>();
@@ -72,21 +93,9 @@ export class RemovalLedger {
       Partial<Pick<AccessRegistry, 'disconnect'>>,
     private readonly cleanup: Cleanup,
   ) {
-    registry.db.exec(`
-      CREATE TABLE IF NOT EXISTS removals(
-        id TEXT PRIMARY KEY,environment TEXT NOT NULL,operation TEXT NOT NULL,kind TEXT NOT NULL,created INTEGER NOT NULL,
-        active TEXT NOT NULL,active_at INTEGER,memory TEXT NOT NULL,backup_at INTEGER,authorized INTEGER NOT NULL,
-        UNIQUE(environment,operation)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS suppressed(
-        environment TEXT NOT NULL,source TEXT NOT NULL,receipt TEXT NOT NULL,PRIMARY KEY(environment,source)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS suppressed_files(environment TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(environment,digest)) STRICT;
-      CREATE TABLE IF NOT EXISTS withdrawn(environment TEXT NOT NULL,purpose TEXT NOT NULL,decision INTEGER NOT NULL,at TEXT NOT NULL,PRIMARY KEY(environment,purpose)) STRICT;
-      CREATE TABLE IF NOT EXISTS retired_memory(environment TEXT NOT NULL,source TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(environment,source)) STRICT;
-      CREATE TABLE IF NOT EXISTS cleanup_targets(receipt TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(receipt,source)) STRICT;
-      UPDATE removals SET memory='blocked' WHERE memory='processing';
-    `);
+    if (!registry.db.prepare("SELECT 1 FROM pragma_database_list WHERE name='rights'").get())
+      initializeRemovalStorage(registry.db, 'main');
+    registry.db.exec("UPDATE removals SET memory='blocked' WHERE memory='processing';");
   }
   private get(environment: string, id: string) {
     const row = this.registry.db
@@ -201,58 +210,7 @@ export class RemovalLedger {
       .run(environment, purpose, decision, at);
   }
   protect(environment: string, space: DatabaseSync) {
-    const { db } = this.registry;
-    for (const row of db
-      .prepare('SELECT purpose,decision,at FROM withdrawn WHERE environment=? ORDER BY decision')
-      .all(environment)) {
-      const last = space
-        .prepare(
-          "SELECT * FROM consent_events WHERE profile_id='owner' AND purpose=? ORDER BY id DESC LIMIT 1",
-        )
-        .get(String(row.purpose));
-      if (!last?.granted || Number(last.id) > Number(row.decision)) continue;
-      space
-        .prepare(
-          `INSERT INTO consent_events(id,profile_id,purpose,version,granted,destination,effective_at)
-        SELECT MAX(?,COALESCE(MAX(id)+1,1)),'owner',?,?,0,?,? FROM consent_events`,
-        )
-        .run(
-          Number(row.decision),
-          String(row.purpose),
-          Number(last.version),
-          String(last.destination),
-          String(row.at),
-        );
-      if (row.purpose === 'memory' || row.purpose === 'document-memory')
-        space
-          .prepare(
-            `UPDATE provider_jobs SET status='cancelled',next_at=NULL,lease_until=NULL WHERE destination='memory'
-        AND status NOT IN ('complete','cancelled') AND (document_grant_id IS NOT NULL OR ?='memory')`,
-          )
-          .run(row.purpose);
-    }
-    for (const row of db
-      .prepare('SELECT source,revision FROM retired_memory WHERE environment=?')
-      .all(environment)) {
-      const args = [String(row.source), Number(row.revision)] as const;
-      space
-        .prepare(
-          "DELETE FROM memory_sources WHERE profile_id='owner' AND source_id=? AND revision<=?",
-        )
-        .run(...args);
-      space
-        .prepare(
-          `UPDATE provider_jobs SET status='cancelled',next_at=NULL,lease_until=NULL
-        WHERE profile_id='owner' AND destination='memory' AND source_id=? AND revision<=?`,
-        )
-        .run(...args);
-      space
-        .prepare(
-          `UPDATE medical_records SET pinecone_synced=0 WHERE profile_id='owner' AND id=? AND
-        NOT EXISTS(SELECT 1 FROM entry_sources WHERE source_id=medical_records.id AND revision>?)`,
-        )
-        .run(...args);
-    }
+    protectStore(this.registry.db, environment, space);
   }
   memory(environment: string, operation: string, space: DatabaseSync) {
     const { db } = this.registry;
@@ -336,7 +294,7 @@ export class RemovalLedger {
       .all()
       .map((r) => ({ environment: String(r.environment), id: String(r.id) }));
   }
-  async deliver(environment: string, id: string, authorize = false) {
+  async deliver(environment: string, id: string, authorize = false, prepare?: () => Promise<void>) {
     const action = this.get(environment, id);
     const current = this.working.get(id);
     if (current) return current;
@@ -352,7 +310,10 @@ export class RemovalLedger {
       .map((r) => String(r.source));
     db.prepare("UPDATE removals SET memory='processing' WHERE id=?").run(id);
     const work = Promise.resolve()
-      .then(() => this.cleanup({ environment, sourceIds: ids, receiptId: id }))
+      .then(async () => {
+        await prepare?.();
+        return this.cleanup({ environment, sourceIds: ids, receiptId: id });
+      })
       .catch(() => 'blocked' as const)
       .then((result) => {
         transaction(db, () => {
@@ -388,6 +349,66 @@ export class RemovalLedger {
   }
 }
 
+export function protectStore(db: DatabaseSync, environment: string, space: DatabaseSync) {
+  for (const row of db
+    .prepare('SELECT purpose,decision,at FROM withdrawn WHERE environment=? ORDER BY decision')
+    .all(environment)) {
+    const last = space
+      .prepare(
+        "SELECT * FROM consent_events WHERE profile_id='owner' AND purpose=? ORDER BY id DESC LIMIT 1",
+      )
+      .get(String(row.purpose));
+    if (!last?.granted || Number(last.id) > Number(row.decision)) continue;
+    space
+      .prepare(
+        `INSERT INTO consent_events(id,profile_id,purpose,version,granted,destination,effective_at)
+        SELECT MAX(?,COALESCE(MAX(id)+1,1)),'owner',?,?,0,?,? FROM consent_events`,
+      )
+      .run(
+        Number(row.decision),
+        String(row.purpose),
+        Number(last.version),
+        String(last.destination),
+        String(row.at),
+      );
+    if (row.purpose === 'box')
+      space.prepare("DELETE FROM box_locations WHERE profile_id='owner'").run();
+    if (row.purpose === 'memory') {
+      retireAnswers(space, 'owner');
+      invalidatePatterns(space, 'owner');
+    }
+    if (row.purpose === 'model' || row.purpose === 'document-model') retireReports(space, 'owner');
+    if (row.purpose === 'memory' || row.purpose === 'document-memory')
+      space
+        .prepare(
+          `UPDATE provider_jobs SET status='cancelled',next_at=NULL,lease_until=NULL WHERE destination='memory'
+        AND status NOT IN ('complete','cancelled') AND (document_grant_id IS NOT NULL OR ?='memory')`,
+        )
+        .run(row.purpose);
+  }
+  for (const row of db
+    .prepare('SELECT source,revision FROM retired_memory WHERE environment=?')
+    .all(environment)) {
+    const args = [String(row.source), Number(row.revision)] as const;
+    space
+      .prepare(
+        "DELETE FROM memory_sources WHERE profile_id='owner' AND source_id=? AND revision<=?",
+      )
+      .run(...args);
+    space
+      .prepare(
+        `UPDATE provider_jobs SET status='cancelled',next_at=NULL,lease_until=NULL
+        WHERE profile_id='owner' AND destination='memory' AND source_id=? AND revision<=?`,
+      )
+      .run(...args);
+    space
+      .prepare(
+        `UPDATE medical_records SET pinecone_synced=0 WHERE profile_id='owner' AND id=? AND
+        NOT EXISTS(SELECT 1 FROM entry_sources WHERE source_id=medical_records.id AND revision>?)`,
+      )
+      .run(...args);
+  }
+}
 export function sharedSources(db: DatabaseSync) {
   return db
     .prepare(

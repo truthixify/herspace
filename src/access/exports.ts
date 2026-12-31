@@ -1,3 +1,7 @@
+import { sourceSchema } from '../storage/history.js';
+import { recordView } from '../vault/review.js';
+import { readableHistory } from './export-text.js';
+import { transaction } from '../storage/db.js';
 import { careRecord } from '../storage/care.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ServerResponse } from 'node:http';
@@ -21,7 +25,17 @@ const exportRow = z.object({
   expires: z.number(),
 });
 const day = 86400000;
-export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
+const sections = {
+  log: 'check_ins',
+  movement: 'check_ins',
+  period: 'periods',
+  appointment: 'appointments',
+  report: 'reports',
+  care: 'care',
+  conversation: 'conversations',
+} as const;
+
+function portableHistory(db: DatabaseSync, at: Date) {
   const store = repositories(db);
   const profile = store.profiles.get('owner');
   if (!profile) throw new HTTPError(404, 'Your space is unavailable.');
@@ -29,8 +43,12 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
     .prepare(
       "SELECT * FROM entry_sources WHERE profile_id='owner' AND removed_at IS NULL ORDER BY local_date,occurred_at,source_id",
     )
-    .all();
-  function rows(table: string) {
+    .all()
+    .map((raw) => {
+      const row = sourceSchema.parse(raw);
+      return { ...row, section: sections[row.kind] };
+    });
+  function rows(table: string): Record<string, unknown>[] {
     return db
       .prepare('SELECT * FROM ' + table + " WHERE profile_id='owner'")
       .all()
@@ -44,7 +62,8 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
         ),
       );
   }
-  const data = {
+  return {
+    schemaVersion: 1,
     generatedAt: at.toISOString(),
     profile,
     units: {
@@ -56,6 +75,11 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
       hydration_glasses: 'glasses',
       fetal_kicks: 'reported movements',
       dates: 'local calendar day in the source time zone',
+      durationMs: 'milliseconds',
+      elapsedMs: 'milliseconds',
+      average_cycle_length: 'days',
+      average_period_length: 'days',
+      helped: '1 helpful, 0 unsure, -1 unhelpful',
       lab_results: 'individual report units',
     },
     sources: entries,
@@ -84,46 +108,77 @@ export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
       outcome: JSON.parse(String(row.outcome)),
     })),
     conversation_evidence: rows('conversation_evidence'),
-    reports: rows('medical_records'),
+    reports: rows('medical_records').map((row) => {
+      const record = store.records.get(String(row.id));
+      if (!record || record.profile_id !== 'owner')
+        throw new HTTPError(409, 'A report changed. Check your history.');
+      const view = recordView(store, record);
+      return {
+        ...row,
+        biomarkers: view.biomarkers_json,
+        summary: view.summary,
+        review_status: view.reviewStatus,
+        source_version: view.sourceVersion,
+        reviewed_at: view.reviewedAt,
+        outdated: view.outdated,
+      };
+    }),
+    documents: db
+      .prepare(
+        `SELECT source_id,version,filename,mime,sha256,parser,reported_date,length(original) AS bytes
+      FROM report_documents WHERE profile_id='owner' ORDER BY source_id,version`,
+      )
+      .all(),
     box_sources: rows('box_sources').map(({ grant_id, ...source }) => source),
     brief_copies: rows('box_brief_parts'),
     box_locations: rows('box_locations').map(({ grant_id, revision, ...location }) => location),
     extractions: rows('report_extractions'),
     reviews: rows('report_reviews'),
-    corrections: rows('entry_versions'),
-    consent: rows('consent_events'),
+    corrections: rows('entry_versions')
+      .map((row) => ({
+        ...row,
+        source_id: String(row.source_id),
+        revision: Number(row.revision),
+        changed_at: String(row.changed_at),
+        snapshot: row.snapshot,
+      }))
+      .sort((a, b) => a.changed_at.localeCompare(b.changed_at) || a.revision - b.revision),
+    consent: rows('consent_events').map(({ destination, ...decision }) => decision),
+    alert_preferences: rows('inbox_preferences').map(
+      ({ category, enabled, revision, changed }) => ({
+        category,
+        enabled: enabled === 1,
+        revision,
+        changed_at: new Date(Number(changed)).toISOString(),
+      }),
+    ),
+    alert_actions: rows('inbox_actions').map(
+      ({ item_id, revision, action, requested_at, acted_at }) => ({
+        item_id,
+        revision,
+        action,
+        requested_at: new Date(Number(requested_at)).toISOString(),
+        acted_at: new Date(Number(acted_at)).toISOString(),
+      }),
+    ),
     reminders: rows('reminders'),
   };
-  if (kind === 'json') return Buffer.from(JSON.stringify(data, null, 2) + '\n');
-  const lines = [
-    'HerSpace • Private health history',
-    [profile.display_name, profile.timezone].filter(Boolean).join(' · '),
-    'Prepared ' + data.generatedAt,
-    'Keep this file private. It contains sensitive records and previous versions.',
-    '',
-  ];
-  function readable(value: unknown, level = 0) {
-    if (!value || typeof value !== 'object') return String(value ?? '—');
-    const block: string[] = [];
-    for (const [label, item] of Object.entries(value)) {
-      if (item === null || item === '') continue;
-      const key = label.replaceAll('_', ' ');
-      const nested = typeof item === 'object';
-      block.push(
-        '  '.repeat(level) + key + '  ' + (nested ? '\n' : '') + readable(item, level + 1),
-      );
-    }
-    return block.join('\n');
+}
+
+export type PortableHistory = ReturnType<typeof portableHistory>;
+
+export function exportContents(db: DatabaseSync, kind: ExportFormat, at: Date) {
+  const ownRead = !db.isTransaction;
+  if (ownRead) db.exec('BEGIN');
+  let data: PortableHistory;
+  try {
+    data = portableHistory(db, at);
+  } finally {
+    if (ownRead) db.exec('ROLLBACK');
   }
-  for (const [title, values] of Object.entries(data)) {
-    if (title === 'generatedAt') continue;
-    lines.push(title.replaceAll('_', ' ').toUpperCase());
-    if (!Array.isArray(values)) lines.push(readable(values));
-    else if (!values.length) lines.push('No entries.');
-    else for (const value of values) lines.push(readable(value), '');
-    lines.push('');
-  }
-  return Buffer.from(lines.join('\n'));
+  return Buffer.from(
+    kind === 'json' ? JSON.stringify(data, null, 2) + '\n' : readableHistory(data),
+  );
 }
 
 export class ExportLedger {
@@ -149,14 +204,28 @@ export class ExportLedger {
       .parse(body);
     if (key !== input.operationId)
       throw new HTTPError(422, 'Use the same request ID to retry an export.');
+    auth.check();
     const { db, now } = this.registry;
-    const previous = db
-      .prepare('SELECT id,format,device FROM exports WHERE environment=? AND operation=?')
-      .get(auth.environment, digest(key));
-    if (previous && (previous.format !== input.format || previous.device !== auth.device.id))
-      throw new HTTPError(409, 'Another export uses this request ID.');
-    const id = previous ? String(previous.id) : randomUUID();
-    if (!previous)
+    const id = transaction(db, () => {
+      this.expire();
+      const previous = db
+        .prepare('SELECT id,format,device FROM exports WHERE environment=? AND operation=?')
+        .get(auth.environment, digest(key));
+      if (previous && (previous.format !== input.format || previous.device !== auth.device.id))
+        throw new HTTPError(409, 'Another export uses this request ID.');
+      if (previous) return String(previous.id);
+      if (
+        db
+          .prepare(
+            `SELECT 1 FROM exports WHERE environment=? AND device=? AND format=? AND status IN ('ready','transferring')`,
+          )
+          .get(auth.environment, auth.device.id, input.format)
+      )
+        throw new HTTPError(
+          409,
+          'An export in this format is still available on this device. Check your downloads.',
+        );
+      const id = randomUUID();
       db.prepare("INSERT INTO exports VALUES(?,?,?,?,?,?,?,'ready')").run(
         id,
         auth.environment,
@@ -166,7 +235,19 @@ export class ExportLedger {
         now,
         now + day,
       );
+      return id;
+    });
     return this.status(auth, id);
+  }
+  available(auth: RequestAuthority) {
+    auth.check();
+    this.expire();
+    return this.registry.db
+      .prepare(
+        "SELECT * FROM exports WHERE environment=? AND device=? AND status IN ('ready','transferring') ORDER BY created DESC",
+      )
+      .all(auth.environment, auth.device.id)
+      .map((row) => this.describe(exportRow.parse(row)));
   }
   private get(auth: RequestAuthority, id: string) {
     auth.check();
@@ -195,9 +276,11 @@ export class ExportLedger {
       });
   }
   status(auth: RequestAuthority, id: string) {
-    const row = this.get(auth, id);
+    return this.describe(this.get(auth, id));
+  }
+  private describe(row: z.infer<typeof exportRow>) {
     return {
-      id,
+      id: row.id,
       status: row.status,
       format: row.format,
       createdAt: new Date(row.created).toISOString(),
@@ -226,6 +309,7 @@ export class ExportLedger {
         .prepare("UPDATE exports SET status=? WHERE id=? AND status='transferring'")
         .run(status, id);
     let payload: Buffer | undefined;
+    let finalChunk = false;
     try {
       payload = prepare(row.format);
       const json = row.format === 'json';
@@ -249,6 +333,14 @@ export class ExportLedger {
         if (res.destroyed) break;
         verify();
         const chunk = payload.subarray(start, start + 16384);
+        if (start + chunk.length === payload.length) {
+          finalChunk = true;
+          await new Promise<void>((resolve) => {
+            res.once('close', resolve);
+            res.end(chunk, resolve);
+          });
+          break;
+        }
         await new Promise<void>((resolve, reject) => {
           const close = () => resolve();
           res.once('close', close);
@@ -259,20 +351,17 @@ export class ExportLedger {
           });
         });
       }
-      if (!res.destroyed) {
-        verify();
-        await new Promise<void>((resolve) => {
-          res.once('close', resolve);
-          res.end(resolve);
-        });
-      }
     } catch (error) {
       if (!res.headersSent) throw error;
       res.destroy();
     } finally {
       payload?.fill(0);
       finalize(
-        res.writableFinished ? 'retrieved' : this.registry.now >= row.expires ? 'expired' : 'ready',
+        res.writableFinished
+          ? 'retrieved'
+          : finalChunk || this.registry.now >= row.expires
+            ? 'expired'
+            : 'ready',
       );
     }
   }

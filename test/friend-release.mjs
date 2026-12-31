@@ -209,6 +209,29 @@ test('a later text revision invalidates in-flight selection before speech or per
   assert.equal(v.calls().length, 1);
 });
 
+test('a corrected voice question cannot be moved through a different episode, including after recovery', async (t) => {
+  const v = await setup(t);
+  const { body } = await v.request(recorded(0.18));
+  await v.waitFor(body.id, 1);
+  const edited = await v.correct(body.id, 1, 'When is my next period?');
+  assert.equal(edited.status, 200);
+  const revision = edited.body.review.revision;
+  const episode = await v.phone.captured('pregnancies', {});
+  assert.equal(episode.status, 200);
+  assert.equal((await v.ask(body.id, revision)).status, 409);
+  const end = await v.phone.send('pregnancies/' + episode.body.episodeId, {
+    method: 'PATCH',
+    headers: { 'If-Match': '"1"' },
+    body: { action: 'end', support: 'recovery' },
+  });
+  assert.equal(end.status, 200);
+  assert.equal((await v.ask(body.id, revision)).status, 409);
+  const saved = await v.phone.send('history/conversation/' + body.id);
+  assert.equal(saved.body.review.stage, 'corrected');
+  assert.equal(saved.body.value.transcript, 'When is my next period?');
+  assert.equal(saved.body.value.audio_available, 0);
+});
+
 test('all optional permissions can be withdrawn before correcting and submitting without resending audio', async (t) => {
   const v = await setup(t);
   await v.outcome();

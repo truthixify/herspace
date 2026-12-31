@@ -61,12 +61,53 @@ test('scoped device sheet and fresh device removal use the compiled application 
   );
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.name));
+  const labels = Array.from({ length: 6 }, (_, index) => 'D'.repeat(63) + index);
+  for (const name of labels) {
+    const peer = await verifiedClient(s, 'android', 'reconnect', web.user);
+    const { pairingToken } = (await peer.start()).body;
+    const paired = await s.perform('/api/devices/pair', {
+      client: peer.client,
+      headers: peer.headers,
+      body: { pairingToken, name, reconnect: true },
+    });
+    assert.equal(paired.status, 200);
+  }
   page.setDefaultTimeout(7000);
   await installAccessibilityChecks(page);
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.goto(origin + '/app');
   await button('Account & privacy').click();
+  await button('Devices').waitFor();
+  await page.locator('#device-count').filter({ hasText: /^8$/ }).waitFor();
+  assert.equal(await page.locator('.paired-row').count(), 0);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button('Devices').click();
   await button('Remove My ios').waitFor();
+  assert.equal(await page.locator('.paired-row').count(), 8);
+  const last = page.locator('.paired-row').last();
+  await last.scrollIntoViewIfNeeded();
+  assert.equal(await last.isVisible(), true);
+  assert.equal(
+    await page
+      .locator('.paired-row')
+      .evaluateAll((rows) =>
+        rows.every(
+          (row) =>
+            row.scrollWidth <= row.clientWidth && row.getBoundingClientRect().right <= innerWidth,
+        ),
+      ),
+    true,
+  );
+  await button('Remove ' + labels[0]).click();
+  await button('Cancel').click();
+  await button('Remove ' + labels[0]).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button('Refresh devices').click();
+  await page.getByText(/This browser · Last used/).waitFor();
+  assert.equal(await button('Remove Browser').count(), 0);
+  await button('Back to account').click();
+  assert.equal(await button('Devices').evaluate((b) => b === document.activeElement), true);
+  await button('Devices').click();
   await auditScreen(page, 'light', 'device-access');
   assert.equal(await page.evaluate(() => document.cookie.includes('herspace_device')), false);
   await button('Remove My ios').click();
@@ -94,6 +135,7 @@ test('scoped device sheet and fresh device removal use the compiled application 
   await context.close();
 });
 
+import { untilValue } from './index-harness.mjs';
 import { backgroundBrowser } from './background-browser.mjs';
 test('Chrome hides the open sheet and rechecks the device before displaying a private frame after returning', async (t) => {
   const s = await privateServices(t);
@@ -143,8 +185,37 @@ test('Chrome hides the open sheet and rechecks the device before displaying a pr
       `fetch('/api/profile/setup',{method:'PUT',headers:${JSON.stringify({ 'x-herspace-request': '1', 'content-type': 'application/json', 'idempotency-key': id, 'x-herspace-scope': current.scope, 'x-herspace-device': current.deviceId })},body:JSON.stringify(${JSON.stringify(body)})}).then(r=>r.status)`,
     );
     assert.equal(setup, 200);
+    const feeds = [];
+    s.effects.intercept = (response, url, options) => {
+      if (url.pathname === '/api/events' && response.status === 200) feeds.push(options.signal);
+      return response;
+    };
+    const activeFeeds = () => feeds.filter((signal) => !signal.aborted).length;
+    const connected = () => untilValue(() => activeFeeds() === 1);
     await command('Page.navigate', { url: origin + '/app' });
     await visible('button[aria-label="Account & privacy"]');
+    await connected();
+    await send('Browser.grantPermissions', { origin, permissions: ['notifications'] });
+    const reminderKey = JSON.stringify('herspace-reminders-' + current.deviceId);
+    assert.equal(
+      await evaluate(`localStorage.setItem(${reminderKey},'on');Notification.permission`),
+      'granted',
+    );
+    const peer = await send('Target.createTarget', { url: 'about:blank' });
+    await send('Target.activateTarget', peer);
+    await command('Page.setWebLifecycleState', { state: 'frozen' });
+    assert.equal(
+      await evaluate(
+        'document.hidden && document.documentElement.hasAttribute("data-private-cover")',
+      ),
+      true,
+    );
+    assert.equal(activeFeeds(), 1, 'Explicitly enabled tab reminders retain a feed without push');
+    await command('Page.setWebLifecycleState', { state: 'active' });
+    await send('Target.activateTarget', { targetId });
+    await visible('button[aria-label="Account & privacy"]');
+    await connected();
+    await evaluate(`localStorage.setItem(${reminderKey},'off')`);
     await evaluate('document.querySelector(\'button[aria-label="Account & privacy"]\').click()');
     await visible('.account-panel');
     await evaluate(
@@ -164,6 +235,10 @@ test('Chrome hides the open sheet and rechecks the device before displaying a pr
         await evaluate("document.querySelector('.account-panel').getClientRects().length"),
         0,
       );
+      await untilValue(() => activeFeeds() === 0);
+      const opened = feeds.length;
+      await evaluate('window.dispatchEvent(new Event("online"))');
+      assert.equal(feeds.length, opened);
     };
     const resume = async () => {
       await command('Page.setWebLifecycleState', { state: 'active' });
@@ -172,6 +247,7 @@ test('Chrome hides the open sheet and rechecks the device before displaying a pr
     await freeze();
     await resume();
     await visible('.account-panel');
+    await connected();
     await freeze();
     s.db
       .prepare('UPDATE managed_devices SET revoked=?,digest=NULL WHERE id=?')
@@ -181,7 +257,7 @@ test('Chrome hides the open sheet and rechecks the device before displaying a pr
     );
     await resume();
     await visible('.access-actions');
-    assert.equal(await evaluate("document.body.innerText.includes('Reconnect my account')"), true);
+    assert.equal(await evaluate("document.body.innerText.includes('Sign in')"), true);
     assert.equal(await evaluate('window.privateExposed'), false);
     assert.equal(await evaluate('document.querySelectorAll(".account-panel").length'), 0);
     const events = await evaluate('window.events');

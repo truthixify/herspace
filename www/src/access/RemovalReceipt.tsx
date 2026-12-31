@@ -34,26 +34,24 @@ export function Reference({ value, kind = 'Receipt ID' }: { value: string; kind?
     </div>
   );
 }
-export function Support({ reference }: { reference?: string }) {
+export function Support() {
+  const reference = useApi().reference();
   return (
     <div className="flow">
-      <h3>Help with a failed action</h3>
-      <p>
-        Share only the support reference with support. Leave out names, photos, symptoms and files.
-        No message is sent here.
-      </p>
       {reference ? (
-        <Reference kind="Support reference" value={reference} />
+        <>
+          <p>
+            When asking for help, share only this reference. Leave out names, health details and
+            files.
+          </p>
+          <Reference kind="Support reference" value={reference} />
+        </>
       ) : (
         <p className="muted">
-          There’s no error reference in this session. Connection failures can happen before the
-          server issues one.
+          There’s no error reference for this session. Some connection problems happen before a
+          reference is issued.
         </p>
       )}
-      <p>
-        For a possible emergency, contact local emergency services or your maternity team
-        immediately.
-      </p>
     </div>
   );
 }
@@ -92,6 +90,20 @@ function Details({ receipt: r }: { receipt: RemovalStatus }) {
             </small>
           )}
         </dd>
+        {r.service && (
+          <>
+            <dt>Private service</dt>
+            <dd>
+              {r.service === 'retired' && r.serviceAt
+                ? 'Removal verified on ' + readableTime(r.serviceAt) + '.'
+                : r.service === 'blocked'
+                  ? 'HerSpace will check again because service removal could not be confirmed.'
+                  : r.service === 'waiting'
+                    ? 'Your account is locked. Service removal is waiting for the cleanup below or active records to be cleared.'
+                    : 'Your account is locked. Checking that the private service and its disk are gone.'}
+            </dd>
+          </>
+        )}
         <dt>Memory</dt>
         <dd>{memory[r.memory] ?? 'Removal has not been verified.'}</dd>
         {r.backups !== 'not-requested' && (

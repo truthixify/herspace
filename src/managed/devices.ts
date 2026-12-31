@@ -21,6 +21,10 @@ import type { Client, Attempts } from './attempts.js';
 import { verifyDestination, type PersonalRoutes } from './routing.js';
 import { Revocations } from './revocations.js';
 const hour = 3600000;
+const refreshBody = z.union([
+  z.strictObject({ renewal: z.string().regex(/^[-\w]{43}$/), rotation: z.uuid() }),
+  z.strictObject({}),
+]);
 const pairBody = z.strictObject({
   pairingToken: z.string().regex(/^[\w-]{43}$/),
   name: z
@@ -34,20 +38,35 @@ const pairBody = z.strictObject({
 type Verification = ReturnType<Attempts['proof']>;
 const invalidPair = () => new HTTPError(403, 'Confirm this device again with your own account.');
 const change = () => new HTTPError(409, 'This session changed. Check the account on this device.');
-function info(device: Enrollment) {
+function info(device: Enrollment, row: Allocation) {
   return {
     authenticated: true,
     deviceId: device.id,
     scope: device.environment,
-    expiresAt: new Date(device.expires).toISOString(),
+    expiresAt: new Date(Math.min(device.expires, row.end)).toISOString(),
+    renewUntil: new Date(Math.min(device.renewUntil, row.end)).toISOString(),
+    serviceUntil: new Date(row.end).toISOString(),
   };
 }
-function deliver(res: ServerResponse, device: Enrollment, value: string, recovery?: string) {
+function deliver(
+  res: ServerResponse,
+  device: Enrollment,
+  row: Allocation,
+  value: string,
+  renewal?: string,
+  recovery?: string,
+) {
   if (device.client === 'web')
     setCookie(res, deviceCookie, value, Math.floor((device.expires - Date.now()) / 1000));
   return {
-    ...info(device),
-    ...(device.client !== 'web' ? { token: value, ...(recovery ? { recovery } : {}) } : {}),
+    ...info(device, row),
+    ...(device.client !== 'web'
+      ? {
+          token: value,
+          ...(recovery ? { recovery } : {}),
+          ...(renewal ? { renewal, trustedDevice: true } : {}),
+        }
+      : {}),
   };
 }
 export class DeviceSessions {
@@ -70,6 +89,12 @@ export class DeviceSessions {
   prune() {
     this.db.prepare('DELETE FROM managed_pairings WHERE expires<=?').run(Date.now());
     this.db.prepare('DELETE FROM retired_credentials WHERE expires<=?').run(Date.now());
+    this.db
+      .prepare(
+        `DELETE FROM managed_renewals WHERE device IN (SELECT id FROM managed_devices WHERE renewUntil<=?)
+        AND NOT EXISTS(SELECT 1 FROM managed_device_trust t WHERE t.device=managed_renewals.device AND t.session=managed_renewals.session)`,
+      )
+      .run(Date.now());
   }
   offer(row: Allocation, verification: Verification, client: Client) {
     accepted(row, this.access.routes);
@@ -106,7 +131,7 @@ export class DeviceSessions {
       )
       .get(verification.attempt, row.environment, client, digest(verification.pairing), Date.now());
   }
-  private recovery(req: IncomingMessage, client: Client) {
+  recovery(req: IncomingMessage, client: Client) {
     const handle = req.headers['x-herspace-recovery'];
     if (handle === undefined) return;
     if (
@@ -159,24 +184,34 @@ export class DeviceSessions {
       throw new HTTPError(409, 'Reconnect the original account to keep your protected entries.');
     if (data.pairingToken !== verification.pairing || !this.pairing(row, verification, client))
       throw invalidPair();
-    await verifyDestination(routes, row, AbortSignal.timeout(30000), this.db);
-    await this.access.confirm(verification.identity);
-    if (inspect().attempt !== verification.attempt) throw invalidPair();
-    const recovery = client === 'web' ? undefined : token();
-    const value = token(),
-      { user, session, authenticated } = verification.identity;
-    const device = transaction(this.db, () => {
+    const checkRecovery = () => {
       const target = this.recovery(req, client);
-      if (target && (target.scope !== scope || !data.reconnect || target.revoked)) {
+      if (target && (target.scope !== row.environment || !data.reconnect || target.revoked)) {
         if (target.revoked) res.setHeader('X-HerSpace-Session', 'revoked');
         throw change();
       }
+    };
+    checkRecovery();
+    await verifyDestination(routes, row, AbortSignal.timeout(30000), this.db);
+    const proofWindow = client === 'web' ? undefined : { paired: false };
+    await this.access.confirm(verification.identity, proofWindow);
+    if (inspect().attempt !== verification.attempt) throw invalidPair();
+    const recovery = client === 'web' ? undefined : token();
+    const renewal = client === 'web' ? undefined : token();
+    const value = token(),
+      { user, session, authenticated } = verification.identity;
+    const device = transaction(this.db, () => {
+      checkRecovery();
       const current = accepted(ledger.lookup(verification.subject), routes);
       if (row.job !== current.job || !this.pairing(current, verification, client))
         throw invalidPair();
       if (this.db.prepare('SELECT 1 FROM managed_devices WHERE providerSession=?').get(session))
         throw change();
       const now = Date.now();
+      const renewUntil = renewal
+        ? current.end
+        : Math.min(now + 168 * hour, authenticated * 1000 + 168 * hour, current.end);
+      if (renewUntil <= now) throw invalidPair();
       const issued = this.db
         .prepare(
           `INSERT INTO managed_devices
@@ -194,8 +229,8 @@ export class DeviceSessions {
           authenticated,
           now,
           now,
-          Math.min(now + 12 * hour, row.end),
-          Math.min(now + 168 * hour, row.end),
+          Math.min(now + 12 * hour, renewUntil),
+          renewUntil,
           data.name,
         );
       const used = this.db
@@ -207,9 +242,15 @@ export class DeviceSessions {
         this.db
           .prepare('INSERT INTO managed_recovery(device,digest) VALUES(?,?)')
           .run(device.id, digest(recovery));
+      if (renewal) {
+        this.db
+          .prepare('INSERT INTO managed_renewals(device,session,binding,digest) VALUES(?,?,?,?)')
+          .run(device.id, device.session, this.access.binding(device, current), digest(renewal));
+        this.access.remember(device, proofWindow);
+      }
       return device;
     });
-    return deliver(res, device, value, recovery);
+    return deliver(res, device, row, value, renewal, recovery);
   }
   markFailure(req: IncomingMessage, res: ServerResponse, client: Client) {
     let secret;
@@ -238,7 +279,7 @@ export class DeviceSessions {
     if (!requestToken(req, client)) return;
     try {
       const grant = await this.access.authorize(req, client, false);
-      return info(grant.device);
+      return info(grant.device, grant.allocation);
     } catch (e) {
       if (!(e instanceof HTTPError) || e.status !== 401) throw e;
       this.markFailure(req, res, client);
@@ -250,9 +291,13 @@ export class DeviceSessions {
     grant.check();
     const rows = this.db
       .prepare(
-        'SELECT * FROM managed_devices WHERE environment=? AND revoked IS NULL ORDER BY expires<=?,lastUsed DESC,id',
+        `SELECT d.*, (CASE WHEN t.term=d.renewUntil AND d.expires>d.issued THEN ? WHEN r.device IS NOT NULL AND d.expires>d.issued
+          THEN d.renewUntil ELSE d.expires END)<=? AS expired
+        FROM managed_devices d LEFT JOIN managed_renewals r ON r.device=d.id AND r.session=d.session
+        LEFT JOIN managed_device_trust t ON t.device=r.device AND t.session=r.session
+        WHERE d.environment=? AND d.revoked IS NULL ORDER BY expired,d.lastUsed DESC,d.id`,
       )
-      .all(grant.device.environment, Date.now());
+      .all(grant.allocation.end, Date.now(), grant.device.environment);
     return {
       devices: rows.map((row) => {
         const d = enrolled.parse(row);
@@ -260,43 +305,114 @@ export class DeviceSessions {
           id: d.id,
           name: d.name,
           lastUsed: new Date(d.lastUsed).toISOString(),
-          expired: d.expires <= Date.now(),
+          expired: row.expired === 1,
           platform: d.client,
           current: d.id === grant.device.id,
         };
       }),
     };
   }
+  private rotate(old: Enrollment, end: number, session: string, value: string, trusted = false) {
+    const now = Date.now();
+    const renewUntil = trusted ? end : Math.min(old.renewUntil, end);
+    const expires = Math.min(renewUntil, now + 12 * hour);
+    if (expires <= now) throw denied();
+    this.db
+      .prepare(
+        'INSERT INTO retired_credentials SELECT digest,id,? FROM managed_devices WHERE id=? AND session=?',
+      )
+      .run(expires, old.id, old.session);
+    const result = this.db
+      .prepare(
+        `UPDATE managed_devices SET session=?,digest=?,lastUsed=?,expires=?,renewUntil=?
+      WHERE id=? AND session=? AND revoked IS NULL AND renewUntil=? RETURNING *`,
+      )
+      .get(session, digest(value), now, expires, renewUntil, old.id, old.session, old.renewUntil);
+    if (!result) throw denied();
+    this.revocations.enqueue(old, false);
+    return enrolled.parse(result);
+  }
+  private async renewDevice(
+    req: IncomingMessage,
+    res: ServerResponse,
+    client: Client,
+    renewal: string,
+    rotation: string,
+  ) {
+    const secret = requestToken(req, client);
+    const id = req.headers['x-herspace-device'],
+      scope = req.headers['x-herspace-scope'];
+    if (client === 'web' || !secret || typeof id !== 'string' || typeof scope !== 'string')
+      throw denied();
+    const receipt = digest(JSON.stringify([id, scope, client, secret, renewal, rotation]));
+    const { attempts, ledger, routes } = this.access;
+    const inspect = () => {
+      const stored = this.db
+        .prepare(
+          `SELECT d.*,r.digest AS renewal,r.binding,r.receipt FROM managed_devices d
+        JOIN managed_renewals r ON r.device=d.id AND r.session=d.session
+        WHERE d.id=? AND d.environment=? AND d.client=? AND d.revoked IS NULL
+        AND d.expires>d.issued AND ((d.digest=? AND r.digest=?) OR r.receipt=?)`,
+        )
+        .get(id, scope, client, digest(secret), digest(renewal), receipt);
+      if (!stored) throw denied();
+      const device = enrolled.parse(stored);
+      const row = accepted(ledger.lookup(attempts.subject(device.providerUser)), routes);
+      if (!this.access.trusted(device, row)) throw denied();
+      const binding = this.access.binding(device, row);
+      const retry = stored.receipt === receipt;
+      const session = retry ? device.session : randomUUID();
+      const keys = attempts.rotation(binding, session, receipt);
+      if (
+        retry &&
+        (digest(keys.value) !== stored.digest || digest(keys.renewal) !== stored.renewal)
+      )
+        throw denied();
+      return { device, row, retry, session, keys };
+    };
+    const { device, row } = inspect();
+    await this.access.confirmDevice(device, row);
+    const result = transaction(this.db, () => {
+      const current = inspect();
+      // A lost response can be recovered only with the exact pending request, until the new session is used.
+      if (current.retry) return current;
+      const { keys, session, row } = current;
+      const next = this.rotate(current.device, row.end, session, keys.value, true);
+      if (
+        !this.db
+          .prepare(
+            'UPDATE managed_device_trust SET session=?,term=? WHERE device=? AND session=? AND term=?',
+          )
+          .run(session, next.renewUntil, id, current.device.session, current.device.renewUntil)
+          .changes
+      )
+        throw denied();
+      if (
+        !this.db
+          .prepare(
+            'UPDATE managed_renewals SET session=?,digest=?,receipt=? WHERE device=? AND session=?',
+          )
+          .run(session, digest(keys.renewal), receipt, id, current.device.session).changes
+      )
+        throw denied();
+      return { ...current, device: next };
+    });
+    if (!result.retry) await this.revocations.flush(device.session);
+    const ready = inspect();
+    if (!ready.retry || ready.session !== result.session) throw denied();
+    return deliver(res, ready.device, ready.row, ready.keys.value, ready.keys.renewal);
+  }
   async refresh(req: IncomingMessage, res: ServerResponse, client: Client) {
-    z.strictObject({}).parse(await jsonBody(req));
+    const body = refreshBody.parse(await jsonBody(req));
+    if ('renewal' in body) return this.renewDevice(req, res, client, body.renewal, body.rotation);
     const grant = await this.access.authorize(req, client);
     const old = grant.device;
     const value = token();
     const renewed = transaction(this.db, () => {
       grant.check();
-      const now = Date.now();
-      if (now >= old.renewUntil) throw denied();
-      this.db
-        .prepare(
-          'INSERT INTO retired_credentials SELECT digest,id,renewUntil FROM managed_devices WHERE id=? AND session=?',
-        )
-        .run(old.id, old.session);
-      const result = this.db
-        .prepare(
-          `UPDATE managed_devices SET session=?,digest=?,lastUsed=?,expires=? WHERE id=? AND session=? AND revoked IS NULL AND expires>? RETURNING *`,
-        )
-        .get(
-          randomUUID(),
-          digest(value),
-          now,
-          Math.min(old.renewUntil, now + 12 * hour),
-          old.id,
-          old.session,
-          now,
-        );
-      if (!result) throw denied();
-      this.revocations.enqueue(old, false);
-      return enrolled.parse(result);
+      if (old.expires <= Date.now()) throw denied();
+      this.db.prepare('DELETE FROM managed_renewals WHERE device=?').run(old.id);
+      return this.rotate(old, grant.allocation.end, randomUUID(), value);
     });
     await this.revocations.flush(old.session);
     if (
@@ -305,7 +421,7 @@ export class DeviceSessions {
         .get(renewed.session, Date.now())
     )
       throw denied();
-    return deliver(res, renewed, value);
+    return deliver(res, renewed, grant.allocation, value);
   }
   async remove(req: IncomingMessage, res: ServerResponse, client: Client, target?: string) {
     const changeService = target

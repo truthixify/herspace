@@ -22,6 +22,21 @@
 .last-care div p:last-child {
   font-size: 0.8125rem;
 }
+.care-length {
+  margin-bottom: 18px;
+}
+.care-length button {
+  min-height: 44px;
+}
+.care-length button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--action-text);
+  box-shadow: var(--shadow);
+}
+.care-screen .activities h2 {
+  font-size: 1.4375rem;
+  margin: 24px 0 3px;
+}
 .care-screen section > h2 {
   font-size: 1.4375rem;
   margin: 6px 0 3px;

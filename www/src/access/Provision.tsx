@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import {
@@ -67,8 +68,11 @@ export function Provision({
   enter,
 }: { verification: Verified; recovering: boolean; checkStatus: () => void } & EntryProps) {
   const reconnect = verification.purpose === 'reconnect';
-  const offer = access.enrollment;
   const [current, update] = useState<Progress>();
+  const [invitation, allowSetup] = useState<Offer>();
+  const newOwner = !!invitation;
+  const offer = invitation ?? access.enrollment;
+  const existing = reconnect || (!!current && !newOwner);
   const [busy, wait] = useState(false);
   const [error, report] = useState('');
   const [paired, remember] = useState<PairedDevice>();
@@ -86,16 +90,18 @@ export function Provision({
     'Idempotency-Key': verification.operation,
     'X-HerSpace-Verification': verification.proof,
   };
-  const allowed = reconnect ? access.capabilities.reconnect : access.capabilities.enroll;
-  useEffect(
-    () => () => {
+  const canEnroll = !reconnect && !recovering && access.capabilities.enroll && !!offer;
+  const allowed = canEnroll || (access.capabilities.reconnect && (!recovering || reconnect));
+  useEffect(() => {
+    void request('lookup');
+    return () => {
       active.current?.abort();
       active.current = null;
-    },
-    [],
-  );
-  async function request(action: 'start' | 'status' | 'pair' | 'confirm') {
+    };
+  }, []);
+  async function request(action: 'lookup' | 'start' | 'status' | 'pair' | 'confirm') {
     if (active.current || (!allowed && !current && !paired)) return;
+    if (action === 'start' && (!newOwner || !canEnroll)) return;
     const controller = new AbortController();
     active.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18000)]);
@@ -127,20 +133,14 @@ export function Provision({
           session.scope === device.scope &&
           session.deviceId === device.deviceId
         ) {
-          if (!controller.signal.aborted) enter(session, reconnect);
+          if (!controller.signal.aborted) enter(session, existing);
           return;
         }
         throw new ApiFailure(403, '');
       }
       const result = allocationStatus.parse(
         action === 'start'
-          ? await api(
-              'account/start',
-              reconnect ? { reconnect: true } : { terms: offer?.revision },
-              'POST',
-              headers,
-              signal,
-            )
+          ? await api('account/start', { terms: offer?.revision }, 'POST', headers, signal)
           : await api(
               'account/status',
               undefined,
@@ -151,18 +151,31 @@ export function Provision({
       );
       if (controller.signal.aborted) return;
       if (current && current.reference !== result.reference) throw new ApiFailure(409, '');
+      if (
+        (action === 'lookup' ||
+          (action === 'status' && !newOwner && current?.status === 'unavailable')) &&
+        canEnroll &&
+        result.status === 'unavailable' &&
+        result.reason === 'unavailable' &&
+        result.enrollment &&
+        Date.parse(result.enrollment.until) > Date.now()
+      ) {
+        update(undefined);
+        allowSetup(result.enrollment);
+        return;
+      }
       allow(result.status !== 'retryable' || !result.retryAfterSeconds);
       update(result);
     } catch (e) {
       if (controller.signal.aborted) return;
       report(
         e instanceof ApiFailure && e.status === 409 && recovering
-          ? 'These protected entries belong to the original account. Go back and verify that account.'
-          : e instanceof ApiFailure && e.status === 404 && reconnect
-            ? 'No space was found. Check which account you used.'
+          ? 'Use the original account for these saved entries.'
+          : e instanceof ApiFailure && e.status === 404 && !canEnroll
+            ? 'No space was found. Sign in with your original account.'
             : e instanceof ApiFailure && [401, 403, 409].includes(e.status)
-              ? 'Please return to sign-in and confirm your account again.'
-              : 'We couldn’t confirm the last change. Check your connection and try again.',
+              ? 'Sign in again to continue.'
+              : 'Change unconfirmed. Check your connection and retry.',
       );
     } finally {
       if (!controller.signal.aborted) {
@@ -194,40 +207,38 @@ export function Provision({
   const closed = unavailable && current.reason === 'closed';
   const ready = current?.status === 'ready';
   const retryable = current?.status === 'retryable';
+  const checking = busy && !current && !newOwner;
   return (
     <>
-      <p role="status">
-        Your account was verified.{' '}
-        {paired
-          ? error
-            ? 'We need to check this device again.'
-            : 'Confirming this device…'
-          : pending
-            ? 'Preparing your private space. You can leave and reconnect with the same account.'
-            : ready
-              ? 'Your space is ready. Choose a name you’ll recognize in your list of devices.'
-              : retryable
-                ? 'Setup was interrupted. Your place is held. Check again in a moment.'
-                : unavailable
-                  ? closed
-                    ? 'This account is closed to new connections. You can check a removal request with its receipt.'
-                    : current.reason === 'capacity'
-                      ? 'All places are taken.'
-                      : 'This space isn’t available right now.'
-                  : !allowed
-                    ? 'This service can’t complete your request right now.'
-                    : reconnect
-                      ? 'Find your existing space. Entries that stayed on a lost phone can’t be restored here.'
-                      : 'Review the service details before reserving a place.'}
-      </p>
-      {!reconnect && !current && offer && <Terms offer={offer} />}
-      {reconnect && !closed && !paired && (
-        <p className="access-note">
-          Saved history and sharing choices return with your account. Unsent check-ins and movements
-          stay on the device that recorded them.{' '}
+      {!ready && !error && (pending || checking || !busy) && (
+        <p role="status">
+          {pending ? (
+            <LoadingText>Preparing your private space</LoadingText>
+          ) : retryable ? (
+            'Your place is held. Try again shortly.'
+          ) : unavailable ? (
+            closed ? (
+              'This account is closed to new connections. You can check a removal request with its receipt.'
+            ) : current.reason === 'capacity' ? (
+              'All places are taken.'
+            ) : (
+              'This space isn’t available right now.'
+            )
+          ) : !allowed ? (
+            'This service can’t complete your request right now.'
+          ) : newOwner ? (
+            'No space was found. Create one or use your original account.'
+          ) : (
+            <LoadingText>Finding your space</LoadingText>
+          )}
+        </p>
+      )}
+      {newOwner && !current && offer && <Terms offer={offer} />}
+      {existing && ready && !error && (
+        <p>
           {recovering
-            ? 'Entries saved on this device can only sync to their original account.'
-            : 'You won’t need your old phone. You can disconnect it after signing in.'}
+            ? 'Unsent entries can only sync to your original account.'
+            : 'Unsent check-ins and movements stay on the device that recorded them.'}
         </p>
       )}
       {error && (
@@ -235,30 +246,35 @@ export function Provision({
           {error}
         </p>
       )}
-      {(!allowed || error || unavailable || retryable || pending) && (
+      {(!allowed || error || unavailable || retryable) && (
         <Support offer={offer} reference={current?.reference ?? verification.operation} />
       )}
       {closed ? (
         <button className="primary" onClick={checkStatus}>
           Check removal status
         </button>
-      ) : paired ? (
-        error && (
-          <button className="primary" disabled={busy} onClick={() => void request('confirm')}>
-            Check this device
-          </button>
-        )
+      ) : paired && error ? (
+        <button className="primary" disabled={busy} onClick={() => void request('confirm')}>
+          Check this device
+        </button>
       ) : ready ? (
         <form className="form-stack" autoComplete="off" onSubmit={pair}>
           <label>
             Device name
-            <input required maxLength={64} value={name} onChange={(e) => rename(e.target.value)} />
+            <input
+              required
+              disabled={busy || !!paired}
+              maxLength={64}
+              value={name}
+              onChange={(e) => rename(e.target.value)}
+            />
           </label>
           <button
             className="primary"
             disabled={busy || !name.trim() || /[\p{Cc}\p{Cf}]/u.test(name)}
           >
-            Connect this device <ArrowRight size={17} />
+            {busy ? <LoadingText>Connecting</LoadingText> : 'Connect this device'}{' '}
+            <ArrowRight size={17} />
           </button>
         </form>
       ) : !allowed && !current ? (
@@ -266,25 +282,31 @@ export function Provision({
           Check availability
         </button>
       ) : (
+        (error || newOwner || current) &&
         (!pending || error) && (
           <button
             className="primary"
             disabled={busy || !canRetry}
             onClick={() =>
               void request(
-                current && (!unavailable || current.reason !== 'capacity') ? 'status' : 'start',
+                current && (!newOwner || !unavailable || current.reason !== 'capacity')
+                  ? 'status'
+                  : newOwner
+                    ? 'start'
+                    : 'lookup',
               )
             }
           >
-            {error || unavailable || retryable
-              ? 'Try again'
-              : reconnect
-                ? 'Find my space'
-                : 'Create my private space'}
+            {busy ? (
+              <LoadingText>Preparing your space</LoadingText>
+            ) : error || unavailable || retryable ? (
+              'Try again'
+            ) : (
+              'Create my private space'
+            )}
           </button>
         )
       )}
-      {busy && !current && <p role="status">Checking availability…</p>}
       <button className="secondary" disabled={busy && (ready || !!paired)} onClick={retry}>
         {paired ? 'Return to HerSpace' : 'Back to sign-in'}
       </button>

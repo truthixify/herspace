@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useState, useEffect, useRef } from 'react';
 import { LockKeyhole, ArrowRight } from 'lucide-react';
 import {
@@ -6,29 +7,59 @@ import {
   cancelIdentity,
   pendingIdentity,
   type Verified,
+  type SignInCheck,
 } from './authorization';
-import { errorMessage } from '../api';
+import { api, errorMessage } from '../api';
+import { phone } from '../native/runtime';
 import { Blossom, Sprig } from '../components/Botanical';
-import { HelpButton } from '../components/Sheet';
 import { ReceiptChecker } from './RemovalReceipt';
 import { useVerification } from './FreshVerification';
 import { Provision, Support, Terms, type EntryProps } from './Provision';
+type Intent = 'start' | 'reconnect';
+
 export function AccountEntry({
   message,
   access,
   enter,
   retry,
   recovering,
-}: EntryProps & { message: string; recovering: boolean }) {
+  checkingAvailability,
+  checkAvailability,
+}: EntryProps & {
+  message: string;
+  recovering: boolean;
+  checkingAvailability: boolean;
+  checkAvailability: () => void;
+}) {
   const { enroll, reconnect } = access.capabilities;
-  const [working, setWorking] = useState<'start' | 'reconnect' | 'cancel'>();
+  const intent: Intent = recovering || !enroll ? 'reconnect' : 'start';
+  const canSignIn = intent === 'start' ? enroll : reconnect;
+  const [working, setWorking] = useState<Intent | 'cancel'>();
+  const signIn = useRef<HTMLButtonElement>(null);
   const busy = !!working;
   const [pending, wait] = useState<number>();
   const [notice, say] = useState(message);
+  useEffect(() => say(message), [message]);
   const [verified, setVerified] = useState<Verified>();
+  const [check, setCheck] = useState<SignInCheck>();
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!check) return;
+    const timer = window.setTimeout(
+      () => {
+        setCheck(undefined);
+        say('Your sign-in check ended.');
+      },
+      Math.max(0, check.expires - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [check]);
   const lock = useRef(false);
   const verification = useVerification();
   const [checking, showReceipt] = useState(false);
+  useEffect(() => {
+    if (notice && !busy && !pending) signIn.current?.focus();
+  }, [notice, busy, pending]);
   const verifyReceipt =
     verification?.action?.purpose === 'receipt' || verification?.action?.purpose === 'retry';
   useEffect(() => {
@@ -39,7 +70,7 @@ export function AccountEntry({
     const timer = window.setTimeout(
       () => {
         wait(undefined);
-        say('Your verification expired. Please sign in again.');
+        say('Verification expired. Sign in again.');
       },
       Math.max(0, pending - Date.now()),
     );
@@ -53,13 +84,16 @@ export function AccountEntry({
         if (!active || (pending && pending.purpose !== 'start' && pending.purpose !== 'reconnect'))
           return;
         if (pending && pending.expires <= Date.now()) {
-          say('Your verification expired. Please sign in again.');
+          say('Verification expired. Sign in again.');
           wait(undefined);
           return;
         }
         const result = await finishIdentity();
         if (!active) return;
-        if (result?.result === 'verified') {
+        if (result?.result === 'checked') {
+          setCheck(result);
+          say('');
+        } else if (result?.result === 'verified') {
           if (result.purpose !== 'start' && result.purpose !== 'reconnect')
             throw new Error('Start again from the action you want to confirm.');
           setVerified(result);
@@ -67,13 +101,16 @@ export function AccountEntry({
         } else if (result)
           say(
             result.result === 'cancelled'
-              ? 'Sign-in cancelled. You can try again.'
-              : 'Sign-in wasn’t verified. Try again with your own account.',
+              ? 'Sign-in cancelled.'
+              : 'Sign-in wasn’t verified. Try again.',
           );
         const state = await pendingIdentity();
         if (active) wait(state?.expires);
       } catch (error) {
-        if (active) say(errorMessage(error));
+        if (active) {
+          wait(undefined);
+          say(errorMessage(error));
+        }
       }
     };
     void receive();
@@ -88,13 +125,13 @@ export function AccountEntry({
     const timer = window.setTimeout(
       () => {
         setVerified(undefined);
-        say('Your verification expired. Please sign in again.');
+        say('Verification expired. Sign in again.');
       },
       Math.max(0, verified.expires - Date.now()),
     );
     return () => window.clearTimeout(timer);
   }, [verified]);
-  async function verify(purpose?: 'start' | 'reconnect') {
+  async function verify(purpose?: Intent) {
     if (lock.current) return;
     lock.current = true;
     setVerified(undefined);
@@ -107,7 +144,7 @@ export function AccountEntry({
       } else {
         wait(undefined);
         await cancelIdentity();
-        say('Sign-in cancelled.');
+        say('HerSpace sign-in cancelled.');
       }
     } catch (error) {
       say(errorMessage(error));
@@ -116,6 +153,70 @@ export function AccountEntry({
       setWorking(undefined);
     }
   }
+  if (check) {
+    const leave = async () => {
+      if (lock.current) return;
+      lock.current = true;
+      setLeaving(true);
+      try {
+        const result = await api<{ signedOut: boolean }>(
+          'identity/sign-out-check',
+          { value: check.signOut },
+          'POST',
+          {},
+          AbortSignal.timeout(16000),
+        );
+        if (result.signedOut !== true) throw new Error();
+        setCheck(undefined);
+        say('Signed out.');
+      } catch {
+        say('Couldn’t confirm sign-out. Please try again.');
+      } finally {
+        setLeaving(false);
+        lock.current = false;
+      }
+    };
+    return (
+      <>
+        <div className="access-sprig">
+          <Blossom />
+          <Sprig />
+        </div>
+        <h1>You’re signed in.</h1>
+        <p>
+          This staging account can verify sign-in only. It has no private space or health records.
+        </p>
+        {notice && <p role="alert">{notice}</p>}
+        <div className="access-actions">
+          <button className="primary" disabled={leaving} onClick={() => void leave()}>
+            {leaving ? <LoadingText>Signing out</LoadingText> : 'Sign out'}
+          </button>
+        </div>
+      </>
+    );
+  }
+  const otherActions = (
+    <>
+      {access.capabilities.verify && (
+        <button className="text-btn" onClick={() => showReceipt(true)} disabled={busy}>
+          Check removal status
+        </button>
+      )}
+      {!enroll && (
+        <button
+          className="secondary"
+          disabled={busy || checkingAvailability}
+          onClick={checkAvailability}
+        >
+          {checkingAvailability ? (
+            <LoadingText>Checking availability</LoadingText>
+          ) : (
+            'Check availability'
+          )}
+        </button>
+      )}
+    </>
+  );
   if (checking || verifyReceipt)
     return (
       <>
@@ -126,7 +227,6 @@ export function AccountEntry({
             verification?.clear();
           }}
         />
-        <HelpButton label />
       </>
     );
   return (
@@ -135,9 +235,13 @@ export function AccountEntry({
         <Blossom />
         <Sprig />
       </div>
-      <h1>
-        Make a little space <i>for yourself.</i>
-      </h1>
+      {verified ? (
+        <h1>Your account was verified</h1>
+      ) : (
+        <h1>
+          Make a little space <i>for yourself.</i>
+        </h1>
+      )}
       {notice && (
         <p className="access-note" role="status">
           {notice}
@@ -156,24 +260,23 @@ export function AccountEntry({
           }}
         />
       ) : pending ? (
-        <p role="status">
-          Finish signing in with WorkOS, then return to HerSpace. If your browser didn’t open,
-          cancel and try again.
-        </p>
+        working === 'cancel' ? null : (
+          <p role="status">
+            <LoadingText>Signing in</LoadingText>
+          </p>
+        )
       ) : (
         <>
           <p>
             {recovering
-              ? 'This device has protected information from an earlier session. Reconnect the same account to continue.'
+              ? 'Use your original account to recover your entries.'
               : enroll
-                ? 'Sign in with WorkOS to keep your entries private. You choose what to share.'
-                : access.enrollment?.open && access.enrollment.places === 0
-                  ? 'All places are taken right now.'
-                  : 'New enrollment isn’t available right now.'}{' '}
-            {!recovering &&
-              !enroll &&
-              reconnect &&
-              'You can still reconnect to your existing space.'}
+                ? 'You choose what to share.'
+                : phone.installed && reconnect
+                  ? 'Sign in to your existing account.'
+                  : access.enrollment?.open && access.enrollment.places === 0
+                    ? 'All places are taken for new accounts.'
+                    : 'New enrollment isn’t available right now.'}
           </p>
           {enroll && access.enrollment && (
             <details className="access-terms">
@@ -181,54 +284,41 @@ export function AccountEntry({
               <Terms offer={access.enrollment} />
             </details>
           )}
-          {!enroll && <Support offer={access.enrollment} />}
+          {(!phone.installed || !canSignIn) && !enroll && <Support offer={access.enrollment} />}
         </>
       )}
       <div className="access-actions">
-        {busy && (
-          <p className="access-note" role="status">
-            {working === 'cancel'
-              ? 'Cancelling sign-in…'
-              : 'Opening secure sign-in. This can take a few seconds.'}
-          </p>
-        )}
         {pending && !verified ? (
           <button disabled={busy} className="secondary" onClick={() => void verify()}>
-            Cancel sign-in
+            {working === 'cancel' ? <LoadingText>Cancelling</LoadingText> : 'Cancel sign-in'}
           </button>
         ) : (
           !verified && (
             <>
-              {enroll && (
-                <button disabled={busy} className="primary" onClick={() => void verify('start')}>
+              {canSignIn && (
+                <button
+                  ref={signIn}
+                  aria-live="polite"
+                  aria-atomic="true"
+                  disabled={busy || checkingAvailability}
+                  className="primary"
+                  onClick={() => void verify(intent)}
+                >
                   <LockKeyhole size={18} />
-                  {working === 'start' ? 'Opening sign-in…' : 'Start privately'}{' '}
+                  {working ? (
+                    <LoadingText>
+                      {working === 'cancel' ? 'Cancelling sign-in' : 'Opening sign-in'}
+                    </LoadingText>
+                  ) : (
+                    'Sign in'
+                  )}{' '}
                   <ArrowRight size={17} />
                 </button>
               )}
-              {reconnect && (
-                <button
-                  disabled={busy}
-                  className={enroll ? 'secondary' : 'primary'}
-                  onClick={() => void verify('reconnect')}
-                >
-                  {working === 'reconnect' ? 'Opening sign-in…' : 'Reconnect my account'}
-                </button>
-              )}
-              {access.capabilities.verify && (
-                <button className="text-btn" onClick={() => showReceipt(true)} disabled={busy}>
-                  Check removal status
-                </button>
-              )}
-              {!enroll && (
-                <button className="secondary" onClick={retry}>
-                  Check availability
-                </button>
-              )}
+              {(!phone.installed || !canSignIn) && otherActions}
             </>
           )
         )}
-        <HelpButton label />
       </div>
     </>
   );

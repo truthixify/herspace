@@ -1,3 +1,5 @@
+import { removeTrackingColumns, removeTrackingRevisions } from './previous-tracking-schema.js';
+import { sourceMatches, trackingFor } from '../src/storage/episodes.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,12 +71,24 @@ describe('SQLite store', () => {
       expect(() => store.logs.update(log.id, { pain_level: 11 })).toThrow();
       expect(store.logs.list({ profile_id: 'someone-else' })).toEqual([]);
       expect(store.logs.list({ profile_id: profile.id })).toEqual([
-        { ...log, declined_json: [], cravings: null },
+        { ...log, pregnancy_context: null, declined_json: [], cravings: null },
       ]);
       const expected = {
-        profiles: { ...profile, display_name: 'Ada' },
+        profiles: {
+          ...profile,
+          tracking_preference: null,
+          cycle_confirmed_at: null,
+          cycle_hold: null,
+          display_name: 'Ada',
+        },
         periods: { ...period, notes: 'updated' },
-        logs: { ...log, declined_json: [], cravings: null, symptoms_json: ['fatigue'] },
+        logs: {
+          ...log,
+          pregnancy_context: null,
+          declined_json: [],
+          cravings: null,
+          symptoms_json: ['fatigue'],
+        },
         sessions: { ...session, pain_after: 2 },
         conversations: { ...conversation, cited_record_ids_json: ['record'] },
         records: { ...record, pinecone_synced: 1 },
@@ -123,4 +137,83 @@ describe('SQLite store', () => {
       db.close();
     }
   });
+});
+
+it('restores a prior same-day change of settings without merging earlier and later evidence', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'herspace-settings-'));
+  const path = join(dir, 'state.db');
+  let db = openDatabase(path);
+  try {
+    const store = repositories(db);
+    store.profiles.create({
+      ...profile,
+      tracking_preference: 'wellbeing',
+      cycle_confirmed_at: '2026-12-28T11:59:00.000Z',
+    });
+    store.periods.create(period);
+    store.sessions.create(session);
+    store.conversations.create(conversation);
+    const other = store.profiles.create({ ...profile, id: 'second' });
+    store.logs.create({ ...log, profile_id: other.id });
+    db.exec(removeTrackingRevisions + 'PRAGMA user_version = 29;');
+    db.close();
+    db = openDatabase(path);
+    const saved = repositories(db);
+    const current = trackingFor(saved, saved.profiles.get(profile.id)!, log.log_date);
+    expect(current.status).toBe('wellbeing');
+    expect(sourceMatches(saved, profile.id, session.id, current, true)).toBe(false);
+    expect(sourceMatches(saved, profile.id, conversation.id, current, true)).toBe(true);
+    expect(saved.sessions.get(session.id)).toEqual(session);
+    expect(saved.periods.get(period.id)).toEqual(period);
+    expect(saved.conversations.get(conversation.id)).toEqual(conversation);
+    expect(sourceMatches(saved, profile.id, log.id, current, true)).toBe(false);
+    expect(
+      sourceMatches(saved, other.id, log.id, trackingFor(saved, other, log.log_date), true),
+    ).toBe(true);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('upgrades a prior wellbeing setup without inferring pregnancy from an old record or losing period history', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'herspace-upgrade-'));
+  const path = join(dir, 'state.db');
+  let db = openDatabase(path);
+  try {
+    const store = repositories(db);
+    store.profiles.create(profile);
+    store.periods.create(period);
+    store.logs.create({ ...log, symptoms_json: ['spotting'] });
+    db.prepare('INSERT INTO profile_setup VALUES(?,?,?)').run(
+      profile.id,
+      'wellbeing',
+      profile.created_at,
+    );
+    db.exec(`
+      ${removeTrackingColumns}
+      PRAGMA user_version = 28;
+    `);
+    db.close();
+    db = openDatabase(path);
+    const migrated = repositories(db);
+    expect(migrated.profiles.get(profile.id)).toMatchObject({
+      ...profile,
+      tracking_preference: 'wellbeing',
+      cycle_hold: null,
+    });
+    expect(migrated.periods.get(period.id)).toEqual(period);
+    expect(migrated.logs.get(log.id)).toMatchObject({
+      ...log,
+      symptoms_json: ['spotting'],
+      pregnancy_context: null,
+    });
+    expect(db.prepare('SELECT count(*) n FROM pregnancies').get()?.n).toBe(0);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

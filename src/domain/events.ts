@@ -2,12 +2,13 @@ import type { ServerResponse } from 'node:http';
 import type { Reminder } from '../storage/repositories.js';
 import type { Safety } from './safety.js';
 
+export type TrackingChange = 'all' | 'estimates' | 'care' | 'dates';
 export type CareEvent = { profileId: string } & (
   | { type: 'reminder_due'; reminder: Reminder }
   | { type: 'consents_changed' }
-  | { type: 'tracking_changed' }
+  | { type: 'tracking_changed'; withdraw?: TrackingChange }
   | { type: 'schedule_changed'; revision: number }
-  | { type: 'history_changed' }
+  | { type: 'history_changed'; datesChanged?: true }
   | { type: 'log_saved'; id: string }
   | { type: 'vault_synced'; count: number }
   | { type: 'brief_ready'; id: string }
@@ -39,6 +40,8 @@ export function streamEvents(
   response: ServerResponse,
   authorize?: () => void,
   scheduleChanges = true,
+  trackingRevision?: number,
+  calendarStamp?: string,
 ) {
   response.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -46,7 +49,11 @@ export function streamEvents(
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
-  response.write(': connected\n\n');
+  response.write(
+    trackingRevision === undefined
+      ? ': connected\n\n'
+      : `: connected ${trackingRevision}${calendarStamp ? ' ' + calendarStamp : ''}\n\n`,
+  );
   const write = (message: string) => {
     try {
       authorize?.();

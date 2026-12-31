@@ -33,6 +33,11 @@ if (messagingFile) {
     }
 }
 android {
+    if (project.hasProperty('developmentClient')) {
+        sourceSets.androidTest.kotlin.srcDir 'src/androidTestDevelopment/kotlin'
+    } else if (project.hasProperty('rendererChecks')) {
+        sourceSets.androidTest.kotlin.srcDir 'src/androidTestRenderer/kotlin'
+    }
     if (linkOrigin) {
         sourceSets.release.manifest.srcFile 'src/release/LinkedManifest.xml'
         buildTypes.release.manifestPlaceholders = [herSpaceLinks: new URI(linkOrigin).host]
@@ -58,12 +63,14 @@ android {
     buildTypes {
         debug {
             buildConfigField "boolean", "REMOTE_DELIVERY", "false"
+            buildConfigField "String", "DEVELOPMENT_ORIGIN", project.hasProperty('developmentClient') ? '"http://127.0.0.1:8096"' : '""'
             applicationIdSuffix project.hasProperty('developmentClient') ? ".development" : ".debug"
             manifestPlaceholders.herSpaceLocalScheme = project.hasProperty('developmentClient') ? "herspace-dev" : "herspace-debug"
             manifestPlaceholders.herSpaceDisplayName = project.hasProperty('developmentClient') ? "HerSpace Dev" : "HerSpace Debug"
         }
         release {
             buildConfigField "boolean", "REMOTE_DELIVERY", messaging ? "true" : "false"
+            buildConfigField "String", "DEVELOPMENT_ORIGIN", '""'
             messaging?.each { name, value -> resValue "string", name, value }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -91,4 +98,61 @@ def personalAssets = tasks.register('verifyHerSpaceAssets', Exec) {
 }
 tasks.matching { it.name == 'preReleaseBuild' || (it.name == 'preDebugBuild' && !project.hasProperty('developmentClient')) }.configureEach {
     dependsOn personalAssets
+}
+// Inspect the actual signed bundle using the same bundletool shipped with the Android Gradle plugin.
+tasks.register('verifyHerSpaceBundle') {
+    def bundleFile = providers.gradleProperty('herSpaceBundle')
+    doLast {
+        def path = new File(bundleFile.get()).toPath()
+        if (!path.isAbsolute() || !path.toFile().isFile()) {
+            throw new GradleException('Select a local signed app bundle.')
+        }
+        com.android.tools.build.bundletool.commands.ValidateBundleCommand.builder()
+            .setBundlePath(path).setPrintOutput(false).build().execute()
+        def output = new ByteArrayOutputStream()
+        com.android.tools.build.bundletool.commands.DumpCommand.builder()
+            .setBundlePath(path)
+            .setDumpTarget(com.android.tools.build.bundletool.commands.DumpCommand.DumpTarget.MANIFEST)
+            .setModuleName('base')
+            .setOutputStream(new PrintStream(output))
+            .build().execute()
+        def manifest = new groovy.xml.XmlSlurper(false, false).parseText(output.toString('UTF-8'))
+        def application = manifest.application
+        def main = application.activity.find { it.'@android:name' == 'xyz.herspace.app.MainActivity' }
+        def launcher = main.'@android:exported' == 'true' && main.'intent-filter'.any { filter ->
+            filter.action.any { it.'@android:name' == 'android.intent.action.MAIN' } &&
+                filter.category.any { it.'@android:name' == 'android.intent.category.LAUNCHER' }
+        }
+        def delivery = application.service.any { service ->
+            service.'@android:name' == 'xyz.herspace.app.DeliveryService' && service.'@android:exported' == 'false' &&
+                service.'intent-filter'.action.any { it.'@android:name' == 'com.google.firebase.MESSAGING_EVENT' }
+        }
+        def privateDefaults = ['firebase_messaging_auto_init_enabled', 'firebase_data_collection_default_enabled'].every { key ->
+            application.'meta-data'.any { it.'@android:name' == key && it.'@android:value' == 'false' }
+        } && application.provider.every { it.'@android:name' != 'com.google.firebase.provider.FirebaseInitProvider' }
+        def hosts = main.'intent-filter'.findAll { filter ->
+            filter.'@android:autoVerify' == 'true' &&
+                filter.action.any { it.'@android:name' == 'android.intent.action.VIEW' } &&
+                ['DEFAULT', 'BROWSABLE'].every { kind ->
+                    filter.category.any { it.'@android:name' == 'android.intent.category.' + kind }
+                }
+        }.collectMany { filter ->
+            filter.data.findAll { it.'@android:scheme' == 'https' && it.'@android:path' == '/identity/return' }
+                .collect { it.'@android:host'.text() }
+        }
+        def summary = [
+            packageName: manifest.'@package'.text(),
+            versionName: manifest.'@android:versionName'.text(),
+            versionCode: manifest.'@android:versionCode'.text(),
+            minimum: manifest.'uses-sdk'.'@android:minSdkVersion'.text(),
+            target: manifest.'uses-sdk'.'@android:targetSdkVersion'.text(),
+            debuggable: application.'@android:debuggable'.text(),
+            launcher: launcher,
+            delivery: delivery,
+            privateDefaults: privateDefaults && application.'@android:allowBackup' == 'false' &&
+                application.'@android:usesCleartextTraffic' != 'true',
+            links: hosts
+        ]
+        println 'HerSpace bundle ' + groovy.json.JsonOutput.toJson(summary)
+    }
 }

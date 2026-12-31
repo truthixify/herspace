@@ -95,6 +95,18 @@ test('cold command prepares an eligible occurrence exactly once and expires old 
     1,
   );
   assert.equal(db.prepare('SELECT sum(expired) n FROM wake_runs').get().n, 1);
+  assert.equal(
+    db.prepare("SELECT sum(attempts) n FROM rights.service_meters WHERE service='wake'").get().n,
+    3,
+  );
+  const preparedCount = db.prepare('SELECT sum(attempts) n FROM preparations').get().n;
+  assert.ok(preparedCount > 0);
+  assert.equal(
+    db
+      .prepare("SELECT sum(attempts) n FROM rights.service_meters WHERE service='preparation'")
+      .get().n,
+    preparedCount,
+  );
   assert.ok(!store.reminders.get(stale));
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });

@@ -39,6 +39,23 @@ test('recognition keeps each submitted byte sequence, request receipts and final
   assert.notEqual(v.calls()[0].digest, v.calls()[1].digest);
 });
 
+test('Homegirl introduces herself briefly and speaks the same answer that is saved', async (t) => {
+  const v = await speechService(t);
+  const audio = recorded(0.14);
+  v.apply(v.results('Hey Homegirl!'), packet);
+  const turn = await v.request(audio);
+  assert.equal(turn.status, 200, turn.body.error);
+  assert.equal(turn.body.replyText, 'I’m Homegirl. What’s on your mind?');
+  assert.deepEqual(turn.body.suggestedActivities, []);
+  const calls = v.partner.requests();
+  assert.deepEqual(
+    calls.map((c) => c.path),
+    [v.listen, v.speak],
+  );
+  assert.deepEqual(calls.at(-1).body, { text: turn.body.replyText });
+  assert.equal(v.turns()[0].reply_text, turn.body.replyText);
+});
+
 test('unsupported, disguised, ambiguous or injected recordings are blocked before any request', async (t) => {
   const v = await speechService(t);
   for (const type of [
@@ -183,6 +200,21 @@ for (const reason of ['consent', 'mute']) {
   );
 }
 
+test('a changed tracking plan cancels pending synthesis without saving the old turn', async (t) => {
+  const v = await speechService(t);
+  v.apply(v.results(), { ...packet, hold: true });
+  const waiting = v.request();
+  await v.wait(v.speak);
+  const changed = await v.a.client('android').captured('logs', { pregnancy_context: 'uncertain' });
+  assert.equal(changed.status, 200);
+  const result = await waiting;
+  assert.equal(result.status, 409);
+  assert.equal(result.body.replyText, undefined);
+  assert.equal(result.body.audioBase64, undefined);
+  assert.equal(v.turns().length, 0);
+  assert.equal(v.posts().length, 1);
+});
+
 test('withdrawal during recognition cancels the transfer, with no writing or follow-on calls after regrant', async (t) => {
   const v = await speechService(t);
   v.apply({ ...v.results(), hold: true }, packet);
@@ -195,4 +227,28 @@ test('withdrawal during recognition cancels the transfer, with no writing or fol
   assert.equal(response.body.transcript, undefined);
   assert.equal(v.turns().length, 0);
   assert.equal(v.partner.requests().length, 1);
+});
+
+test('a late transcript uses safety context added on another device without saving to the wrong timeline', async (t) => {
+  const v = await speechService(t);
+  v.apply({ ...v.results('I noticed spotting'), hold: true }, packet);
+  const response = v.request();
+  await v.wait(v.listen);
+  const update = await v.a.client('android').captured('logs', {
+    pregnancy_context: 'recent',
+    mood: 'calm',
+  });
+  v.proceed();
+  assert.equal(update.status, 200);
+  assert.equal(update.body.safety.level, 'normal');
+  const result = await response;
+  assert.equal(result.status, 409);
+  assert.equal(result.body.urgentAction, 'maternity');
+  assert.doesNotMatch(result.raw.toString(), /spotting|transcript/i);
+  assert.equal(v.posts().length, 0);
+  assert.equal(v.turns().filter((turn) => turn.input_mode === 'voice').length, 0);
+  assert.deepEqual(
+    v.partner.requests().map((r) => r.path),
+    [v.listen],
+  );
 });

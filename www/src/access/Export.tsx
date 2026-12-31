@@ -1,6 +1,8 @@
+import { LoadingText } from '../components/LoadingText';
 import { downloadBlob } from '../native/download';
 import { useRef, useEffect, useCallback, useState, type FormEvent } from 'react';
-import { Download } from 'lucide-react';
+import { z } from 'zod';
+import { CopyButton } from '../native/CopyButton';
 import type { ExportLedger, ExportFormat } from '../../../src/access/exports';
 import { ApiFailure, useApi, errorMessage, type State } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
@@ -8,7 +10,15 @@ import { useVerification, useAction } from './FreshVerification';
 import { proofFor } from './verification';
 import { readableTime } from './RemovalReceipt';
 
+const descriptor = z.object({
+  id: z.uuid(),
+  format: z.enum(['text', 'json']),
+  status: z.enum(['ready', 'transferring', 'retrieved', 'expired']),
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+});
 type Ticket = ReturnType<ExportLedger['status']>;
+const available = z.object({ tickets: z.array(descriptor) });
 type Copies = ReturnType<ExportLedger['copies']>;
 export function CopiesList({ data }: { data: State }) {
   const api = useApi();
@@ -63,7 +73,7 @@ export function CopiesList({ data }: { data: State }) {
               </button>
             </>
           ) : !copies ? (
-            'Checking transfers…'
+            <LoadingText>Checking transfers</LoadingText>
           ) : copies.length ? (
             copies.map((copy, i) => (
               <div className="copy-row" key={i}>
@@ -98,64 +108,89 @@ export function Export({ initial }: { initial?: string }) {
   const [identity, select] = useState<Identity | ''>('');
   const [busy, pause] = useState(false);
   const [error, report] = useState('');
-  const [ticket, ready] = useState<Ticket>();
-  useEffect(() => {
-    if (!initial) return;
-    const controller = new AbortController();
-    pause(true);
-    api<Ticket>('exports/' + encodeURIComponent(initial), undefined, 'GET', {}, controller.signal)
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        if (
-          value.id !== initial ||
-          value.status !== 'ready' ||
-          Date.parse(value.expiresAt) <= Date.now()
-        )
-          throw new Error('That download is no longer available. Verify to start again.');
-        ready(value);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) report(errorMessage(e));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) pause(false);
-      });
-    return () => controller.abort();
-  }, [api, initial]);
+  const [tickets, update] = useState<Ticket[]>();
   const [message, say] = useState('');
-  function next() {
+  const ticket = tickets?.find((row) => row.format === format);
+  const refresh = useCallback(
+    async (signal?: AbortSignal, selected?: string) => {
+      pause(true);
+      try {
+        const result = available.parse(
+          await api(
+            'exports/available',
+            undefined,
+            'GET',
+            {},
+            signal
+              ? AbortSignal.any([signal, AbortSignal.timeout(12000)])
+              : AbortSignal.timeout(12000),
+          ),
+        );
+        if (signal?.aborted) return;
+        const pending = result.tickets.filter(
+          (row) => row.status === 'ready' || row.status === 'transferring',
+        );
+        update(pending);
+        if (selected) {
+          const chosen = pending.find((row) => row.id === selected);
+          if (chosen) change(chosen.format);
+          else report('That download is no longer available. Verify to start again.');
+        }
+      } catch {
+        if (!signal?.aborted) {
+          update(undefined);
+          report(
+            'Couldn’t confirm which downloads are still available. Reconnect and check again.',
+          );
+        }
+      } finally {
+        if (!signal?.aborted) pause(false);
+      }
+    },
+    [api],
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal, initial);
+    return () => controller.abort();
+  }, [initial, refresh]);
+  function next(id: string) {
     reset(crypto.randomUUID());
     select('');
-    ready(undefined);
+    update((current) => current?.filter((row) => row.id !== id));
   }
   async function prepare(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if ((__HERSPACE_DEV__ && !identity) || busy || check.pending) return;
+    if (!tickets || ticket || (__HERSPACE_DEV__ && !identity) || busy || check.pending) return;
     pause(true);
     report('');
     say('');
     try {
       if (!__HERSPACE_DEV__ && !check.proof) return await check.verify();
       check.clear?.();
-      const result = await api<Ticket>('exports', { operationId: key, format }, 'POST', {
-        ...(await proofFor(__HERSPACE_DEV__ ? identity : check.proof!)),
-        'Idempotency-Key': key,
-      });
-      if (result.status === 'ready') ready(result);
+      const result = descriptor.parse(
+        await api('exports', { operationId: key, format }, 'POST', {
+          ...(await proofFor(__HERSPACE_DEV__ ? identity : check.proof!)),
+          'Idempotency-Key': key,
+        }),
+      );
+      if (result.format === format && result.status === 'ready')
+        update((rows) => [result, ...(rows ?? []).filter((row) => row.format !== result.format)]);
       else {
         report('That download is no longer available. Verify to start again.');
-        next();
+        next(result.id);
       }
     } catch (e) {
       report(errorMessage(e));
+      if (!(e instanceof ApiFailure) || e.status === 409 || e.status >= 500) await refresh();
     } finally {
       pause(false);
     }
   }
   const transfer = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => transfer.current?.abort(), []);
-  async function download() {
-    if (!ticket || busy || transfer.current) return;
+  async function download(destination?: string) {
+    if (!ticket || ticket.status !== 'ready' || busy || transfer.current) return;
     report('');
     say('');
     pause(true);
@@ -169,7 +204,6 @@ export function Export({ initial }: { initial?: string }) {
         {},
         signal,
       );
-      retrieved = true;
       const file = await response.blob();
       const length = response.headers.get('Content-Length');
       const json = ticket.format === 'json';
@@ -179,11 +213,14 @@ export function Export({ initial }: { initial?: string }) {
         file.type.split(';')[0] !== (json ? 'application/json' : 'text/plain')
       )
         throw new Error('File interrupted. Verify again to start a new download.');
+      retrieved = true;
       const result = await downloadBlob(
         file,
         'herspace-history.' + (json ? 'json' : 'txt'),
         json ? 'history-json' : 'history-text',
         signal,
+        undefined,
+        destination,
       );
       if (!signal.aborted) say(result);
     } catch (e) {
@@ -191,11 +228,16 @@ export function Export({ initial }: { initial?: string }) {
       if (e instanceof ApiFailure && [404, 410].includes(e.status)) {
         retrieved = true;
         report('This download has expired or was already used. Verify again for a new copy.');
+      } else if (!retrieved) {
+        report(
+          'Download interrupted. Check whether this file is still available before requesting another copy.',
+        );
+        await refresh(signal);
       } else report(errorMessage(e));
     } finally {
       transfer.current = undefined;
       if (!signal.aborted) {
-        if (retrieved) next();
+        if (retrieved) next(ticket.id);
         pause(false);
       }
     }
@@ -223,32 +265,77 @@ export function Export({ initial }: { initial?: string }) {
         </p>
       )}
       <fieldset disabled={busy} className="form-stack">
-        {ticket ? (
+        {tickets && (
+          <label>
+            File format
+            <select
+              value={format}
+              disabled={check.pending}
+              onChange={(e) => {
+                check.clear?.();
+                report('');
+                say('');
+                change(e.target.value === 'json' ? 'json' : 'text');
+                reset(crypto.randomUUID());
+              }}
+            >
+              <option value="text">Readable text (.txt)</option>
+              <option value="json">Structured data (.json)</option>
+            </select>
+          </label>
+        )}
+        {tickets?.some((row) => row.format !== format) && (
+          <button
+            type="button"
+            className="text-btn"
+            disabled={check.pending}
+            onClick={() => {
+              check.clear?.();
+              reset(crypto.randomUUID());
+              report('');
+              say('');
+              change(format === 'json' ? 'text' : 'json');
+            }}
+          >
+            View pending {format === 'json' ? 'text' : 'JSON'} download
+          </button>
+        )}
+        {!tickets || ticket?.status === 'transferring' ? (
+          <>
+            <p role="status">
+              {busy ? (
+                <LoadingText>Checking downloads</LoadingText>
+              ) : ticket ? (
+                'This file is being transferred. Check again after it finishes.'
+              ) : (
+                'Check your downloads before starting a new export.'
+              )}
+            </p>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                report('');
+                void refresh();
+              }}
+            >
+              Check downloads
+            </button>
+          </>
+        ) : ticket ? (
           <>
             <p role="status">Ready until {readableTime(ticket.expiresAt)}</p>
-            <button className="primary" type="button" onClick={download}>
-              <Download size={16} />
-              Download {ticket.format === 'json' ? 'JSON' : 'text'}
-            </button>
+            <CopyButton
+              primary
+              source={ticket.id}
+              kind={ticket.format === 'json' ? 'history-json' : 'history-text'}
+              label={ticket.format === 'json' ? 'Download JSON' : 'Download text'}
+              busy={busy}
+              save={download}
+            />
           </>
         ) : (
           <>
-            <label>
-              File format
-              <select
-                value={format}
-                disabled={check.pending}
-                onChange={(e) => {
-                  check.clear?.();
-                  report('');
-                  change(e.target.value === 'json' ? 'json' : 'text');
-                  reset(crypto.randomUUID());
-                }}
-              >
-                <option value="text">Readable text (.txt)</option>
-                <option value="json">Structured data (.json)</option>
-              </select>
-            </label>
             {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
             {check.notice}
             <button className="primary" disabled={(__HERSPACE_DEV__ && !identity) || check.pending}>

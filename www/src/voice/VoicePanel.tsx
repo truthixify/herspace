@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useRef } from 'react';
 import { Mic, Pause, Square } from 'lucide-react';
 import type { useVoice } from '../hooks/useVoice';
@@ -24,6 +25,7 @@ export function VoicePanel({ voice, alert, preview, blocked, send, write, busy }
     asking = phase === 'asking',
     finishing = phase === 'finishing';
   const recording = asking || listening || finishing;
+  const elapsed = recordingTime(voice.seconds * 1000) + ' / 2:00';
   const focus = () => requestAnimationFrame(() => record.current?.focus());
   function discard() {
     voice.cancel();
@@ -64,13 +66,11 @@ export function VoicePanel({ voice, alert, preview, blocked, send, write, busy }
           {(recording || clip) && <small>Ending discards unsent audio.</small>}
         </div>
       )}
-      {recording && !alert && (
+      {listening && !alert && (
         <div className="listening">
-          <span role="status">
-            {listening ? 'Listening' : asking ? 'Allow microphone access' : 'Preparing review'}
-          </span>
-          <span role="timer" aria-live="off" aria-label="Elapsed recording time">
-            {recordingTime(voice.seconds * 1000)} / 2:00
+          <span role="status">Listening</span>
+          <span role="timer" aria-live="off" aria-label={'Elapsed recording time ' + elapsed}>
+            {elapsed}
           </span>
         </div>
       )}
@@ -102,15 +102,17 @@ export function VoicePanel({ voice, alert, preview, blocked, send, write, busy }
           >
             {recording ? <Square size={18} /> : <Mic size={20} />}
             <span aria-live="polite">
-              {listening
-                ? 'Stop & review'
-                : asking
-                  ? 'Waiting for mic…'
-                  : finishing
-                    ? 'Preparing review…'
-                    : hands
-                      ? 'Record next turn'
-                      : 'Hold to talk or tap to record'}
+              {listening ? (
+                'Stop & review'
+              ) : asking ? (
+                <LoadingText>Waiting for mic</LoadingText>
+              ) : finishing ? (
+                <LoadingText>Preparing review</LoadingText>
+              ) : hands ? (
+                'Record next turn'
+              ) : (
+                'Hold to talk or tap to record'
+              )}
             </span>
           </button>
           {recording && (

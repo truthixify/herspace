@@ -166,11 +166,47 @@ test('opening a fresh web notification resolves a current device change without 
   await button('Check devices').waitFor();
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(db.prepare('SELECT count(*) n FROM inbox_actions').get().n, 0);
+  const firstTap = s.db
+    .prepare('SELECT observed,tapped FROM delivery_receipts WHERE device=? AND marker=?')
+    .get(a.web.id, marker);
+  assert.ok(firstTap.tapped);
+  assert.equal(firstTap.observed, null);
+  await click('Close');
+  await click('Quick check-in');
+  const draft = page.getByRole('dialog', { name: 'Quick check-in' });
+  const notes = draft.getByRole('textbox', { name: 'Notes', exact: true });
+  const text = randomUUID();
+  await notes.fill(text);
+  const response = page.waitForResponse(
+    (r) =>
+      r.url().endsWith('/delivery') &&
+      r.request().method() === 'POST' &&
+      r.request().postDataJSON()?.reference === sent.ref,
+  );
+  await page.goto(origin + '/app#update=' + sent.ref);
+  assert.equal((await (await response).json()).current, true);
+  await page.waitForFunction(() => !location.hash);
+  assert.equal(await notes.inputValue(), text);
+  assert.equal(await page.getByRole('dialog', { name: 'Inbox' }).count(), 0);
+  assert.equal(db.prepare('SELECT count(*) n FROM inbox_actions').get().n, 0);
+  await click('Close');
+  await button('Check devices').waitFor();
+  assert.deepEqual(
+    s.db
+      .prepare('SELECT observed,tapped FROM delivery_receipts WHERE device=? AND marker=?')
+      .get(a.web.id, marker),
+    firstTap,
+  );
   await click('Check devices');
   await page
     .getByRole('dialog')
-    .getByText(/This device ·/)
+    .getByText(/This browser ·/)
     .waitFor();
   assert.equal(db.prepare("SELECT count(*) n FROM inbox_actions WHERE action='open'").get().n, 1);
+  await click('Close');
+  await click('Today');
+  await click('Resume check-in');
+  assert.equal(await notes.inputValue(), text);
+  assert.equal(db.prepare('SELECT count(*) n FROM daily_logs').get().n, 0);
   await close();
 });

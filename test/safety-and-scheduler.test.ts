@@ -39,6 +39,27 @@ describe('safety escalation', () => {
     'my baby is moving less than usual',
     'I haven’t felt my baby kick today',
     'baby stopped moving',
+    'My baby’s kicks feel weaker than usual',
+    'My baby is unusually quiet today',
+    'I can hardly feel my baby move',
+    'My baby hasn’t been moving as much',
+    'Baby has been less active than normal',
+    'The kicks are much slower today',
+    'My baby. No movement.',
+    'My waters have broken',
+    'My water just broke',
+    'I’m leaking some clear fluid',
+    'I have a headache that isn’t going away',
+    'I see bright spots',
+    'I had blind spots',
+    'I can’t focus my eyes',
+    'My vision has gone blurry',
+    'My sight went blurry',
+    'I lost my vision briefly',
+    'My vision suddenly went dark',
+    'I have been dizzy for days',
+    'I feel lightheaded most days',
+    'I had a headache and dizziness',
     'fewer kicks',
     '38°C',
     'a temperature of 100.4 F',
@@ -97,12 +118,66 @@ describe('safety escalation', () => {
     'I do not want to hurt myself',
     'Mild cramps and a little fatigue',
     'My baby is kicking normally',
+    'The baby is moving normally. I’ve had less coffee.',
+    'No change in how much my baby moves',
+    'My waters haven’t broken',
+    'No bright spots or blurry vision',
+    'No dizziness or headache',
+    'My vision is fine',
+    'Baby kicks as usual',
     '37.9°C',
   ])('keeps a negated or routine report distinct: %s', (text) => {
     expect(evaluateClinicalSafety({ mode: 'pregnancy', text })).toMatchObject({
       rulesVersion: safetyVersion,
       level: 'normal',
     });
+  });
+  it.each(['current', 'recent', 'uncertain'] as const)(
+    'keeps the maternal screen for %s independent of the selected tracking mode',
+    (pregnancyContext) => {
+      const context = { mode: 'cycle', pregnancyContext } as const;
+      for (const text of [
+        'My vision suddenly went dark',
+        'I have been dizzy for days',
+        'A headache with light-headedness',
+        'My sight went blurry',
+      ])
+        expect(evaluateClinicalSafety({ ...context, text }), text).toMatchObject({
+          guidance: 'maternity',
+          level: 'urgent',
+        });
+      expect(evaluateClinicalSafety({ ...context, text: 'I feel dizzy' }).level).toBe('caution');
+      expect(
+        evaluateClinicalSafety({ ...context, text: 'I see bright spots and have chest pain' })
+          .guidance,
+      ).toBe('maternalEmergency');
+      expect(
+        evaluateClinicalSafety({
+          ...context,
+          text: 'No bright spots',
+          symptoms: ['vision_changes'],
+        }).level,
+      ).toBe('urgent');
+    },
+  );
+  it('keeps explicit movement changes actionable without assuming a current pregnancy', () => {
+    const context = { mode: 'cycle', pregnancyContext: 'recent' } as const;
+    expect(
+      evaluateClinicalSafety({ ...context, text: 'My baby is unusually quiet today' }).level,
+    ).toBe('normal');
+    expect(
+      evaluateClinicalSafety({ ...context, text: 'My baby is quiet after feeding' }).level,
+    ).toBe('normal');
+    expect(
+      evaluateClinicalSafety({ mode: 'cycle', text: 'The baby’s kicks are weaker' }).level,
+    ).toBe('urgent');
+    expect(
+      evaluateClinicalSafety({
+        mode: 'cycle',
+        pregnancyContext: 'current',
+        text: 'My baby is unusually quiet today',
+      }).level,
+    ).toBe('urgent');
   });
   it('fails towards help and keeps the stronger result across versions', () => {
     const local = evaluateClinicalSafety({
@@ -219,6 +294,25 @@ describe('scheduled care', () => {
     ).toBe(true);
     expect(tick('2026-12-29T10:00:00Z').map((r) => r.kind)).toEqual(['hydration']);
   });
+  it.each(['recent', 'uncertain', 'current'] as const)(
+    'keeps %s screening on wake and rechecks an already scheduled follow-up',
+    (pregnancy_context) => {
+      const saved = store.logs.create({
+        ...log,
+        pain_level: 6,
+        pregnancy_context,
+        symptoms_json: ['vision_changes'],
+      });
+      tick(now);
+      expect(store.reminders.list({ kind: 'relief_checkin' })).toEqual([]);
+      store.logs.update(saved.id, { symptoms_json: [] });
+      tick(now);
+      expect(store.reminders.list({ kind: 'relief_checkin' })).toHaveLength(1);
+      store.logs.update(saved.id, { symptoms_json: ['severe_headache'] });
+      expect(tick('2026-12-28T14:00:00Z').some((r) => r.kind === 'relief_checkin')).toBe(false);
+      expect(store.reminders.list({ kind: 'relief_checkin' })).toEqual([]);
+    },
+  );
   it('does not schedule casual follow-ups for urgent symptoms or low pain', () => {
     store.logs.create({ ...log, free_text: 'fainting', pain_level: 8 });
     store.logs.create({ ...log, id: 'low' });
@@ -258,4 +352,46 @@ describe('scheduled care', () => {
     unsubscribe();
     expect(bus.size).toBe(1);
   });
+});
+
+it.each(['recent', 'uncertain'] as const)(
+  'keeps urgent guidance without assuming fetal movement for %s context',
+  (pregnancyContext) => {
+    const input = { mode: 'cycle' as const, pregnancyContext };
+    expect(
+      evaluateClinicalSafety({ ...input, text: 'I have noticed reduced movement' }),
+    ).toMatchObject({
+      level: 'urgent',
+      reasons: ['Movement concern'],
+    });
+    expect(
+      evaluateClinicalSafety({ ...input, text: 'I have noticed reduced fetal movement' }),
+    ).toMatchObject({
+      level: 'urgent',
+      reasons: ['Change in fetal movement'],
+    });
+  },
+);
+
+it.each([
+  'My pregnancy test was positive and I’m spotting.',
+  'There’s bleeding during this pregnancy.',
+  'Can bleeding rule out a pregnancy?',
+  'Does this bleeding mean I’m not pregnant?',
+  'Vision changes in my pregnancy',
+])('recognizes a maternal warning in a cycle check-in without a mode change: %s', (text) => {
+  expect(evaluateClinicalSafety({ mode: 'cycle', text })).toMatchObject({
+    level: 'urgent',
+    guidance: 'maternity',
+  });
+});
+
+it('keeps pregnancy wording, denied symptoms and isolated spotting distinct', () => {
+  for (const text of [
+    'I have a pregnancy question.',
+    'Pregnancy test. No spotting or bleeding.',
+    'I have some spotting.',
+  ]) {
+    expect(evaluateClinicalSafety({ mode: 'cycle', text })).toMatchObject({ level: 'normal' });
+  }
 });

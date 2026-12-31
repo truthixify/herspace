@@ -2,8 +2,9 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LockKeyhole } from 'lucide-react';
 import { confirmSession } from './session';
+import { onSessionChange } from './webSession';
 import { ApiFailure, useApi } from '../api';
-import { HelpButton } from '../components/Sheet';
+import { OpeningStatus } from '../components/OpeningStatus';
 
 export function SessionCover({ end }: { end: (message: string) => void }) {
   const api = useApi();
@@ -55,12 +56,21 @@ export function SessionCover({ end }: { end: (message: string) => void }) {
         void verify();
       }
     };
+    const recheck = () => {
+      cover();
+      window.dispatchEvent(new Event('herspace-interruption'));
+      void verify();
+    };
+    const unsubscribe = onSessionChange(recheck);
+    window.addEventListener('herspace-session-check', recheck);
     if (document.hidden) cover();
     window.addEventListener('pagehide', cover);
     window.addEventListener('pageshow', restored);
     document.addEventListener('visibilitychange', change);
     return () => {
       generation.current++;
+      unsubscribe();
+      window.removeEventListener('herspace-session-check', recheck);
       window.removeEventListener('pagehide', cover);
       window.removeEventListener('pageshow', restored);
       document.removeEventListener('visibilitychange', change);
@@ -76,19 +86,20 @@ export function SessionCover({ end }: { end: (message: string) => void }) {
       onCancel={(e) => e.preventDefault()}
     >
       <section className="form-stack">
-        <LockKeyhole size={27} aria-hidden />
-        <h2 id="session-cover-title">HerSpace</h2>
-        <p role="status">
-          {retry
-            ? 'Your history stays covered until we can confirm your session.'
-            : 'Checking your session…'}
-        </p>
-        {retry && (
-          <button className="primary" onClick={() => void verify()}>
-            Try again
-          </button>
+        <h2 id="session-cover-title" className="sr-only">
+          HerSpace
+        </h2>
+        {retry ? (
+          <>
+            <LockKeyhole size={27} aria-hidden />
+            <p role="status">Your history stays covered until we can confirm your session.</p>
+            <button className="primary" onClick={() => void verify()}>
+              Try again
+            </button>
+          </>
+        ) : (
+          <OpeningStatus />
         )}
-        <HelpButton label />
       </section>
     </dialog>,
     document.body,

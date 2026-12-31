@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useState } from 'react';
 import { useApi, type Operation, type ServiceStatus } from '../api';
 import { readableTime } from './RemovalReceipt';
@@ -37,11 +38,21 @@ const destinations: Record<string, string> = {
   failed: 'Request failed',
 };
 export function permissionLabel(service: ServiceStatus) {
+  if (service.permission === 'allowed' && service.availability === 'unavailable')
+    return 'Saved · paused';
   if (service.permission === 'allowed' && !service.enabled) return 'Waiting for another permission';
   return permissions[service.permission] ?? 'Off';
 }
 export function serviceLabel(service: ServiceStatus) {
   return availability[service.availability] ?? 'Unavailable';
+}
+export function sharingState(service: ServiceStatus) {
+  if (service.availability === 'unavailable')
+    return service.permission === 'allowed' || service.permission === 'review'
+      ? 'Paused'
+      : 'Unavailable';
+  if (service.permission === 'review') return 'Needs review';
+  return service.enabled ? 'On' : 'Off';
 }
 function describe(job: ServiceStatus['latestJob']) {
   if (!job) return 'No requests recorded';
@@ -191,7 +202,7 @@ export function ServiceState({
       </dl>
       {job && !technical && (
         <button disabled={checking} className="text-btn" onClick={inspect}>
-          {checking ? 'Checking delivery…' : 'Check latest job'}
+          {checking ? <LoadingText>Checking delivery</LoadingText> : 'Check latest job'}
         </button>
       )}
       {error && (

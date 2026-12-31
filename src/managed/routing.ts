@@ -1,6 +1,9 @@
+import { transaction } from '../storage/db.js';
+import { protectionRevision, registerPage } from '../access/removal-receipt.js';
 import { invalidateDelivery } from '../push/registry.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { scopeReceipt, stamp } from '../connectors/assignment.js';
+import { applicationDigest } from '../personal/bundle.js';
 import { ownerSchema } from '../storage/version.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { once } from 'node:events';
@@ -34,6 +37,7 @@ const routes = new Set([
   'POST /api/vault/folders',
   'POST /api/vault/import',
   'GET /api/exports',
+  'GET /api/exports/available',
   'PUT /api/profile/setup',
   'PATCH /api/profile',
   'POST /api/periods',
@@ -61,6 +65,7 @@ const variable = [
   /^GET \/api\/operations\/[a-f0-9-]{36}$/,
   /^(?:PATCH|GET|DELETE) \/api\/history\/[a-z-]+\/[^/]+$/,
   /^PATCH \/api\/pregnancies\/[a-f0-9-]+$/,
+  /^GET \/api\/consents\/[a-z-]+\/history$/,
   /^PUT \/api\/consents\/[a-z-]+$/,
   /^POST \/api\/reminders\/[^/]+\/ack$/,
   /^POST \/api\/vault\/records\/[^/]+\/review$/,
@@ -109,7 +114,9 @@ export async function dispatch(
   accepted(
     row,
     config,
-    role === 'control' && ['/internal/rights', '/internal/revoke'].includes(target.path),
+    role === 'control' && target.path === '/internal/hold'
+      ? 'hold'
+      : role === 'control' && ['/internal/rights', '/internal/revoke'].includes(target.path),
   );
   const signed = signRequest(
     config.key,
@@ -140,9 +147,13 @@ export async function dispatch(
       response.headers.get('content-encoding') !== 'identity') ||
     ((typeof role !== 'string' ||
       [
+        '/internal/binding',
         '/internal/rights',
         '/internal/connections',
         '/internal/audit-receipt',
+        '/internal/qualification',
+        '/internal/usage',
+        '/internal/hold',
         '/internal/delivery',
       ].includes(target.path)) &&
       response.headers.get(proofResponse) !== sha(signed))
@@ -152,7 +163,7 @@ export async function dispatch(
   }
   return response;
 }
-export async function smallResult(response: Response) {
+export async function smallResult(response: Response, limit = 2048) {
   const reader = response.body?.getReader();
   if (
     !reader ||
@@ -162,7 +173,7 @@ export async function smallResult(response: Response) {
     await reader?.cancel().catch(() => undefined);
     throw unavailable();
   }
-  const data = Buffer.alloc(2048);
+  const data = Buffer.alloc(limit);
   let size = 0;
   try {
     for (;;) {
@@ -178,6 +189,95 @@ export async function smallResult(response: Response) {
     throw unavailable();
   }
 }
+export async function syncRemovalReceipts(
+  config: RoutingSettings,
+  row: Allocation,
+  db: DatabaseSync,
+  signal: AbortSignal,
+  reported?: z.infer<typeof protectionRevision>,
+) {
+  const env = row.environment;
+  const value = db
+    .prepare('SELECT generation,revision FROM managed_protections WHERE environment=?')
+    .get(env);
+  const stored = value && protectionRevision.parse(value);
+  let generation = stored?.generation ?? reported?.generation;
+  let after = stored?.revision ?? 0;
+  if (reported) {
+    if (generation !== reported.generation || after > reported.revision) throw unavailable();
+    if (stored && after === reported.revision) return;
+    if (!stored && !reported.revision) {
+      db.prepare('INSERT OR IGNORE INTO managed_protections VALUES(?,?,0)').run(
+        env,
+        reported.generation,
+      );
+      if (
+        !db
+          .prepare(
+            'SELECT 1 FROM managed_protections WHERE environment=? AND generation=? AND revision=0',
+          )
+          .get(env, reported.generation)
+      )
+        throw unavailable();
+      return;
+    }
+  }
+  for (;;) {
+    const response = await dispatch(
+      config,
+      row,
+      {
+        method: 'POST',
+        path: '/internal/rights',
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ action: 'register', after })),
+      },
+      'control',
+      signal,
+    );
+    const page = registerPage.safeParse(await smallResult(response, 32768));
+    if (!page.success) throw unavailable();
+    const { position, entries, next } = page.data;
+    generation ??= position.generation;
+    if (
+      position.generation !== generation ||
+      position.revision < (reported?.revision ?? 0) ||
+      next < after ||
+      next > position.revision ||
+      (next < position.revision && (entries.length !== 16 || entries.at(-1)?.version !== next))
+    )
+      throw unavailable();
+    transaction(db, () => {
+      let prior = after;
+      for (const { receipt, operation, version } of entries) {
+        if (version <= prior || version > next) throw unavailable();
+        prior = version;
+        db.prepare(
+          `INSERT INTO managed_removals VALUES(?,?,?,?,?)
+          ON CONFLICT(environment,id) DO UPDATE SET version=excluded.version,result=excluded.result
+          WHERE excluded.version>managed_removals.version AND excluded.operation=managed_removals.operation`,
+        ).run(env, receipt.id, operation, version, JSON.stringify(receipt));
+        if (
+          !db
+            .prepare('SELECT 1 FROM managed_removals WHERE environment=? AND id=? AND operation=?')
+            .get(env, receipt.id, operation)
+        )
+          throw unavailable();
+      }
+      if (
+        !db
+          .prepare(
+            `INSERT INTO managed_protections VALUES(?,?,?) ON CONFLICT(environment) DO UPDATE
+        SET revision=MAX(revision,excluded.revision) WHERE generation=excluded.generation`,
+          )
+          .run(env, position.generation, next).changes
+      )
+        throw unavailable();
+    });
+    if (next === position.revision) return;
+    after = next;
+  }
+}
 export async function verifyDestination(
   config: RoutingSettings,
   row: Allocation,
@@ -191,12 +291,15 @@ export async function verifyDestination(
     'control',
     signal,
   );
+  const digest = applicationDigest(config.update, row.environment);
   const result = z.strictObject({
+    update: digest ? z.literal(digest) : z.never().optional(),
     owner: z.literal(row.owner),
     environment: z.literal(row.environment),
     private: z.literal(true),
     ready: z.literal(true),
     schema: z.literal(ownerSchema),
+    protections: protectionRevision,
     connections: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -205,6 +308,7 @@ export async function verifyDestination(
   const checked = result.safeParse(await smallResult(reply));
   if (!checked.success) throw unavailable();
   if (!db) return;
+  await syncRemovalReceipts(config, row, db, signal, checked.data.protections);
   const saved = db.prepare('SELECT receipt FROM processor_inventory WHERE job=?').get(row.job);
   const known = saved && scopeReceipt.safeParse(JSON.parse(String(saved.receipt)));
   if (known && !known.success) throw unavailable();
@@ -437,6 +541,17 @@ export class PersonalRoutes {
         principal,
         signal,
       );
+      if (
+        reply.ok &&
+        (memory || entry || (method === 'PUT' && url.pathname.startsWith('/api/consents/')))
+      ) {
+        try {
+          await syncRemovalReceipts(config, grant.allocation, this.accounts.ledger.db, signal);
+        } catch (error) {
+          await reply.body?.cancel().catch(() => undefined);
+          throw error;
+        }
+      }
       await relay(url, res, reply, grant, signal);
     } catch (error) {
       if (res.headersSent) {

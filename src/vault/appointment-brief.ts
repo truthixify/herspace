@@ -1,7 +1,9 @@
+import { noteKeptBrief } from '../qualification/activity.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { localTime } from '../domain/dates.js';
 import { evaluateClinicalSafety } from '../domain/safety.js';
+import { deviceScreen } from '../domain/check-in.js';
 import { HTTPError } from '../server/http.js';
 import { appointments } from '../storage/appointments.js';
 import { dateRange, questions, references } from '../domain/visits.js';
@@ -30,7 +32,7 @@ const selection = z
   );
 export type Selection = z.infer<typeof selection>;
 const request = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('preview'), selection }),
+  z.strictObject({ action: z.literal('preview'), selection, ...deviceScreen.shape }),
   z.strictObject({ action: z.literal('keep'), previewId: z.uuid(), selection }),
 ]);
 const headings = {
@@ -122,7 +124,10 @@ export async function appointmentBrief(context: Context, body: unknown, check: (
       const today = localTime(now, current.timezone).date;
       const safety = evaluateClinicalSafety({
         mode: current.mode,
-        currentOrRecentPregnancy: trackingFor(store, current, today).currentOrRecentPregnancy,
+        currentOrRecentPregnancy:
+          trackingFor(store, current, today).currentOrRecentPregnancy ||
+          args.currentOrRecentPregnancy,
+        minimumLevel: args.minimumLevel,
         text: input.questions.join('. '),
       });
       if (safety.level === 'urgent') requireReading(db, owner, safety, now);
@@ -204,6 +209,7 @@ export async function appointmentBrief(context: Context, body: unknown, check: (
       issued,
     );
     db.prepare('DELETE FROM brief_previews WHERE profile_id=? AND id=?').run(owner, id);
+    noteKeptBrief(db, id);
     return {
       preview: false as const,
       record,

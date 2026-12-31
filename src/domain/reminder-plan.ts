@@ -18,6 +18,7 @@ export interface ReminderSchedule {
   timeZone: string;
   items: FutureReminder[];
   cancelledIds: string[];
+  inFlight?: { marker: string; kind: FutureReminder['kind']; expiresAt: string }[];
 }
 export type InstalledPlan = {
   owner: string;

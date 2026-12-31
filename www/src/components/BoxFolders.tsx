@@ -111,12 +111,9 @@ export function BoxFolders({ view, busy, save, importFile }: Props) {
       ) : (
         selected && (
           <>
-            {selected.records && <p>Records · Folder {selected.records}</p>}
+            {selected.records && <p>{`Records · Folder ${selected.records}`}</p>}
             {selected.briefs && (
-              <p>
-                VisitBriefs · Folder {selected.briefs} · {view.briefCount} private{' '}
-                {view.briefCount === 1 ? 'file' : 'files'}
-              </p>
+              <p>{`VisitBriefs · Folder ${selected.briefs} · ${view.briefCount} private ${view.briefCount === 1 ? 'file' : 'files'}`}</p>
             )}
             {!!view.unavailable && (
               <p role="status">

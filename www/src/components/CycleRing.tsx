@@ -1,4 +1,6 @@
 import { motion, AnimatePresence } from 'framer-motion';
+import { useContext } from 'react';
+import { PendingTracking } from '../native/drafts';
 import { Droplet, Sprout, Sun, Moon, CalendarDays, Leaf } from 'lucide-react';
 import type { State } from '../api';
 import { useCalmMotion, TIMING, GENTLE_EASE } from '../motion';
@@ -18,6 +20,8 @@ const point = (angle: number, r: number) => {
 
 export function CycleRing({ data, open }: { data: State; open: () => void }) {
   const { cycle, pregnancy } = data;
+  const pending = useContext(PendingTracking);
+  const datesChanged = pending === 'dates' && data.trackingStatus === 'cycle';
   const { reduced, spring, fade } = useCalmMotion();
   const total = pregnancy ? 40 : (cycle?.cycleLength ?? 28);
   const current = pregnancy?.gestationalWeeks ?? cycle?.cycleDay ?? 1;
@@ -32,44 +36,54 @@ export function CycleRing({ data, open }: { data: State; open: () => void }) {
     ? ['var(--accent-sage)', 'var(--accent-sage)', 'var(--accent-sage)']
     : colors;
   const angle = ((Math.min(current, total) - 0.5) * 360) / total;
-  const Icon = pregnancy
-    ? Sprout
-    : cycle
-      ? icons[phase]
-      : data.trackingStatus === 'cycle'
-        ? CalendarDays
-        : Leaf;
+  const Icon = pregnancy ? Sprout : cycle ? icons[phase] : data.cycleEnabled ? CalendarDays : Leaf;
   const label = pregnancy ? 'Week ' + current : 'Day ' + current;
-  const caption = pregnancy
-    ? `Day ${pregnancy.remainderDays} · Trimester ${pregnancy.trimester}`
-    : cycle
-      ? phase[0]!.toUpperCase() + phase.slice(1) + ' phase'
-      : data.trackingStatus === 'paused'
-        ? 'Updates paused'
-        : data.trackingStatus === 'beyond-range'
-          ? 'Review dates'
-          : data.trackingStatus === 'recovery'
-            ? 'Recovery'
-            : data.trackingStatus === 'quiet'
-              ? 'Your space'
-              : 'Add your dates';
+  const caption = datesChanged
+    ? 'Cycle dates changed'
+    : pending === 'refresh'
+      ? 'Tracking changed'
+      : pregnancy
+        ? `Day ${pregnancy.remainderDays} · Trimester ${pregnancy.trimester}`
+        : cycle
+          ? phase[0]!.toUpperCase() + phase.slice(1) + ' phase'
+          : data.trackingStatus === 'paused'
+            ? 'Updates paused'
+            : data.trackingStatus === 'beyond-range'
+              ? 'Review dates'
+              : data.trackingStatus === 'recovery'
+                ? 'Recovery'
+                : data.trackingStatus === 'quiet'
+                  ? 'Your space'
+                  : data.trackingStatus === 'wellbeing'
+                    ? 'Everyday wellbeing'
+                    : !data.cycleEnabled && data.trackingStatus === 'cycle'
+                      ? 'Estimates paused'
+                      : data.trackingStatus === 'undated'
+                        ? 'Add your dates'
+                        : 'Add your dates';
   const size = pregnancy?.milestone?.size;
   const hint =
-    pregnancy && size
-      ? /^(a|an) /i.test(size)
-        ? 'Size of ' + size.toLowerCase()
-        : size
-      : pregnancy
-        ? 'Estimated from your dates'
-        : !cycle
-          ? data.trackingStatus === 'cycle'
-            ? 'Log your period'
-            : 'Tracking preferences'
-          : cycle.daysOverdue
-            ? `${cycle.daysOverdue}d past estimate`
-            : cycle.daysUntilNextPeriod === 0
-              ? 'Period expected today'
-              : `Next period in ${cycle.daysUntilNextPeriod} ${cycle.daysUntilNextPeriod === 1 ? 'day' : 'days'}`;
+    datesChanged || pending === 'refresh'
+      ? 'Tap to refresh'
+      : pregnancy && size
+        ? /^(a|an) /i.test(size)
+          ? 'Size of ' + size.toLowerCase()
+          : size
+        : pregnancy
+          ? 'Estimated from your dates'
+          : !cycle
+            ? data.cycleEnabled
+              ? 'Log a period'
+              : data.trackingStatus === 'undated'
+                ? 'See your week'
+                : data.trackingStatus === 'cycle'
+                  ? 'Review tracking'
+                  : 'Tracking preferences'
+            : cycle.daysOverdue
+              ? `${cycle.daysOverdue}d past estimate`
+              : cycle.daysUntilNextPeriod === 0
+                ? 'Period expected today'
+                : `Next period in ${cycle.daysUntilNextPeriod} ${cycle.daysUntilNextPeriod === 1 ? 'day' : 'days'}`;
   return (
     <button className={pregnancy ? 'cycle-ring prenatal' : 'cycle-ring'} onClick={open}>
       <svg aria-hidden="true" viewBox="0 0 260 260" fill="none">

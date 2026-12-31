@@ -3,6 +3,8 @@ import { appointments, appointment, retireVisit } from '../storage/appointments.
 import { careRecord } from '../storage/care.js';
 import {
   declinedAnswers,
+  deviceScreen,
+  type DeviceScreen,
   checkAnswers,
   observationText,
   observationLabel,
@@ -14,7 +16,12 @@ import { sharedSources, type RemovalLedger } from '../access/removals.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { localTime } from '../domain/dates.js';
-import { sourceMatches, trackingFor, reconcilePeriodReminders } from '../storage/episodes.js';
+import {
+  sourceMatches,
+  trackingFor,
+  applyCheckInContext,
+  reconcilePeriodReminders,
+} from '../storage/episodes.js';
 import { transaction } from '../storage/db.js';
 import {
   findSource,
@@ -27,7 +34,7 @@ import {
   type Source,
 } from '../storage/history.js';
 import { schemas, type Store, type DailyLog } from '../storage/repositories.js';
-import { evaluateClinicalSafety, type Safety } from '../domain/safety.js';
+import { evaluateClinicalSafety, guidance, guidanceKeys, type Safety } from '../domain/safety.js';
 import { schedulePainCheck } from '../domain/scheduler.js';
 import type { EventBus } from '../domain/events.js';
 import { oncePerEvent } from './receipts.js';
@@ -128,6 +135,35 @@ function item(store: Store, source: Source, row = readSource(store, source)) {
   };
 }
 export type HistoryItem = ReturnType<typeof item>;
+
+export function urgentLogReceipt(scope: Scope, id: string) {
+  const entry = historyEntry(scope, 'log', id);
+  const warning = scope.store.conversations.get('checkin-' + id);
+  const action = guidanceKeys.find((key) => guidance[key] === warning?.reply_text);
+  const receipts = scope.db
+    .prepare(
+      `SELECT event_id FROM write_receipts
+       WHERE profile_id=? AND source_id=? AND operation='log' AND source_revision=1
+       AND removed=0 AND received_at=? LIMIT 2`,
+    )
+    .all(scope.profile.id, id, entry.receivedAt);
+  if (
+    entry.revision !== 1 ||
+    receipts.length !== 1 ||
+    !warning ||
+    warning.profile_id !== scope.profile.id ||
+    warning.created_at !== entry.occurredAt ||
+    warning.safety_level !== 'urgent' ||
+    !action ||
+    currentMemoryStatus(scope, id, 1) !== 'off'
+  )
+    throw new HTTPError(404, 'The original urgent check-in could not be confirmed.');
+  return {
+    ...entry,
+    urgentReceipt: { clientEventId: receipts[0]!.event_id, action, memoryStatus: 'off' },
+  };
+}
+
 function sourceFor({ db, profile }: Pick<Scope, 'db' | 'profile'>, kind: string, id: string) {
   const source = findSource(db, profile.id, id);
   if (!source || source.kind !== kind || id.startsWith('checkin-'))
@@ -320,12 +356,15 @@ function removeSafetyNote(scope: RemovalScope, id: string) {
   retireRevision(scope.db, note, scope.now, null);
   scope.store.conversations.delete(note.source_id);
 }
-function reassess(scope: Scope, source: Source, entry: DailyLog) {
+function reassess(scope: Scope, source: Source, entry: DailyLog, screen: DeviceScreen) {
   const { store, profile, db, now } = scope;
   const tracking = trackingFor(store, profile, localTime(now, profile.timezone).date);
   const safety = evaluateClinicalSafety({
     mode: profile.mode,
-    currentOrRecentPregnancy: !!source.episode_id || tracking.currentOrRecentPregnancy,
+    currentOrRecentPregnancy:
+      !!source.episode_id || tracking.currentOrRecentPregnancy || screen.currentOrRecentPregnancy,
+    minimumLevel: screen.minimumLevel,
+    pregnancyContext: entry.pregnancy_context,
     symptoms: entry.symptoms_json,
     painLevel: entry.pain_level,
     text: observationText(entry),
@@ -449,6 +488,7 @@ export async function changeHistory(
   correctionId?: string | string[],
 ) {
   const { store, db, profile, now, events } = scope;
+  let contextChanged: ReturnType<typeof applyCheckInContext> = false;
   const apply = () => {
     const source = sourceFor(scope, kind, id);
     checkRevision(source.revision, expected);
@@ -481,7 +521,9 @@ export async function changeHistory(
       );
       return { item: null, safety: null, cleanup, index: false, receipt };
     }
-    const data = z.record(z.string(), z.unknown()).parse(body);
+    const { currentOrRecentPregnancy, minimumLevel, ...data } = deviceScreen
+      .catchall(z.unknown())
+      .parse(body);
     if (Object.keys(data).length === 0) throw new HTTPError(422, 'Choose something to correct.');
     const today = localTime(now, source.time_zone).date;
     const previous = db
@@ -507,7 +549,9 @@ export async function changeHistory(
       safety = periodSafety(
         updated.flow_intensity,
         updated.notes,
-        trackingFor(store, profile, localTime(now, profile.timezone).date).currentOrRecentPregnancy,
+        trackingFor(store, profile, localTime(now, profile.timezone).date)
+          .currentOrRecentPregnancy || !!currentOrRecentPregnancy,
+        minimumLevel,
       );
       if (!scope.consent.demonstration) requireReading(db, profile.id, safety, now);
       store.periods.update(id, updated);
@@ -526,11 +570,28 @@ export async function changeHistory(
         declined: declined ?? existing.declined_json,
       });
       if (issue) throw new HTTPError(422, issue);
+      const before =
+        !source.episode_id && ('pregnancy_context' in fields || 'log_date' in fields)
+          ? trackingFor(store, profile, localTime(now, profile.timezone).date)
+          : null;
       revisedLog = store.logs.update(id, {
         ...fields,
         ...(declined ? { declined_json: declined.sort() } : {}),
         ...(symptoms ? { symptoms_json: [...new Set(symptoms)].sort() } : {}),
       });
+      if (
+        before &&
+        (existing.pregnancy_context !== revisedLog.pregnancy_context ||
+          existing.log_date !== revisedLog.log_date)
+      )
+        contextChanged = applyCheckInContext(
+          store,
+          profile,
+          now,
+          before,
+          revisedLog,
+          source.time_zone,
+        );
     } else if ('activity_id' in existing) {
       const updates = care.parse(data);
       if (!existing.completed_at && ('pain_after' in updates || 'helped' in updates))
@@ -541,7 +602,9 @@ export async function changeHistory(
         currentOrRecentPregnancy:
           !!source.episode_id ||
           trackingFor(store, profile, localTime(now, profile.timezone).date)
-            .currentOrRecentPregnancy,
+            .currentOrRecentPregnancy ||
+          currentOrRecentPregnancy,
+        minimumLevel,
         painLevel: Math.max(revised.pain_before ?? -1, revised.pain_after ?? -1),
         text: revised.notes,
       });
@@ -555,7 +618,8 @@ export async function changeHistory(
         'Review a report separately. Original reports and conversations cannot be rewritten.',
       );
     const cleanup = retireRevision(db, source, now, existing, localDate);
-    if (revisedLog) safety = reassess(scope, source, revisedLog);
+    if (revisedLog)
+      safety = reassess(scope, source, revisedLog, { currentOrRecentPregnancy, minimumLevel });
     const index =
       (!revisedLog || hasObservation({ ...revisedLog, symptoms: revisedLog.symptoms_json })) &&
       !openNotice(db, profile.id) &&
@@ -604,7 +668,14 @@ export async function changeHistory(
       : { value: transaction(db, apply), receipt: undefined };
   if (changed.safety?.level === 'urgent')
     events.emit({ type: 'safety_alert', profileId: profile.id, safety: changed.safety });
-  if (!receipt?.replayed) events.emit({ type: 'history_changed', profileId: profile.id });
+  if (!receipt?.replayed)
+    events.emit({
+      type: 'history_changed',
+      profileId: profile.id,
+      ...(kind === 'period' ? { datesChanged: true } : {}),
+    });
+  if (contextChanged)
+    events.emit({ type: 'tracking_changed', profileId: profile.id, withdraw: contextChanged });
   let removal;
   if (rights && changed.receipt) {
     rights.ledger.active(rights.environment, changed.receipt, true);

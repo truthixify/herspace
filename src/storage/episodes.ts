@@ -1,11 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { suspendCare } from './care.js';
+import { invalidatePatterns } from './patterns.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { addDays, localTime } from '../domain/dates.js';
 import { approvedRegions } from '../domain/weekly-review.js';
 import { calculatePregnancy } from '../domain/pregnancy.js';
 import { calculateCycle } from '../domain/cycle.js';
-import type { Profile, Store } from './repositories.js';
+import type { DailyLog, Profile, Store } from './repositories.js';
 
 export const outcome = z.enum(['birth', 'loss', 'other']);
 export const support = z.enum(['quiet', 'recovery', 'postpartum']);
@@ -106,6 +108,47 @@ export function createEpisodes(db: DatabaseSync) {
   }
 }
 
+export function createTrackingRevisions(db: DatabaseSync) {
+  db.exec(`
+    ALTER TABLE schedule_versions ADD COLUMN tracking_revision INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE schedule_versions ADD COLUMN tracking_since TEXT;
+    ALTER TABLE entry_sources ADD COLUMN tracking_revision INTEGER NOT NULL DEFAULT 0;
+    CREATE TRIGGER assign_tracking AFTER INSERT ON entry_sources
+    WHEN NEW.kind IN ('log','care','conversation','movement') BEGIN
+      UPDATE entry_sources SET tracking_revision=coalesce((
+        SELECT tracking_revision FROM schedule_versions WHERE profile_id=NEW.profile_id
+        AND (tracking_since IS NULL OR NEW.occurred_at>=tracking_since)
+      ),0) WHERE profile_id=NEW.profile_id AND source_id=NEW.source_id;
+    END;
+    CREATE TRIGGER earlier_capture AFTER UPDATE OF occurred_at ON entry_sources
+    WHEN NEW.occurred_at<>OLD.occurred_at AND NEW.occurred_at<(
+      SELECT tracking_since FROM schedule_versions WHERE profile_id=NEW.profile_id
+    ) BEGIN
+      UPDATE entry_sources SET tracking_revision=0
+      WHERE profile_id=NEW.profile_id AND source_id=NEW.source_id;
+    END;
+  `);
+
+  // Older databases recorded the last explicit choice but no identity for a non-pregnancy timeline.
+  for (const row of db
+    .prepare('SELECT id,cycle_hold,cycle_confirmed_at,updated_at FROM profile')
+    .all()) {
+    const owner = String(row.id);
+    const previous = latestEpisode(db, owner);
+    if (previous && previous.status !== 'ended') continue;
+    const since = [previous?.updated_at, row.cycle_confirmed_at, row.cycle_hold && row.updated_at]
+      .filter((value): value is string => typeof value === 'string')
+      .sort()
+      .at(-1);
+    if (!since) continue;
+    db.prepare(
+      `UPDATE entry_sources SET tracking_revision=1 WHERE profile_id=? AND episode_id IS NULL
+     AND occurred_at>=? AND kind IN ('log','care','conversation','movement')`,
+    ).run(owner, since);
+    advanceTracking(db, owner, since);
+  }
+}
+
 export function latestEpisode(db: DatabaseSync, profileId: string) {
   const row = db
     .prepare('SELECT * FROM pregnancies WHERE profile_id=? ORDER BY rowid DESC LIMIT 1')
@@ -136,7 +179,9 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
           ? episode.support === 'quiet'
             ? ('quiet' as const)
             : ('recovery' as const)
-          : ('cycle' as const);
+          : profile.tracking_preference === 'wellbeing'
+            ? ('wellbeing' as const)
+            : ('cycle' as const);
   const recent =
     closed &&
     db
@@ -151,7 +196,30 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
         anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
         return date <= anniversary.toISOString().slice(0, 10);
       });
-  const currentOrRecentPregnancy = inPregnancy || recent;
+  const cycleOnHold = !!profile.cycle_hold && !inPregnancy;
+  const cycleEnabled = status === 'cycle' && !cycleOnHold;
+  const reported =
+    !inPregnancy &&
+    db
+      .prepare(
+        `
+    SELECT l.pregnancy_context FROM daily_logs l
+    JOIN entry_sources s ON s.source_id=l.id AND s.profile_id=l.profile_id
+    WHERE l.profile_id=? AND l.log_date=? AND l.pregnancy_context IS NOT NULL
+      AND s.episode_id IS NULL AND s.removed_at IS NULL
+    ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
+  `,
+      )
+      .get(profile.id, date)?.pregnancy_context;
+  // A check-in can widen today's safety screen. Only a tracked episode supplies pregnancy prompts.
+  const pregnancyContext = inPregnancy
+    ? ('current' as const)
+    : cycleOnHold || reported === 'uncertain' || reported === 'current'
+      ? ('uncertain' as const)
+      : recent || reported === 'recent'
+        ? ('recent' as const)
+        : null;
+  const currentOrRecentPregnancy = pregnancyContext !== null;
   const configured =
     globalThis.__HERSPACE_DEV__ ||
     !!db.prepare('SELECT 1 FROM profile_setup WHERE profile_id=?').get(profile.id);
@@ -159,16 +227,18 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
     configured &&
     (!episode || !!episode.reminders) &&
     !['paused', 'beyond-range', 'quiet'].includes(status);
-  const scheduleRevision = Number(
-    db.prepare('SELECT revision FROM schedule_versions WHERE profile_id=?').get(profile.id)
-      ?.revision ?? 0,
-  );
+  const revisions = db
+    .prepare('SELECT revision,tracking_revision FROM schedule_versions WHERE profile_id=?')
+    .get(profile.id);
   return {
     episode,
     status,
     currentOrRecentPregnancy,
+    pregnancyContext,
+    cycleEnabled,
     remindersEnabled,
-    scheduleRevision,
+    scheduleRevision: Number(revisions?.revision ?? 0),
+    trackingRevision: Number(revisions?.tracking_revision ?? 0),
     episodeId: inPregnancy ? (episode?.id ?? null) : null,
     weeklyLocales,
     pregnancy:
@@ -181,7 +251,7 @@ export function trackingFor(store: Store, profile: Profile, date: string) {
 
 export type Tracking = ReturnType<typeof trackingFor>;
 export function cycleFor(store: Store, profile: Profile, date: string, tracking: Tracking) {
-  if (tracking.status !== 'cycle') return null;
+  if (!tracking.cycleEnabled) return null;
   const since = tracking.episode?.cycle_since;
   const periods = store.periods
     .list({ profile_id: profile.id })
@@ -207,21 +277,94 @@ export function sourceMatches(
   const row = store.profiles
     .connection()
     .prepare(
-      'SELECT episode_id,episode_revision,removed_at FROM entry_sources WHERE profile_id=? AND source_id=?',
+      'SELECT kind,episode_id,episode_revision,tracking_revision,removed_at FROM entry_sources WHERE profile_id=? AND source_id=?',
     )
     .get(profileId, id);
   return (
     !!row &&
     !row.removed_at &&
     row.episode_id === tracking.episodeId &&
-    (!requireRevision || !row.episode_id || row.episode_revision === tracking.episode?.revision)
+    (!requireRevision ||
+      (row.episode_id
+        ? row.episode_revision === tracking.episode?.revision
+        : row.kind === 'report' ||
+          row.kind === 'period' ||
+          row.kind === 'appointment' ||
+          row.tracking_revision === tracking.trackingRevision))
   );
 }
 
 export function bumpSchedule(db: DatabaseSync, profileId: string) {
   db.prepare(
-    'INSERT INTO schedule_versions VALUES(?,1) ON CONFLICT(profile_id) DO UPDATE SET revision=revision+1',
+    'INSERT INTO schedule_versions(profile_id,revision) VALUES(?,1) ON CONFLICT(profile_id) DO UPDATE SET revision=revision+1',
   ).run(profileId);
+}
+
+export function advanceTracking(db: DatabaseSync, owner: string, at: string, source?: string) {
+  const result = db
+    .prepare(
+      `
+    INSERT INTO schedule_versions(profile_id,revision,tracking_revision,tracking_since) VALUES(?,1,1,?)
+    ON CONFLICT(profile_id) DO UPDATE SET revision=revision+1,
+    tracking_revision=tracking_revision+1, tracking_since=excluded.tracking_since
+    RETURNING tracking_revision
+  `,
+    )
+    .get(owner, at);
+  if (!result) throw new Error('Tracking revision unavailable.');
+  invalidatePatterns(db, owner);
+  if (source)
+    db.prepare(
+      'UPDATE entry_sources SET tracking_revision=? WHERE profile_id=? AND source_id=?',
+    ).run(Number(result.tracking_revision), owner, source);
+  db.prepare(
+    `UPDATE reminders SET status='acknowledged'
+    WHERE profile_id=? AND kind='relief_checkin' AND status<>'acknowledged'
+    AND NOT EXISTS (SELECT 1 FROM entry_sources s WHERE s.profile_id=reminders.profile_id
+      AND s.source_id=substr(reminders.id,length(reminders.profile_id||':relief_checkin:')+1)
+      AND s.episode_id IS NULL AND s.tracking_revision=? AND s.removed_at IS NULL)`,
+  ).run(owner, Number(result.tracking_revision));
+}
+
+export function applyCheckInContext(
+  store: Store,
+  profile: Profile,
+  now: Date,
+  previous: Tracking,
+  entry: Pick<DailyLog, 'id' | 'pregnancy_context' | 'log_date'>,
+  timeZone: string,
+  occurredAt?: string,
+): false | 'estimates' | 'care' {
+  if (previous.status !== 'cycle' && previous.status !== 'wellbeing') return false;
+  // A phone can reconnect on a later day. A backfilled entry and an older
+  // decision superseded by explicit resumption must not change today's plan.
+  const recorded = occurredAt ? new Date(occurredAt) : now;
+  const superseded =
+    !!occurredAt &&
+    !!profile.cycle_confirmed_at &&
+    recorded.getTime() <= Date.parse(profile.cycle_confirmed_at);
+  const hold =
+    (entry.pregnancy_context === 'current' || entry.pregnancy_context === 'uncertain') &&
+    entry.log_date === localTime(recorded, timeZone).date &&
+    !superseded;
+  if (hold) {
+    store.profiles.update(profile.id, { cycle_hold: randomUUID(), updated_at: now.toISOString() });
+    reconcilePeriodReminders(store, profile.id, now);
+  } else if (
+    previous.pregnancyContext ===
+    trackingFor(store, profile, localTime(now, profile.timezone).date).pregnancyContext
+  ) {
+    return false;
+  }
+  const db = store.profiles.connection();
+  suspendCare(db, profile.id, now);
+  if (hold && profile.cycle_hold) bumpSchedule(db, profile.id);
+  else {
+    // An older report can widen the safety screen without becoming a current source of advice.
+    const current = !superseded && sourceMatches(store, profile.id, entry.id, previous, true);
+    advanceTracking(db, profile.id, now.toISOString(), current ? entry.id : undefined);
+  }
+  return hold || profile.cycle_hold ? 'estimates' : 'care';
 }
 
 export function reconcilePeriodReminders(store: Store, owner: string, now: Date) {

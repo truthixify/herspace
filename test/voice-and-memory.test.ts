@@ -195,6 +195,58 @@ describe('memory', () => {
       query: 'my cramps',
     });
   });
+  it('uses the reviewed document field for writing, confirming and finding the same revision', async () => {
+    const namespace = 'user:amara';
+    const stored = {
+      _id: memory.id,
+      chunk_text: memory.text,
+      ...memory.metadata,
+      kind: memory.kind,
+    };
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ upserted_count: 1 }))
+      .mockResolvedValueOnce(Response.json({ namespace, documents: { [memory.id]: stored } }))
+      .mockResolvedValueOnce(Response.json({ namespace, matches: [{ ...stored, _score: 0.83 }] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          namespace,
+          documents: { [memory.id]: { ...stored, chunk_text: 'Changed', text: memory.text } },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          namespace,
+          matches: [{ ...stored, _score: 1, chunk_text: undefined, text: memory.text }],
+        }),
+      );
+    const config = loadConfig({ ...liveSettings, HERSPACE_PINECONE_DOCUMENT_FIELD: 'chunk_text' });
+    const client = new PineconeMemoryClient(new SpritesConnectorClient(config, db, transport));
+    const query = { profileId: memory.profileId, queryText: 'What helped?' };
+    await client.upsertMemory(memory);
+    await expect(client.hasRevision(memory, { accepted: true })).resolves.toBe(true);
+    await expect(client.recallMemories(query)).resolves.toMatchObject([
+      { id: memory.id, snippet: memory.text },
+    ]);
+    await expect(client.hasRevision(memory, { accepted: true })).rejects.toThrow();
+    await expect(client.recallMemories(query)).rejects.toThrow();
+    const bodies = transport.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies[0]).toEqual({ documents: [stored] });
+    expect(bodies[2].score_by).toEqual([
+      { type: 'embed', fields: ['chunk_text'], query: query.queryText },
+    ]);
+    for (const read of bodies.slice(1)) {
+      expect(read.include_fields).toContain('chunk_text');
+      expect(read.include_fields).not.toContain('text');
+    }
+    for (const [url, init] of transport.mock.calls) {
+      expect(String(url)).toContain('/indexes/herspace-memory/namespaces/user:amara/documents/');
+      expect(new Headers(init?.headers).get('X-Pinecone-Api-Version')).toBe('2026-10');
+    }
+    expect(client.routing).not.toEqual(
+      new PineconeMemoryClient(new SpritesConnectorClient(loadConfig(liveSettings), db)).routing,
+    );
+  });
   it('embeds through Pinecone for standard vector indexes', async () => {
     const transport = vi.fn<typeof fetch>(async (url) =>
       String(url).endsWith('/embed')

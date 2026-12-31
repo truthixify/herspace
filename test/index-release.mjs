@@ -94,6 +94,96 @@ for (const kind of ['documents', 'vectors']) {
     },
   );
 }
+test('an accepted vector with a rejected fetch can be verified by exact ID and proof without repeating the write', async (t) => {
+  const [v] = await indexAccount(t, 'vectors');
+  v.plan({ fetchFailure: 400 });
+  const { id } = await v.outcome();
+  const job = await untilValue(() => {
+    const current = v.inspect(id);
+    return current && !['pending', 'sending'].includes(current.status) && current;
+  });
+  assert.equal(job.status, 'complete');
+  assert.equal(job.evidence, 'confirmed');
+  const copy = v.copy(id);
+  assert.ok(copy.accepted_at && copy.confirmed_at);
+  assert.equal(copy.retrieved_at, null);
+  assert.equal(v.calls('upsert').length, 1);
+  assert.equal(v.calls('embed').length, 1);
+  assert.equal(v.calls('fetch').length, 1);
+  const queries = v.calls('query');
+  assert.equal(queries.length, 1);
+  const [request] = queries;
+  assert.equal(request.method, 'POST');
+  assert.equal(request.path, v.origin + '/query');
+  assert.equal(request.headers['x-pinecone-api-version'], '2025-10');
+  assert.deepEqual(request.body, {
+    namespace: v.namespace,
+    id: copy.remote_id,
+    filter: { proof: { $eq: copy.proof } },
+    topK: 1,
+    includeMetadata: true,
+    includeValues: false,
+  });
+});
+
+test('an exact ID check cannot replace a missing acknowledgement, ignore a refusal or accept a stale revision', async (t) => {
+  const [v] = await indexAccount(t, 'vectors');
+  for (const plan of [
+    { mismatch: true },
+    { patch: { proof: randomUUID() } },
+    { patch: { revision: 99 } },
+    { patch: { helped: 0 } },
+    { hidden: true },
+  ]) {
+    v.plan({ fetchFailure: 400, ...plan });
+    const { id } = await v.outcome();
+    const job = await v.wait(id, 'uncertain');
+    assert.equal(job.evidence, 'accepted');
+    assert.equal(v.copy(id).confirmed_at, null);
+    assert.equal(v.copy(id).retrieved_at, null);
+  }
+  assert.equal(v.calls('query').length, 5);
+  for (const status of [401, 403, 405]) {
+    v.plan({ fetchFailure: status });
+    const { id } = await v.outcome();
+    await v.wait(id, 'failed');
+    assert.equal(v.copy(id).confirmed_at, null);
+  }
+  v.plan({ lost: true, fetchFailure: 400 });
+  const lost = await v.outcome();
+  await v.wait(lost.id, 'uncertain');
+  await v.due(lost.id);
+  await v.wait(lost.id, 'failed');
+  const copy = v.copy(lost.id);
+  assert.equal(copy.accepted_at, null);
+  assert.equal(copy.confirmed_at, null);
+  assert.equal(v.calls('query').length, 5);
+});
+
+test('a new memory grant cannot resume a rejected read for the previous grant', async (t) => {
+  const [v] = await indexAccount(t, 'vectors');
+  v.plan({ fetchFailure: 400 }, { [v.route + '/fetch']: { hold: true } });
+  const first = await v.outcome();
+  try {
+    await untilValue(() => v.calls('fetch').length === 1);
+    assert.ok(v.copy(first.id).accepted_at);
+    await v.permit(false);
+    await v.permit();
+    assert.equal(v.inspect(first.id).status, 'cancelled');
+  } finally {
+    v.proceed();
+  }
+  v.plan({ fetchFailure: 400 });
+  const second = await v.outcome();
+  await v.wait(second.id);
+  assert.equal(v.copy(first.id).confirmed_at, null);
+  assert.equal(v.copy(first.id).retrieved_at, null);
+  assert.deepEqual(
+    v.calls('query').map((r) => r.body.id),
+    [v.copy(second.id).remote_id],
+  );
+});
+
 test('local record, idempotency receipt and other work remain available while the first remote write is held', async (t) => {
   const [v] = await indexAccount(t);
   v.plan({}, { [v.route + '/upsert']: { hold: true } });
@@ -182,6 +272,13 @@ test('eventual visibility, incorrect namespaces, mismatched contents and a faile
   }
   assert.equal(v.calls('upsert').length, 6);
   assert.equal(v.calls('fetch').length, 12);
+  const activity = v.db
+    .prepare(
+      "SELECT sum(attempts) attempts,sum(retries) retries FROM rights.service_meters WHERE service='provider-job'",
+    )
+    .get();
+  assert.equal(activity.attempts, 12);
+  assert.equal(activity.retries, 6);
 });
 test('a wrong upsert count is uncertain and a refused write leaves local history intact', async (t) => {
   const [v] = await indexAccount(t);

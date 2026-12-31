@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { verifiedClient } from './route-harness.mjs';
+import { qualify } from './partner-harness.mjs';
+import { planner } from './appointments-harness.mjs';
 import { indexAccount, untilValue } from './index-harness.mjs';
 
 async function ask(v, text = 'What helped my cramps last time?', client = v.a.web) {
@@ -9,6 +12,82 @@ async function ask(v, text = 'What helped my cramps last time?', client = v.a.we
   return response.body;
 }
 const sourceOf = async (v, id) => (await v.state()).conversations.find((c) => c.id === id);
+
+test('a last-session question reads one verified Care revision and keeps symptom searches separate', async (t) => {
+  const [v] = await indexAccount(t);
+  const { id } = await v.outcome({ notes: 'For cramps' });
+  await v.wait(id);
+  const saved = v.copy(id);
+  assert.equal(saved.retrieved_at, null);
+  const reads = v.calls('fetch').length;
+  const question = 'What helped last time?';
+  const answer = await ask(v, question);
+  assert.equal(v.calls('search').length, 0);
+  assert.equal(v.calls('fetch').length, reads + 1);
+  assert.deepEqual(v.calls('fetch').at(-1).body.ids, [saved.remote_id]);
+  assert.ok(v.copy(id).retrieved_at);
+  assert.equal(answer.lookup.route, 'memory');
+  assert.equal(answer.lookup.source.id, id);
+  assert.equal(answer.lookup.basis, 'helped');
+  assert.equal(answer.memoryCitations[0].match, 'revision');
+  assert.equal(answer.memoryCitations[0].score, null);
+  assert.equal(answer.memoryCitations[0].snippet, answer.replyText);
+  v.plan({ hidden: true });
+  assert.equal((await ask(v, question)).lookup.source, null);
+  v.plan({ matches: v.records().map((r) => ({ ...r, score: 0.1 })) });
+  assert.equal((await ask(v)).lookup.basis, 'weak');
+  assert.equal(v.calls('search').length, 1);
+  assert.equal(v.calls('upsert').length, 1);
+});
+
+test('Care shares only matching symptoms with approved feedback and drops a result after a tracking change', async (t) => {
+  const [v] = await indexAccount(t, 'vectors');
+  const catalog = async () => {
+    const response = await v.a.web.send('relief/catalog');
+    assert.equal(response.status, 200, response.body.error);
+    return response.body.activities;
+  };
+  const { log } = await v.log({ symptoms: ['cramps', 'headache'], pain_level: 3 });
+  await v.wait(log.id);
+  assert.ok((await catalog()).length);
+  assert.equal(v.calls('query').length, 0);
+  const unrelated = await v.outcome({ activity: 'slow-breath' });
+  await v.wait(unrelated.id);
+  const before = v.p.requests().length;
+  assert.ok((await catalog()).length);
+  assert.equal(v.p.requests().length, before);
+  const relevant = await v.outcome({ activity: 'quiet-room' });
+  await v.wait(relevant.id);
+  const choices = await catalog();
+  assert.equal(choices[0].id, 'quiet-room');
+  const searches = v.calls('embed').filter((r) => r.body.parameters.input_type === 'query');
+  assert.deepEqual(
+    searches.map((r) => r.body.inputs),
+    [[{ text: 'headache' }]],
+  );
+  assert.equal(v.calls('query').length, 1);
+  assert.equal(v.copy(log.id).retrieved_at, null);
+  const prior = v.copy(relevant.id).retrieved_at;
+  assert.ok(prior);
+  v.plan({}, { [v.origin + '/query']: { hold: true } });
+  const pending = catalog();
+  try {
+    await untilValue(() => v.calls('query').length === 2);
+    const pregnancy = await v.a.client('ios').captured('pregnancies', {});
+    assert.equal(pregnancy.status, 200, pregnancy.body.error);
+  } finally {
+    v.proceed();
+  }
+  assert.equal(
+    (await pending).some((a) => a.id === 'quiet-room'),
+    false,
+  );
+  assert.equal(v.copy(relevant.id).retrieved_at, prior);
+  const actions = v.p.requests().length;
+  await catalog();
+  assert.equal(v.p.requests().length, actions);
+});
+
 async function remove(v, id, revision) {
   const proof = await v.s.elevated(v.a, v.a.web, 'remove', randomUUID(), {
     type: 'entry',
@@ -180,6 +259,56 @@ test('a check-in needs an actual matching observation and date and never implies
   assert.equal((await ask(v, 'When did I log cramps on 1990-12-01?')).lookup.source, null);
   assert.equal((await ask(v)).lookup.source, null);
 });
+test('older indexed and offline observations stay in History across explicit tracking choices', async (t) => {
+  const [v] = await indexAccount(t);
+  const phone = v.a.client('ios');
+  const question = 'When did I last log cramps?';
+  const { log } = await v.log({ symptoms: ['cramps'], pain_level: 4 });
+  await v.wait(log.id);
+  const before = await ask(v, question);
+  assert.equal(before.lookup.source.id, log.id);
+  const choose = async (tracking_preference) => {
+    const change = await phone.send('profile', { method: 'PATCH', body: { tracking_preference } });
+    assert.equal(change.status, 200);
+  };
+  await choose('wellbeing');
+  await choose('cycle');
+  const late = await phone.captured('logs', { occurredAt: log.created_at, symptoms: ['cramps'] });
+  assert.equal(late.status, 200);
+  await v.wait(late.body.log.id);
+  const earlierAnswer = await phone.captured('logs', {
+    occurredAt: log.created_at,
+    symptoms: ['cramps'],
+    pain_level: 6,
+    pregnancy_context: 'uncertain',
+  });
+  assert.equal(earlierAnswer.status, 200);
+  await v.wait(earlierAnswer.body.log.id);
+  const current = await ask(v, question);
+  assert.equal(current.lookup.route, 'memory');
+  assert.equal(current.lookup.source, null);
+  assert.deepEqual(current.memoryCitations, []);
+  const state = (await phone.send('state')).body;
+  assert.equal(state.conversations.find((c) => c.id === before.id).lookup, null);
+  assert.equal(state.cycleEnabled, true);
+  assert.equal(state.currentOrRecentPregnancy, true);
+  assert.equal(
+    state.reminders.some((r) => r.kind === 'relief_checkin'),
+    false,
+  );
+  assert.equal((await phone.send('history/log/' + earlierAnswer.body.log.id)).status, 200);
+  assert.deepEqual((await phone.send('patterns')).body.items, []);
+  for (const id of [log.id, late.body.log.id])
+    assert.equal((await phone.send('history/log/' + id)).status, 200);
+  await v.permit(false);
+  const local = await ask(v, question);
+  assert.equal(local.lookup.route, 'history');
+  assert.equal(local.lookup.source, null);
+  const visible = await phone.captured('logs', { symptoms: ['cramps'] });
+  assert.equal(visible.status, 200);
+  assert.equal((await ask(v, question)).lookup.source.id, visible.body.log.id);
+});
+
 test('visible copies prevent a cleanup receipt from claiming success', async (t) => {
   const [v] = await indexAccount(t);
   const { id } = await v.outcome({ notes: 'For cramps' });
@@ -238,7 +367,17 @@ test('old consent or a changed memory destination never authorizes recall or mis
   const fresh = await ask(v);
   assert.equal(fresh.lookup.source, null);
   await v.wait(fresh.id);
-  v.db.prepare('UPDATE memory_copies SET routing=? WHERE source_id=?').run('changed', id);
+  // The service can claim its next job as soon as the completed job is visible to readers.
+  const changeRoute = v.db.prepare('UPDATE memory_copies SET routing=? WHERE source_id=?');
+  const resultOfChange = await untilValue(() => {
+    try {
+      return changeRoute.run('changed', id);
+    } catch (error) {
+      if (error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5) return false;
+      throw error;
+    }
+  });
+  assert.equal(resultOfChange.changes, 1);
   const result = await remove(v, id, revision);
   assert.equal(result.active, 'removed');
   assert.equal(result.memory, 'blocked');
@@ -291,4 +430,134 @@ test('an unavailable connection is distinguished from an explicit decision to tu
   assert.equal(local.lookup.source.id, id);
   assert.deepEqual(local.memoryCitations, []);
   assert.equal(v.calls('search').length, 0);
+});
+
+test('a single removed observation retires history, next brief, scheduled check-in, recall and indexed copy across devices', async (t) => {
+  const [v] = await indexAccount(t);
+  const { sources, post, pick } = await planner(t, v);
+  const note = randomUUID();
+  const { log, receipt } = await v.log({ symptoms: ['cramps'], pain_level: 6, free_text: note });
+  await v.wait(log.id);
+  const before = await v.state();
+  const alert = before.reminderSchedule.items.find((item) => item.kind === 'relief_checkin');
+  assert.ok(alert);
+  const original = await sources();
+  assert.equal(original.items.length, 1);
+  const selection = await pick(null, [original.items[0].ref]);
+  const preview = await post(selection);
+  assert.equal(preview.status, 200);
+  const keep = await post(selection, preview.body.previewId);
+  assert.equal(keep.status, 200);
+  assert.ok(keep.body.pdfBase64);
+  const earlier = await ask(v, 'When did I last log cramps?');
+  assert.equal(earlier.lookup.source.id, log.id);
+  const remote = v.copy(log.id).remote_id;
+  const mobile = v.a.client('ios');
+  const approval = await v.s.elevated(v.a, mobile, 'remove', randomUUID(), {
+    type: 'entry',
+    id: log.id,
+    revision: receipt.revision,
+    cleanup: true,
+  });
+  const response = await mobile.send('history/log/' + log.id, {
+    method: 'DELETE',
+    headers: { ...approval.headers, 'if-match': '"' + receipt.revision + '"' },
+    body: { confirm: true, cleanup: true },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.removal.memory, 'verified-removed');
+  assert.equal(response.body.removal.active, 'removed');
+  const after = await v.state();
+  assert.ok(!after.reminderSchedule.items.some((i) => i.id === alert.id));
+  assert.ok(after.reminderSchedule.cancelledIds.includes(alert.id));
+  assert.equal((await v.a.web.send('history/log/' + log.id)).status, 404);
+  assert.equal((await sources()).items.filter((i) => i.ref.kind === 'log').length, 0);
+  assert.equal((await post(selection)).status, 409);
+  assert.equal(
+    v.db.prepare('SELECT pdf FROM brief_files WHERE source_id=?').get(keep.body.record.id).pdf,
+    null,
+  );
+  assert.equal(
+    v.db
+      .prepare('SELECT count(*) AS n FROM brief_selections WHERE source_id=?')
+      .get(keep.body.record.id).n,
+    0,
+  );
+  assert.equal((await ask(v, 'When did I last log cramps?')).lookup.source, null);
+  assert.ok(!v.records().some((r) => r.id === remote));
+  assert.equal(v.inspect(log.id), undefined);
+  assert.ok(!JSON.stringify(after).includes(note));
+  const personal = v.db
+    .prepare(
+      "SELECT name FROM main.sqlite_schema WHERE name IN ('removals','suppressed','withdrawn','retired_memory','cleanup_targets','cleanup_bindings')",
+    )
+    .all();
+  assert.equal(personal.length, 0);
+  const durable = v.db.prepare('SELECT receipt FROM rights.suppressed WHERE source=?').get(log.id);
+  assert.equal(durable.receipt, response.body.removal.id);
+  t.diagnostic(
+    'Local record erasure ' +
+      (Date.parse(response.body.removal.activeAt) - Date.parse(response.body.removal.createdAt)) +
+      ' ms. Provider transport isolated.',
+  );
+});
+
+test('a separate cleanup approval survives a sealed service restart and never reopens access or sends new entries', async (t) => {
+  const [v] = await indexAccount(t);
+  const { s, a } = v;
+  const { id } = await v.outcome({ notes: 'For cramps' });
+  await v.wait(id);
+  const remote = v.copy(id).remote_id;
+  const closure = await s.elevated(a, a.web, 'closure', randomUUID(), {
+    type: 'closure',
+    cleanup: false,
+  });
+  const result = await a.web.send('account/closure', {
+    headers: closure.headers,
+    body: { operationId: closure.operation, confirm: true, cleanup: false },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.active, 'removed');
+  assert.equal(result.body.memory, 'awaiting-approval');
+  assert.equal(result.body.service, 'waiting');
+  assert.equal(v.calls('delete').length, 0);
+  assert.equal(v.db.prepare('SELECT count(*) AS n FROM memory_copies').get().n, 0);
+  assert.equal(v.db.prepare('SELECT count(*) AS n FROM rights.cleanup_bindings').get().n, 1);
+  const writes = v.calls('upsert').length;
+  await a.service.stop();
+  await a.service.start();
+  const retry = async (cleanup) => {
+    const proof = await verifiedClient(
+      s,
+      'web',
+      'retry',
+      a.user,
+      closure.operation,
+      cleanup ? { type: 'retry', cleanup: true } : undefined,
+    );
+    return s.perform('/api/removals/' + closure.operation + '/retry', {
+      client: 'web',
+      headers: proof.headers,
+      body: { confirm: true, cleanup },
+    });
+  };
+  assert.equal((await retry(false)).body.memory, 'awaiting-approval');
+  assert.equal(v.calls('delete').length, 0);
+  assert.equal((await a.web.send('state')).status, 401);
+  const missing = await qualify(s, [v.p.settings], []);
+  assert.ok(missing.issues > 0);
+  assert.equal((await retry(true)).body.memory, 'blocked');
+  assert.equal(v.calls('delete').length, 0);
+  assert.equal((await qualify(s, [v.p.settings])).issues, 0);
+  const approved = await retry(true);
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.memory, 'verified-removed');
+  assert.equal(approved.body.service, 'pending');
+  assert.equal(v.calls('delete').length, 1);
+  assert.equal(v.calls('upsert').length, writes);
+  assert.ok(!v.records().some((entry) => entry.id === remote));
+  assert.equal(v.db.prepare('SELECT count(*) AS n FROM rights.cleanup_bindings').get().n, 0);
+  assert.equal((await a.web.send('state')).status, 401);
+  assert.equal((await retry(true)).body.memory, 'verified-removed');
+  assert.equal(v.calls('delete').length, 1);
 });

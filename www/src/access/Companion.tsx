@@ -1,11 +1,11 @@
 import { stopBrowserUpdates } from '../native/remote';
-import { urgentHelp } from '../../../src/domain/safety-rules';
-import { Drafts, prepareWrites } from '../native/drafts';
+import { disconnected, Drafts, prepareWrites, readJournal } from '../native/drafts';
 import type { DraftQueue } from '../native/queue';
 import { phone } from '../native/runtime';
+import { sessionTimeout, useReconnect } from '../native/reconnect';
 import { phoneNavigation, revealPhone } from '../native/lifecycle';
-import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from 'react';
-import { ArrowRight, Moon, Sun, LockKeyhole, Flower2 } from 'lucide-react';
+import { lazy, useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { ArrowRight, LockKeyhole, Flower2 } from 'lucide-react';
 import { api, clientFor, Requests, errorMessage, type State, type PairedDevice } from '../api';
 import type { OwnerSession, PublicAccess } from '../../../src/managed/capabilities';
 import { confirmSession, validateSpace } from './session';
@@ -13,17 +13,23 @@ import { FirstUse } from './FirstUse';
 import { ReceiptChecker, type CloseAccount, type ReceiptLink } from './RemovalReceipt';
 import type { RemovalStatus } from '../../../src/access/removals';
 import { SessionCover } from './SessionCover';
+import { renewSession, sessionChanged, setWebTab } from './webSession';
 import { FreshVerification } from './FreshVerification';
 import { AccountEntry } from './AccountEntry';
 import { IdentityForm } from './Identity';
 import { proofFor } from './verification';
-import { Mark, Garden, Sprig, Blossom } from '../components/Botanical';
-import { AppShell } from '../components/AppShell';
-import { HelpButton, Sheet } from '../components/Sheet';
-import { useTheme } from '../hooks/useTheme';
+import { Sprig, Blossom } from '../components/Botanical';
+import { Sheet } from '../components/Sheet';
+import { Frame, Opening } from './Frame';
+import { OpeningStatus } from '../components/OpeningStatus';
 import { readSetting, saveSetting } from '../storage';
 import { GuidedSample } from './GuidedSample';
-import './access.css';
+
+const loadShell = () =>
+  import('../components/AppShell')
+    .then(({ AppShell }) => ({ default: AppShell }))
+    .catch(() => ({ default: () => <Opening failed /> }));
+const AppShell = lazy(loadShell);
 
 type Connected = PairedDevice & { capabilities?: OwnerSession['capabilities'] };
 type Session = {
@@ -33,49 +39,38 @@ type Session = {
 } & ({ authenticated: false } | ({ authenticated: true } & PairedDevice));
 type Route = 'start' | 'reconnect' | 'sample' | 'welcome' | 'receipt';
 
-export function Frame({ children }: { children: ReactNode }) {
-  const { dark, setDark } = useTheme();
-  return (
-    <div className="access-wrap">
-      <Garden />
-      <div className="access-frame">
-        <header className="app-head">
-          <a href={phone.installed ? undefined : '/'} className="wordmark">
-            <Mark />
-            HerSpace
-          </a>
-          <div className="flex">
-            <HelpButton />
-            <button
-              className="icon-btn"
-              aria-label={dark ? 'Use light theme' : 'Use evening dark theme'}
-              onClick={() => setDark(!dark)}
-            >
-              {dark ? <Sun size={19} /> : <Moon size={19} />}
-            </button>
-          </div>
-        </header>
-        <main className="access-content">{children}</main>
-      </div>
-    </div>
-  );
-}
-
 function Private({
   device,
   recover,
   leave,
+  journalUnavailable,
+  restore,
 }: {
   device: Connected;
   recover: boolean;
   leave: (notice: string, receipt?: ReceiptLink) => void;
+  journalUnavailable?: () => void;
+  restore?: () => void;
 }) {
   const [first, ready] = useState<State>();
   const [queue, setQueue] = useState<DraftQueue>();
   useEffect(() => () => queue?.close(), [queue]);
   const prepared = useRef<Promise<DraftQueue> | undefined>(undefined);
   const [error, report] = useState('');
-  const [expires, expireAt] = useState(device.expiresAt);
+  const [unreachable, markUnreachable] = useState(false);
+  useEffect(() => {
+    if (!first && unreachable) journalUnavailable?.();
+  }, [first, unreachable, journalUnavailable]);
+  const [{ expiresAt: expires, renewUntil }, setLimits] = useState<PairedDevice>(device);
+  useEffect(() => {
+    if (!phone.installed) return;
+    phone.onRenewed = (next) => {
+      if (next.deviceId === device.deviceId && next.scope === device.scope) setLimits(next);
+    };
+    return () => {
+      phone.onRenewed = undefined;
+    };
+  }, [device]);
   const ending = useRef(false);
   const clear = useCallback(
     (notice: string, receipt?: ReceiptLink, preserve = false) => {
@@ -91,59 +86,94 @@ function Private({
     const next = clientFor(device, () => {
       if (ending.current) return;
       next.close();
-      clear('This device is no longer connected. Verify again to return to your space.');
+      clear('Device disconnected. Sign in again.');
     });
     return next;
   }, [device, clear]);
+  const reading = useRef(false);
   const load = useCallback(async () => {
+    if (reading.current) return;
+    reading.current = true;
     report('');
+    markUnreachable(false);
     try {
-      const state = validateSpace(
-        await client<State>('state', undefined, 'GET', {}, AbortSignal.timeout(20000)),
-      );
+      void loadShell();
+      const response = await readJournal(client).catch((error: unknown) => {
+        if (phone.installed && disconnected(error)) markUnreachable(true);
+        throw error;
+      });
+      const state = validateSpace(response);
       if (phone.installed) {
         prepared.current ??= prepareWrites(device, state).catch(() => {
           prepared.current = undefined;
-          throw new Error(
-            'Protected drafts or reminders could not be opened. Check device storage and retry. Saved entries stay on this phone.',
-          );
+          throw new Error('Can’t open drafts or reminders. Check device storage and retry.');
         });
         setQueue(await prepared.current);
       }
       ready(state);
     } catch (e) {
       report(errorMessage(e));
+    } finally {
+      reading.current = false;
     }
   }, [client, device]);
   useEffect(() => {
     void load();
+  }, [load]);
+  useEffect(() => {
+    // The connected shell reconciles its own journal when the event stream resumes.
+    if (first?.setup) return;
     const renew = () => {
       void load();
     };
     window.addEventListener('herspace-resume', renew);
     return () => window.removeEventListener('herspace-resume', renew);
-  }, [load]);
+  }, [first?.setup, load]);
   useEffect(() => {
     let active = true;
     let timer: number;
-    function schedule() {
-      const remaining = Date.parse(expires) - Date.now();
-      if (remaining <= 0) {
-        if (!ending.current) {
-          client.close();
-          clear('This session expired. Verify the same account to continue.', undefined, true);
-        }
+    const controller = new AbortController();
+    const expire = () => {
+      if (!active) return;
+      const current = phone.pairing;
+      if (
+        current &&
+        current.deviceId === device.deviceId &&
+        current.scope === device.scope &&
+        current.expiresAt !== expires &&
+        Date.parse(current.expiresAt) > Date.now()
+      ) {
+        setLimits({ ...device, expiresAt: current.expiresAt });
         return;
       }
+      active = false;
+      controller.abort();
+      clearTimeout(timer);
+      client.close();
+      if (restore && phone.installed && phone.paired) return restore();
+      clear('Sign in again to continue.', undefined, true);
+    };
+    const deadline = window.setTimeout(expire, Math.max(0, Date.parse(expires) - Date.now()));
+    function schedule() {
+      const remaining = Date.parse(expires) - Date.now();
+      if (remaining <= 0) return expire();
+      if (renewUntil && Date.parse(renewUntil) <= Date.parse(expires)) return;
       timer = window.setTimeout(
         async () => {
           if (!active || ending.current) return;
           try {
-            const renewed = await client<PairedDevice>('session/refresh', {});
-            if (!active) return;
-            expireAt(renewed.expiresAt);
-            if (renewed.expiresAt === expires)
-              timer = window.setTimeout(schedule, Math.max(0, Date.parse(expires) - Date.now()));
+            const renewed = await renewSession(
+              client,
+              expires,
+              AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+            );
+            if (!active || ending.current) return;
+            if (!renewed) {
+              client.close();
+              clear('Sign in again to continue.');
+              return;
+            }
+            if (!phone.installed) setLimits(renewed);
           } catch {
             if (active)
               timer = window.setTimeout(
@@ -158,9 +188,11 @@ function Private({
     schedule();
     return () => {
       active = false;
+      controller.abort();
       clearTimeout(timer);
+      clearTimeout(deadline);
     };
-  }, [client, clear, expires]);
+  }, [client, clear, device, expires, renewUntil, restore]);
   const closeAccount: CloseAccount = async (operationId, identity, cleanup) => {
     const headers = { ...(await proofFor(identity)), 'Idempotency-Key': operationId };
     ending.current = true;
@@ -172,6 +204,7 @@ function Private({
         headers,
       );
       client.close();
+      sessionChanged();
       clear('Account closed. Access has ended on all devices.', { reference: receipt.id, receipt });
     } catch (e) {
       if (e instanceof Error && 'status' in e && Number(e.status) < 500) {
@@ -179,6 +212,7 @@ function Private({
         throw e;
       }
       client.close();
+      sessionChanged();
       clear(
         'The closing response was interrupted. Keep this ID and verify to check whether the request reached the service.',
         { reference: operationId },
@@ -190,6 +224,7 @@ function Private({
     ending.current = true;
     try {
       await client('session/logout', {});
+      sessionChanged();
       client.close();
       clear('Signed out on this device.');
     } catch (e) {
@@ -200,9 +235,14 @@ function Private({
         return;
       }
       if (e instanceof Error && 'status' in e && e.status === 401) {
+        sessionChanged();
         client.close();
         clear('Signed out on this device.');
         return;
+      }
+      if (!__HERSPACE_DEV__ && !phone.installed) {
+        sessionChanged();
+        window.dispatchEvent(new Event('herspace-session-check'));
       }
       throw e;
     }
@@ -245,7 +285,6 @@ function Private({
               <button className="primary" onClick={load}>
                 Try again
               </button>
-              <HelpButton label />
               {!phone.installed && (
                 <button
                   className="text-btn"
@@ -256,7 +295,7 @@ function Private({
               )}
             </>
           ) : (
-            <p role="status">Opening your space…</p>
+            <OpeningStatus />
           )}
         </Frame>
       )}
@@ -264,7 +303,11 @@ function Private({
   );
 }
 
-export default function Companion({ verified }: { verified?: OwnerSession } = {}) {
+export default function Companion({
+  verified,
+  journalUnavailable,
+  restore,
+}: { verified?: OwnerSession; journalUnavailable?: () => void; restore?: () => void } = {}) {
   const initiallyPaired = useRef(!!verified);
   const [receipt, setReceipt] = useState<ReceiptLink>();
   const [session, update] = useState<Session>();
@@ -277,13 +320,27 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
   const [unconfigured, setUnconfigured] = useState(false);
   const [explain, showExplanation] = useState(false);
   const [lastChecked, checkedAt] = useState('');
+  const [checkingAvailability, checking] = useState(false);
   const request = useRef(0);
   const ended = useRef(false);
-  const refresh = useCallback(async (availability = false) => {
+  const attempt = useRef<AbortController | null>(null);
+  const [waitingForService, waitForService] = useState(false);
+  const refresh = useCallback(async (availability = false, automatic = false) => {
+    if (automatic && (attempt.current || phone.suspended)) return;
+    attempt.current?.abort();
+    const controller = new AbortController();
+    attempt.current = controller;
     const id = ++request.current;
-    report('');
-    setAccess(undefined);
-    update(undefined);
+    if (!automatic) {
+      report('');
+      waitForService(false);
+    }
+    checking(availability);
+    checkedAt('');
+    if (!availability) {
+      setAccess(undefined);
+      update(undefined);
+    }
     try {
       await phone.prepare();
       if (id !== request.current) return;
@@ -300,9 +357,20 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
       const raw: Session =
         __HERSPACE_DEV__ && phone.installed && !phone.paired
           ? { authenticated: false, surface: 'managed', synthetic: phone.preview }
-          : await api<Session>('session', undefined, 'GET', {}, AbortSignal.timeout(12000));
+          : await api<Session>(
+              'session',
+              undefined,
+              'GET',
+              {},
+              AbortSignal.any([
+                controller.signal,
+                AbortSignal.timeout(phone.installed ? sessionTimeout : 12000),
+              ]),
+            );
       if (id !== request.current) return;
       const checked = __HERSPACE_DEV__ ? undefined : confirmSession(raw);
+      report('');
+      waitForService(false);
       checkedAt(
         availability && checked && !checked.authenticated && !checked.capabilities.enroll
           ? 'Checked at ' +
@@ -344,12 +412,28 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
           : 'welcome',
       );
     } catch (error) {
-      if (id === request.current) report(errorMessage(error));
+      if (id === request.current) {
+        if (availability)
+          checkedAt('Couldn’t check availability. Check your connection and try again.');
+        else if (phone.installed && disconnected(error) && !phone.cleanupPending) {
+          waitForService(true);
+          report('We’ll reconnect automatically when the service is available.');
+        } else {
+          waitForService(false);
+          report(errorMessage(error));
+        }
+      }
+    } finally {
+      if (controller === attempt.current) attempt.current = null;
+      if (id === request.current) checking(false);
     }
   }, []);
+  const reconnect = useCallback(() => refresh(false, true), [refresh]);
+  useReconnect(waitingForService && !device && !access && !receipt, reconnect);
   const leave = useCallback(
     (notice: string, receipt?: ReceiptLink) => {
       ended.current = true;
+      setWebTab(undefined, true);
       enter(undefined);
       say(notice);
       update(undefined);
@@ -367,6 +451,11 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
     document.title = 'HerSpace · Welcome';
     revealPhone();
     if (!initiallyPaired.current) void refresh();
+    return () => {
+      request.current++;
+      attempt.current?.abort();
+      attempt.current = null;
+    };
   }, [refresh]);
   useEffect(() => {
     if (!device) {
@@ -382,7 +471,16 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
       return true;
     });
   }, [device, screen]);
-  if (device) return <Private device={device} recover={screen === 'reconnect'} leave={leave} />;
+  if (device)
+    return (
+      <Private
+        device={device}
+        recover={screen === 'reconnect'}
+        leave={leave}
+        journalUnavailable={journalUnavailable}
+        restore={restore}
+      />
+    );
   const development = session?.surface === 'development';
   const managed = session?.surface === 'managed' && session.synthetic;
   if (__HERSPACE_DEV__ && development && screen === 'sample') return <AppShell />;
@@ -418,20 +516,10 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
         </>
       ) : failure ? (
         <>
-          {phone.installed && phone.paired && (
-            <>
-              <p role="status">{urgentHelp}</p>
-              <HelpButton label />
-              <p>
-                Saved drafts stay protected on this phone. Reconnect to verify your session before
-                opening history or syncing.
-              </p>
-            </>
-          )}
+          {phone.installed && phone.paired && <p>Your drafts stay on this device.</p>}
           <h1>
             {phone.cleanupPending ? 'Finish disconnecting this device' : 'Can’t reach HerSpace'}
           </h1>
-          {(!phone.installed || !phone.paired) && <HelpButton label />}
           <p role="alert">{failure}</p>
           <button className="primary" onClick={() => void refresh()}>
             Try again
@@ -443,19 +531,25 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
             access={access}
             recovering={recovering}
             message={lastChecked || notice}
+            checkingAvailability={checkingAvailability}
+            checkAvailability={() => {
+              say('');
+              void refresh(true);
+            }}
             retry={() => {
               say('');
               go('welcome');
-              void refresh(true);
+              void refresh();
             }}
             enter={(next, recover) => {
+              sessionChanged();
               go(recover ? 'reconnect' : 'start');
               enter(next);
             }}
           />
         </FreshVerification>
       ) : !session && !unconfigured ? (
-        <p role="status">Checking this device…</p>
+        <OpeningStatus />
       ) : !__HERSPACE_DEV__ || !session || (phone.installed && !managed) ? (
         <>
           <div className="access-sprig">
@@ -469,7 +563,7 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
           </h1>
           {unconfigured ? (
             <>
-              <p>This version of HerSpace can’t sign you in. You can still get urgent help.</p>
+              <p>Sign-in is unavailable in this version.</p>
               <button type="button" className="secondary" onClick={() => showExplanation(true)}>
                 Why can’t I sign in?
               </button>
@@ -481,10 +575,7 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
                         ? 'This copy of HerSpace has no sign-in service connected.'
                         : 'This copy of HerSpace can’t return to the app after sign-in.'}
                     </p>
-                    <p>
-                      You’ll need an updated version to create or reconnect your account. Changing
-                      your password or network won’t fix this.
-                    </p>
+                    <p>Update HerSpace to sign in.</p>
                     <p>HerSpace hasn’t checked your account or sent any entries.</p>
                     <button
                       type="button"
@@ -499,10 +590,8 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
             </>
           ) : (
             <>
-              <p>
-                Personal enrollment is closed for this build. You can still open urgent help here.
-              </p>
-              <button className="secondary" onClick={() => void refresh(true)}>
+              <p>New accounts are unavailable right now.</p>
+              <button className="secondary" onClick={() => void refresh()}>
                 Check availability
               </button>
             </>
@@ -520,7 +609,6 @@ export default function Companion({ verified }: { verified?: OwnerSession } = {}
               Return to the original service
             </button>
           )}
-          <HelpButton label />
         </>
       ) : screen === 'sample' ? (
         <GuidedSample resume={!!session.sample} onExit={home} />

@@ -1,6 +1,7 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { phone, nativeDevice, type RemoteEvent } from './runtime';
 import { readSetting, saveSetting } from '../storage';
+import { webUpdate } from '../access/webSession';
 
 export function supported() {
   if (phone.installed) return phone.remoteAvailable;
@@ -92,24 +93,31 @@ export async function registration(device: string, applicationKey: string | null
   };
 }
 
-export function receiveUpdates(callback: (message: RemoteEvent) => void) {
+export function receiveUpdates(callback: (message: RemoteEvent) => Promise<void>) {
   let active = true;
   if (phone.installed) {
     const subscription = nativeDevice.addListener('remoteUpdate', (data) => {
-      if (active) callback(data);
+      if (active) void callback(data);
     });
     return () => {
       active = false;
       void subscription.then((listener) => listener.remove()).catch(() => undefined);
     };
   }
-  const match = location.hash.match(/^#update=([0-9a-f-]{36})$/);
-  if (match) {
-    history.replaceState(null, '', location.pathname + location.search);
-    callback({ event: 'opened', reference: match[1] });
-  }
+  const follow = async () => {
+    const reference = webUpdate();
+    if (!reference) return;
+    // Reloading during verification must resume the reference without losing the pending tap.
+    try {
+      await callback({ event: 'opened', reference });
+    } finally {
+      if (active && webUpdate() === reference)
+        history.replaceState(null, '', location.pathname + location.search);
+    }
+  };
+  window.addEventListener('hashchange', follow);
+  void follow();
   const worker = navigator.serviceWorker;
-  if (!worker) return;
   const message = (e: MessageEvent) => {
     if (
       e.origin !== location.origin ||
@@ -118,8 +126,12 @@ export function receiveUpdates(callback: (message: RemoteEvent) => void) {
     )
       return;
     const data = e.data;
-    if (data && ['opened', 'observed', 'changed'].includes(data.event)) callback(data);
+    if (data && ['opened', 'observed', 'changed'].includes(data.event)) void callback(data);
   };
-  worker.addEventListener('message', message);
-  return () => worker.removeEventListener('message', message);
+  worker?.addEventListener('message', message);
+  return () => {
+    active = false;
+    window.removeEventListener('hashchange', follow);
+    worker?.removeEventListener('message', message);
+  };
 }

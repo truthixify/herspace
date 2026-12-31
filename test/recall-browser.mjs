@@ -31,14 +31,14 @@ test('a narrow phone opens exactly the cited outcome, and a second device correc
   const { revision } = await v.wait(target.id);
   const unrelated = await v.outcome({ notes: 'Headache at dusk', activity: 'quiet-room' });
   await v.wait(unrelated.id);
-  await click('Friend');
+  await click('Homegirl');
   await ask();
   await card.getByText('Personal memory · Pinecone').waitFor();
   await card.getByText('You marked it helpful · Revision ' + revision).waitFor();
   assert.equal(await card.getByRole('button').count(), 1);
-  await auditScreen(page, 'light', 'Friend and one dated outcome');
+  await auditScreen(page, 'light', 'Homegirl and one dated outcome');
   await click('Use evening dark theme');
-  await auditScreen(page, 'dark', 'Friend and one dated outcome');
+  await auditScreen(page, 'dark', 'Homegirl and one dated outcome');
   await card.getByRole('button').click();
   const sheet = page.getByRole('dialog', { name: 'History' });
   await sheet.getByText(notes, { exact: true }).waitFor();
@@ -46,7 +46,7 @@ test('a narrow phone opens exactly the cited outcome, and a second device correc
   assert.equal(await sheet.getByText('Headache at dusk').count(), 0);
   await button('Edit entry').waitFor();
   await page.reload();
-  await click('Friend');
+  await click('Homegirl');
   await card.getByText('Personal memory · Pinecone').waitFor();
   const other = v.a.client('ios');
   const result = await other.send('history/care/' + target.id, {
@@ -82,19 +82,19 @@ test('a narrow phone opens exactly the cited outcome, and a second device correc
 });
 test('no strong result offers History and a real check-in, and reports when only local history is used', async (t) => {
   const { page, click, v, ask, card, close } = await friend(t);
-  await click('Friend');
+  await click('Homegirl');
   await ask();
   await card.getByRole('button', { name: 'Browse History' }).click();
   await page.getByRole('dialog', { name: 'History' }).waitFor();
   await page.reload();
-  await click('Friend');
+  await click('Homegirl');
   await card.getByRole('button', { name: 'Quick check-in' }).click();
   await page.getByRole('dialog', { name: 'Quick check-in' }).waitFor();
   await page.reload();
   const target = await v.outcome({ notes: 'For cramps' });
   await v.wait(target.id);
   v.plan({ searchFailure: 503 });
-  await click('Friend');
+  await click('Homegirl');
   await ask();
   await card.getByText('Memory unavailable · Checked History').waitFor();
   await v.permit(false);

@@ -15,6 +15,8 @@ if (linkOrigin) {
   domain =
     '<key>com.apple.developer.associated-domains</key><array><string>applinks:' +
     address.host +
+    '</string><string>webcredentials:' +
+    address.host +
     '</string></array>';
 }
 const target = 'ios/App/App/Access.entitlements';

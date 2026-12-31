@@ -33,7 +33,11 @@ export async function accountRoute(
   if (!valid || inspect().subject !== first.subject)
     throw new HTTPError(403, 'Verify your account again.');
   const localScope = req.headers['x-herspace-scope'];
-  if (localScope !== undefined && (!data.reconnect || !z.uuid().safeParse(localScope).success))
+  const recovery = sessions.recovery(req, client);
+  if (
+    (recovery && (!data.reconnect || recovery.revoked)) ||
+    (localScope !== undefined && (!data.reconnect || !z.uuid().safeParse(localScope).success))
+  )
     throw new HTTPError(
       409,
       'Reconnect the account that owns the protected entries on this device.',
@@ -42,15 +46,32 @@ export async function accountRoute(
     req.method === 'POST' && !data.reconnect
       ? ledger.reserve(first.subject, data.terms ?? '')
       : ledger.lookup(first.subject);
-  if (localScope !== undefined && localScope !== current?.environment)
+  if (
+    (recovery && recovery.scope !== current?.environment) ||
+    (localScope !== undefined && localScope !== current?.environment)
+  )
     throw new HTTPError(
       409,
       'Reconnect the account that owns the protected entries on this device.',
     );
+  if (
+    req.method === 'GET' &&
+    !data.reconnect &&
+    (!current ||
+      (current.status === 'unavailable' && current.reason === 'capacity' && !current.reserved))
+  ) {
+    const offer = ledger.availability();
+    return {
+      status: 'unavailable',
+      reason: offer?.open && !offer.places ? 'capacity' : 'unavailable',
+      reference: current?.reference ?? key,
+      ...(offer?.open && offer.places > 0 ? { enrollment: offer } : {}),
+    };
+  }
   if (!current)
     throw new HTTPError(
       404,
-      'No existing space was found for this account. Check the account or start privately.',
+      'No existing space was found for this account. Sign in with your original account.',
     );
   const result = publicStatus(current);
   if (result.status !== 'ready') return result;

@@ -1,3 +1,4 @@
+import { isolatedIntake } from './intake-harness.mjs';
 import assert from 'node:assert/strict';
 import { choiceBytes } from '../src/managed/choice.ts';
 import { sha } from '../src/personal/delegation.ts';
@@ -12,7 +13,7 @@ import { openRegistry } from '../src/managed/registry.ts';
 import { AllocationLedger } from '../src/provisioning/ledger.ts';
 import { digest } from '../src/access/sessions.ts';
 const uid = () => randomUUID().replaceAll('-', '');
-export async function privateServices(t) {
+export async function privateServices(t, intake = isolatedIntake, options) {
   const access = issuerKey(),
     schedule = issuerKey();
   const settings = {
@@ -27,20 +28,21 @@ export async function privateServices(t) {
     HERSPACE_PILOT_START: new Date(Date.now() - 60000).toISOString(),
     HERSPACE_PILOT_END: new Date(Date.now() + 86400000).toISOString(),
     HERSPACE_PILOT_SUPPORT: 'support@service.invalid',
-    HERSPACE_PILOT_CAPACITY: 5,
+    HERSPACE_PILOT_CAPACITY: options?.appleLoopback ? 1 : 5,
     HERSPACE_PILOT_BUDGET_CENTS: 500,
     HERSPACE_OWNER_RESERVE_CENTS: 100,
     HERSPACE_PILOT_REVISION: 'active',
   };
-  const suite = await harness(t, () => ({ offer, routes }));
+  const suite = await harness(t, () => ({ offer, routes, intake }), options);
   const { config, provider, server, fields, perform } = suite;
   const db = openRegistry(config.HERSPACE_ACCESS_DB_PATH);
-  const ledger = new AllocationLedger(db, offer);
+  const ledger = new AllocationLedger(db, offer, intake);
   const attempts = new Attempts(db, config, provider);
   const trusted = new Map(),
     targets = new Map();
   const active = provider.active.bind(provider);
-  provider.active = async (u) => trusted.get(u.session) === u.user || (await active(u));
+  provider.active = async (u, proof, checking) =>
+    trusted.get(u.session) === u.user || (await active(u, proof, checking));
   const real = globalThis.fetch;
   const effects = { paths: [], blocked: false };
   t.after(() => {
@@ -240,6 +242,7 @@ export async function verifiedClient(
   purpose = 'start',
   user = 'user_' + uid(),
   operation = randomUUID(),
+  choice,
 ) {
   const verifier = secret();
   const session = 'session_' + uid();
@@ -247,7 +250,13 @@ export async function verifiedClient(
   s.trusted.set(session, user);
   const result = await s.perform('/api/identity/start', {
     client,
-    body: { operation, installation: secret(), challenge: challenge(verifier), purpose },
+    body: {
+      operation,
+      installation: secret(),
+      challenge: challenge(verifier),
+      purpose,
+      ...(choice ? { commitment: sha(choiceBytes(operation, choice)) } : {}),
+    },
   });
   assert.equal(result.status, 200);
   const open = await s.perform('/api/identity/open?ticket=' + result.body.ticket, {

@@ -1,3 +1,4 @@
+import { LoadingText } from './LoadingText';
 import { ServiceState, permissionLabel, serviceLabel } from '../access/ServiceState';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Database, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
@@ -154,7 +155,11 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
           </button>
         </p>
       )}
-      {!data && !error && <p role="status">Checking the service…</p>}
+      {!data && !error && (
+        <p role="status">
+          <LoadingText>Checking the service</LoadingText>
+        </p>
+      )}
       {data && (
         <div ref={panel} className="diagnostics">
           <div className="runtime-line">
@@ -263,7 +268,11 @@ export function InspectSpriteDrawer({ close }: { close: () => void }) {
             <section className="probe">
               <button className="primary" disabled={testing} onClick={verify}>
                 <ShieldCheck size={18} />
-                {testing ? 'Checking gateway…' : 'Verify Box Delete Protection'}
+                {testing ? (
+                  <LoadingText>Checking gateway</LoadingText>
+                ) : (
+                  'Verify Box Delete Protection'
+                )}
               </button>
               <p>
                 {preview

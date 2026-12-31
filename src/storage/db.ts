@@ -7,7 +7,7 @@ import { createPreparation } from './preparation.js';
 import { ownerSchema } from './version.js';
 import { createOperations } from './operations.js';
 import { createHistory } from './history.js';
-import { createEpisodes } from './episodes.js';
+import { createEpisodes, createTrackingRevisions } from './episodes.js';
 import { registerLocalDate, createSourceSchema } from './source-schema.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -343,7 +343,23 @@ export function openDatabase(path: string, verify?: (db: DatabaseSync) => void):
       `);
       if (version < 26) createOccurrences(db);
       if (version < 27) createInbox(db);
-      db.exec(`PRAGMA user_version = ${ownerSchema}`);
+      if (version < 28)
+        db.exec(`
+          ALTER TABLE consent_events ADD COLUMN terms_json TEXT CHECK(terms_json IS NULL OR json_valid(terms_json));
+          CREATE INDEX requests_by_permission ON provider_requests(profile_id,purpose,grant_id,started);
+        `);
+      if (version < 29)
+        db.exec(`ALTER TABLE profile ADD COLUMN tracking_preference TEXT
+          CHECK(tracking_preference IN ('cycle','wellbeing'));
+          ALTER TABLE profile ADD COLUMN cycle_hold TEXT;
+          ALTER TABLE profile ADD COLUMN cycle_confirmed_at TEXT;
+          UPDATE profile SET tracking_preference='wellbeing'
+          WHERE EXISTS(SELECT 1 FROM profile_setup WHERE profile_id=profile.id AND goal='wellbeing')
+          AND NOT EXISTS(SELECT 1 FROM pregnancies WHERE profile_id=profile.id);
+          ALTER TABLE daily_logs ADD COLUMN pregnancy_context TEXT
+          CHECK(pregnancy_context IS NULL OR pregnancy_context IN ('current','recent','uncertain'))`);
+      if (version < 30) createTrackingRevisions(db);
+      if (version < ownerSchema) db.exec(`PRAGMA user_version = ${ownerSchema}`);
     });
     return db;
   } catch (error) {

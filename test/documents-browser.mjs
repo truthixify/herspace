@@ -1,10 +1,65 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { daily } from './daily-harness.mjs';
 import { boxAccount } from './box-harness.mjs';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 import { renderPdf } from '../src/vault/pdf.ts';
+
+test('cancelling the file picker preserves the open report and only closing the sheet discards it', async (t) => {
+  const { page, click, close, db } = await daily(t);
+  await click('Vault');
+  await click('Add a private report');
+  const dialog = page.getByRole('dialog', { name: 'Add a private report' });
+  const field = dialog.getByLabel('Choose a report', { exact: true });
+  const cancel = () => field.dispatchEvent('cancel', { bubbles: true, cancelable: false });
+  await cancel();
+  assert.ok(await dialog.isVisible());
+  const file = {
+    name: 'visit.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Visit preparation'),
+  };
+  await field.setInputFiles(file);
+  await dialog.getByText(file.name, { exact: true }).waitFor();
+  await cancel();
+  assert.ok(await dialog.getByText(file.name, { exact: true }).isVisible());
+  assert.ok(await dialog.getByRole('button', { name: 'Keep in my private space' }).isEnabled());
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await click('Add a private report');
+  await dialog.getByRole('button', { name: 'Choose a file' }).waitFor();
+  assert.equal(await dialog.getByText(file.name).count(), 0);
+  assert.equal(db.prepare('SELECT count(*) n FROM report_documents').get().n, 0);
+  await click('Close');
+  await close();
+});
+
+test('a provider replacing its file cannot change the bytes confirmed for the private report', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'herspace-chooser-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const name = 'original.txt';
+  const path = join(directory, name);
+  const selected = Buffer.from('Visit preparation from the chosen version');
+  writeFileSync(path, selected, { mode: 0o600, flag: 'wx' });
+  const { page, click, close, db } = await daily(t);
+  await click('Vault');
+  await click('Add a private report');
+  await page.getByLabel('Choose a report', { exact: true }).setInputFiles(path);
+  await page.getByText(name, { exact: true }).waitFor();
+  assert.equal(db.prepare('SELECT count(*) n FROM report_documents').get().n, 0);
+  writeFileSync(path, 'Other contents with the same name');
+  await click('Keep in my private space');
+  const saved = page.getByText(/Private space · \d+ bytes/);
+  await saved.or(page.getByRole('dialog').getByRole('alert')).first().waitFor();
+  assert.ok(await saved.isVisible());
+  const rows = db.prepare('SELECT original FROM report_documents').all();
+  assert.equal(rows.length, 1);
+  assert.deepEqual(Buffer.from(rows[0].original), selected);
+  await close();
+});
 
 test('private picker explains destination and limits, retries a rejected scan and recovers the exact selected document', async (t) => {
   const {
@@ -87,7 +142,7 @@ test('Box destination is visible before an upload and the viewer waits for exact
     return b;
   });
   const { file, bytes } = box.document();
-  const path = '/v1/gateway/box/' + box.route.connection + '/api/2.0/files/content';
+  const path = '/v1/gateway/box/' + box.route.connection + '/upload/files/content';
   box.raw[path] = { status: 201, body: { entries: [file] } };
   box.apply();
   await click('Use evening dark theme');

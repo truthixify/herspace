@@ -1,3 +1,5 @@
+import { LoadingText } from '../components/LoadingText';
+import type { BriefEntry } from '../components/VisitSources';
 import { Visits } from '../components/Visits';
 import { CalendarDays } from 'lucide-react';
 import { ImportReport } from '../components/ImportReport';
@@ -17,6 +19,7 @@ interface Props {
   applyTracking: (next: State) => void;
   warn: (s: Safety) => void;
   visitId?: string;
+  briefEntry?: BriefEntry;
   reportId?: string;
   choose?: (id: string) => void;
 }
@@ -27,10 +30,13 @@ export function VaultScreen({
   applyTracking,
   warn,
   visitId,
+  briefEntry,
   reportId,
 }: Props) {
   const api = useApi();
-  const [plan, visits] = useState<string | undefined>(visitId ? 'visit:' + visitId : undefined);
+  const [plan, visits] = useState<string | BriefEntry | undefined>(
+    briefEntry ?? (visitId ? 'visit:' + visitId : undefined),
+  );
   const [destination, selectReport] = useState<BoxListing['selected']>();
   const [preferences, setPreferences] = useState(false);
   const [pending, setPending] = useState<'sync' | 'upload' | 'brief'>();
@@ -41,16 +47,23 @@ export function VaultScreen({
   );
   const observed = useRef<string | undefined>(undefined);
   const current = open && data.records.find((item) => item.id === open.id);
+  const displayed = current && current.revision >= open.revision ? current : open;
   useLayoutEffect(() => {
     if (!open) observed.current = undefined;
-    else if (current) observed.current = current.id;
-    else if (observed.current === open.id) {
+    else if (current) {
+      observed.current = current.id;
+      if (current.record_kind === 'visit_brief' && current.revision > open.revision) {
+        setBrief(undefined);
+        setOpen(current);
+      }
+    } else if (observed.current === open.id) {
       setOpen(undefined);
       setBrief(undefined);
       setError('This record is no longer available in your Vault.');
     }
   }, [open, current]);
   const [brief, setBrief] = useState<Brief>();
+  const [returnTo, setReturnTo] = useState<string>();
   const picker = useRef<HTMLInputElement>(null);
   const preview = __HERSPACE_DEV__ && data.mode === 'preview';
   const canSync =
@@ -74,9 +87,7 @@ export function VaultScreen({
         );
       } else if (action === 'upload' && file) {
         if (!file.size || file.size >= 50 * 1024 * 1024)
-          throw new Error(
-            'Choose a nonempty file under 50 MiB. Box counts the upload headers too.',
-          );
+          throw new Error('Choose a nonempty file under 50 MiB including upload details.');
         if (!/\.(pdf|txt|md)$/i.test(file.name))
           throw new Error('Choose a searchable PDF, text or Markdown file.');
         const form = new FormData();
@@ -110,7 +121,7 @@ export function VaultScreen({
     return (
       <section className="record-group">
         <h2>{title}</h2>
-        {records.length === 0 && <p>No files yet. Add a lab report or sync your records.</p>}
+
         {records.map((record) => (
           <article key={record.id} className="record">
             <button className="open-record" onClick={() => setOpen(record)}>
@@ -163,18 +174,40 @@ export function VaultScreen({
           <Settings2 size={21} />
         </button>
       </div>
-      {__HERSPACE_DEV__ && data.demo ? (
-        <ModeSettings data={data} refresh={refresh} />
-      ) : (
-        <Tracking data={data} refresh={refresh} apply={applyTracking} />
-      )}
-      <section className="vault-actions">
+      <section className="vault-actions vault-visits" aria-label="Visit planning">
+        <button
+          className="primary"
+          disabled={!!pending}
+          onClick={() => (__HERSPACE_DEV__ ? process('brief') : visits('brief'))}
+        >
+          <FileText size={18} />
+          {pending === 'brief' ? (
+            <LoadingText>Preparing your brief</LoadingText>
+          ) : (
+            'Prepare a visit brief'
+          )}
+        </button>
+        <button className="open-record" disabled={!!pending} onClick={() => visits('list')}>
+          <CalendarDays size={18} />
+          <span>Appointments &amp; checklists</span>
+          <ChevronRight size={18} aria-hidden />
+        </button>
+      </section>
+      {briefs.length > 0 && list(briefs, 'Visit briefs')}
+      <section className="vault-actions vault-files">
         <div className="section-head">
           <h2>
             <FolderLock size={21} />
-            {__HERSPACE_DEV__ ? 'Box medical vault' : 'Medical vault'}
+            {__HERSPACE_DEV__ ? 'Box medical vault' : 'Reports'}
           </h2>
         </div>
+        {(!__HERSPACE_DEV__ || !data.demo) && (
+          <button className="open-record" disabled={!!pending} onClick={() => selectReport(null)}>
+            <Upload size={17} />
+            <span>Add a private report</span>
+            <ChevronRight size={18} aria-hidden />
+          </button>
+        )}
         {__HERSPACE_DEV__ ? (
           <>
             <p className="muted">
@@ -184,7 +217,7 @@ export function VaultScreen({
               <div className="action-pair">
                 <button className="secondary" disabled={!!pending} onClick={() => process('sync')}>
                   <RefreshCw size={17} />
-                  {pending === 'sync' ? 'Syncing…' : 'Sync from Box'}
+                  {pending === 'sync' ? <LoadingText>Syncing</LoadingText> : 'Sync from Box'}
                 </button>
                 <button
                   className="secondary"
@@ -192,27 +225,34 @@ export function VaultScreen({
                   onClick={() => picker.current?.click()}
                 >
                   <Upload size={17} />
-                  {pending === 'upload' ? 'Uploading…' : 'Upload Lab PDF'}
+                  {pending === 'upload' ? <LoadingText>Uploading</LoadingText> : 'Upload Lab PDF'}
                 </button>
               </div>
             ) : (
-              <p>File sharing is off. You can still prepare a visit brief here.</p>
+              <p>File sharing is off. You can still make a brief.</p>
             )}
           </>
         ) : (
-          <>
-            <button className="secondary" disabled={!!pending} onClick={() => selectReport(null)}>
-              <Upload size={17} />
-              Add a private report
-            </button>
-            <BoxAccess
-              data={data}
-              refresh={refresh}
-              open={setOpen}
-              pending={!!pending}
-              upload={selectReport}
-            />
-          </>
+          <BoxAccess
+            data={data}
+            refresh={refresh}
+            open={(record) => {
+              setReturnTo(undefined);
+              setOpen(record);
+            }}
+            returnToBrief={
+              returnTo
+                ? () => {
+                    const record = briefs.find((item) => item.id === returnTo);
+                    setReturnTo(undefined);
+                    if (record) setOpen(record);
+                    else setError('Brief unavailable. Check your saved briefs.');
+                  }
+                : undefined
+            }
+            pending={!!pending}
+            upload={selectReport}
+          />
         )}
         {__HERSPACE_DEV__ && canSync && (
           <input
@@ -224,18 +264,6 @@ export function VaultScreen({
             onChange={upload}
           />
         )}
-        <button className="secondary" disabled={!!pending} onClick={() => visits('list')}>
-          <CalendarDays size={18} />
-          Appointments &amp; checklists
-        </button>
-        <button
-          className="primary"
-          disabled={!!pending}
-          onClick={() => (__HERSPACE_DEV__ ? process('brief') : visits('brief'))}
-        >
-          <FileText size={18} />
-          {pending === 'brief' ? 'Preparing your brief…' : 'Generate Next OB-GYN Visit Brief'}
-        </button>
         {result && (
           <p className="muted" role="status">
             {result}
@@ -247,9 +275,13 @@ export function VaultScreen({
           </p>
         )}
       </section>
-      {briefs.length > 0 && list(briefs, 'Visit briefs')}
-      {list(files, 'Medical records')}
-      {!__HERSPACE_DEV__ && destination !== undefined && (
+      {files.length > 0 && list(files, 'Medical records')}
+      {__HERSPACE_DEV__ && data.demo ? (
+        <ModeSettings data={data} refresh={refresh} />
+      ) : (
+        <Tracking data={data} refresh={refresh} apply={applyTracking} />
+      )}
+      {destination !== undefined && (
         <ImportReport
           destination={destination}
           close={() => selectReport(undefined)}
@@ -257,9 +289,7 @@ export function VaultScreen({
             setError('');
             selectReport(undefined);
             setOpen(record);
-            void refresh().catch(() =>
-              setError('Your report was saved. Reopen Vault to refresh the list.'),
-            );
+            void refresh().catch(() => setError('Report saved. Reopen Vault to refresh.'));
           }}
         />
       )}
@@ -281,12 +311,35 @@ export function VaultScreen({
       {preferences && (
         <ProfileSettings data={data} refresh={refresh} close={() => setPreferences(false)} />
       )}
-      {open && (
+      {displayed && (
         <RecordViewer
+          key={
+            displayed.record_kind === 'visit_brief'
+              ? displayed.id + ':' + displayed.revision
+              : displayed.id
+          }
           data={data}
           refresh={refresh}
-          record={current && current.revision >= open.revision ? current : open}
-          brief={brief?.record.id === open.id ? brief : undefined}
+          record={displayed}
+          prepare={(entry) => {
+            setOpen(undefined);
+            setBrief(undefined);
+            visits(entry);
+          }}
+          brief={
+            brief?.record.id === displayed.id && brief.record.revision === displayed.revision
+              ? brief
+              : undefined
+          }
+          boxAccess={
+            __HERSPACE_DEV__ || !!pending
+              ? undefined
+              : () => {
+                  setReturnTo(displayed.id);
+                  setBrief(undefined);
+                  setOpen(undefined);
+                }
+          }
           close={() => {
             setOpen(undefined);
             setBrief(undefined);

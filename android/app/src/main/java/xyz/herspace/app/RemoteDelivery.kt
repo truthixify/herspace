@@ -37,7 +37,7 @@ class DeliveryService : FirebaseMessagingService() {
 }
 
 object RemoteDelivery {
-    private const val channel = "herspace_updates"
+    private const val channel = PhoneAlerts.updates
     private val main = Handler(Looper.getMainLooper())
     private val valid = Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")
     private var generation = 0

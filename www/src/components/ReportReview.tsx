@@ -1,9 +1,12 @@
+import { LoadingText } from './LoadingText';
 import type { locateValues, reviewPermissions } from '../../../src/vault/evidence';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
+import { reportValueProblem } from '../../../src/vault/documents';
 import { Check } from 'lucide-react';
 import type { ResultDecision } from '../../../src/vault/review';
 import { ApiFailure, errorMessage, useApi, type State } from '../api';
 import type { VaultRecord } from './RecordViewer';
+import type { BriefReport } from './VisitSources';
 
 type Result = VaultRecord['biomarkers_json'][number];
 export type Source = {
@@ -26,9 +29,12 @@ function choice(form: FormData, index: number): ResultDecision {
   const raw = read('value'),
     unit = read('unit'),
     flag = read('flag');
-  const value = /^[+-]?\d+(?:[.,]\d+)?$/.test(raw) ? Number(raw.replace(',', '.')) : raw;
-  if (typeof value === 'number' && !unit)
-    throw new Error('Add the unit printed beside the corrected value.');
+  const issue = reportValueProblem(raw);
+  if (issue) throw new Error(issue);
+  const numeric = /^[+-]?\d+(?:[.,]\d+)?$/.test(raw);
+  // Keep the printed separator and significant digits when a number would change them.
+  const value = numeric && String(Number(raw)) === raw ? Number(raw) : raw;
+  if (numeric && !unit) throw new Error('Add the unit printed beside the corrected value.');
   if (flag !== 'info' && flag !== 'low' && flag !== 'high' && flag !== 'normal')
     throw new Error('Choose the flag shown on the original.');
   return { index, action, result: { name: read('name'), value, unit, flag } };
@@ -48,6 +54,8 @@ function Finding({
   previous?: ResultDecision;
 }) {
   const [action, select] = useState(previous?.action ?? '');
+  const issueId = useId();
+  const [problem, explain] = useState<string>();
   const uncertain = !reading || reading.basis === 'uncertain' || reading.clipped;
   const start = previous?.action === 'amend' ? previous.result : value;
   return (
@@ -90,7 +98,10 @@ function Finding({
           name={'choice' + index}
           required
           value={action}
-          onChange={(e) => select(e.target.value)}
+          onChange={(e) => {
+            explain(undefined);
+            select(e.target.value);
+          }}
         >
           <option value="">Choose one</option>
           {!uncertain && <option value="confirm">Include as shown</option>}
@@ -107,7 +118,19 @@ function Finding({
           <div className="grid grid-cols-2 gap-3">
             <label>
               Value
-              <input name={'value' + index} defaultValue={start.value} required maxLength={24} />
+              <input
+                name={'value' + index}
+                defaultValue={start.value}
+                required
+                maxLength={24}
+                aria-invalid={!!problem}
+                aria-describedby={problem ? issueId : undefined}
+                onChange={(event) => {
+                  const message = reportValueProblem(event.currentTarget.value);
+                  event.currentTarget.setCustomValidity(message ?? '');
+                  explain(message);
+                }}
+              />
             </label>
             <label>
               Unit
@@ -119,6 +142,11 @@ function Finding({
               />
             </label>
           </div>
+          {problem && (
+            <p className="access-error" id={issueId} role="alert">
+              {problem}
+            </p>
+          )}
           <label>
             Report flag
             <select
@@ -149,12 +177,14 @@ export function ReportReview({
   data,
   record,
   source,
+  prepare,
   reload,
   refresh,
 }: {
   data: State;
   record: VaultRecord;
   source: Source;
+  prepare: (entry: BriefReport) => void;
   reload: () => void;
   refresh: () => Promise<void>;
 }) {
@@ -165,6 +195,7 @@ export function ReportReview({
   const [saved, setSaved] = useState(source.revision);
   const [changed, stale] = useState(false);
   const [previous, remember] = useState(source.decisions);
+  const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Approval>();
   const [permissions, bind] = useState(source.permissions);
   const [sharing, setSharing] = useState(source.sharing);
@@ -248,6 +279,7 @@ export function ReportReview({
           'Couldn’t verify the saved values. Reopen this report before continuing.',
         );
       remember(approval.decisions);
+      edit(false);
       bind(response.permissions);
       setSharing(response.sharing);
       setSaved(response.record.revision);
@@ -277,7 +309,15 @@ export function ReportReview({
       </p>
     );
   return (
-    <form className="form-stack" onSubmit={submit} autoComplete="off" onChange={() => say('')}>
+    <form
+      className="form-stack"
+      onSubmit={submit}
+      autoComplete="off"
+      onChange={() => {
+        say('');
+        edit(true);
+      }}
+    >
       <h3>Review extracted results</h3>
       <small>
         Extraction {source.sourceVersion} · Revision {saved}
@@ -285,14 +325,10 @@ export function ReportReview({
       {sharing?.model && model && (
         <p>These reviewed values can be used for report questions by {model.recipient}.</p>
       )}
-      {sharing?.memory && memory && (
-        <p>
-          Memory access was approved for this review. Check Sharing choices for delivery status.
-        </p>
-      )}
+      {sharing?.memory && memory && <p>Memory approved. Check delivery in Sharing choices.</p>}
       <p>
-        Compare each value, unit and flag with your original. A correction changes your summary and
-        future briefs. The original stays intact.
+        Check values, units and flags against the original. Changes affect summaries and future
+        briefs only.
       </p>
       <fieldset className="form-stack" disabled={busy || conflict || !!pending}>
         {source.extracted.map((value, index) => (
@@ -306,14 +342,11 @@ export function ReportReview({
           />
         ))}
         <p>
-          Included values go into local visit preparation. Each review replaces earlier choices for
-          this report. You control any existing shared copies in Account &amp; privacy.
+          Included results are available for visit briefs. Manage earlier copies in Account &amp;
+          privacy.
         </p>
         <h3>Optional sharing</h3>
-        <p>
-          Leave both off to keep this review in your private space. A fresh review replaces all
-          previous choices.
-        </p>
+        <p>Leave both off to keep results private. Saving replaces earlier sharing choices.</p>
         {memory && permissions.memory && (
           <label key={'memory' + saved} className="agreement">
             <input name="memory" type="checkbox" />
@@ -384,12 +417,34 @@ export function ReportReview({
           </button>
         </div>
       )}
-      {busy && <p role="status">Checking this version and saving your review…</p>}
+      {busy && (
+        <p role="status">
+          <LoadingText>Saving your review</LoadingText>
+        </p>
+      )}
       {notice && (
         <p className="access-note" role="status">
           {notice}
         </p>
       )}
+      {!conflict &&
+        !editing &&
+        !pending &&
+        previous.some((decision) => decision.action !== 'exclude') && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() =>
+              prepare({
+                date: record.recorded_date,
+                report: { id: record.id, revision: saved, version: source.sourceVersion },
+              })
+            }
+          >
+            Choose results for a visit brief
+          </button>
+        )}
       {error && (
         <p role="alert" className="access-error">
           {error}

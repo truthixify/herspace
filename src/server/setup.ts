@@ -67,6 +67,8 @@ export function setUpProfile(context: Scope, body: unknown, capture?: Capture) {
         display_name: data.displayName ?? profile.display_name,
         last_period_start: data.period?.date ?? null,
         mode: pregnant ? 'pregnancy' : 'cycle',
+        // Skipping setup keeps the goal unanswered and both calendars off.
+        tracking_preference: data.goal === null || data.goal === 'wellbeing' ? 'wellbeing' : null,
         ...dates,
         updated_at: time,
       });

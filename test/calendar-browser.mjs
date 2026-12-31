@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { isolatedInstall } from './installed-harness.mjs';
 import { daily } from './daily-harness.mjs';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 import { addDays } from '../src/domain/dates.ts';
@@ -180,4 +181,134 @@ test('the period form warns before a network request and keeps help visible thro
   await page.locator('.priority-care .urgent[role=alert]').waitFor();
   assert.equal(await page.locator('.care-feature').count(), 0);
   await close();
+});
+
+test('a delayed current answer hides planned period dates and correction estimates without hiding earlier periods or general reminders', async (t) => {
+  const { page, click, a, button, app } = await isolatedInstall(t, 'android', { goal: 'cycle' });
+  const day = (await a.web.send('state')).body.date;
+  const start = addDays(day, -22);
+  const first = await a.web.captured('periods', { start_date: start, flow_intensity: 'light' });
+  assert.equal(first.status, 200);
+  const state = (await a.web.send('state')).body;
+  assert.ok(state.reminderSchedule.items.some((r) => r.kind === 'period_upcoming'));
+  const common = state.reminderSchedule.items.filter((r) => r.kind !== 'period_upcoming');
+  assert.ok(common.length > 0);
+  await page.reload();
+  await page.locator('.ring-number').filter({ hasText: '23' }).waitFor();
+  await page.route('**/api/logs', (r) => r.abort('connectionfailed'));
+  await click('Quick check-in');
+  await page.locator('select[name=pregnancy_context]').selectOption('current');
+  await click('Save check-in');
+  await click('Done');
+  await page.getByText('1 pending · Waiting for connection').waitFor();
+  await click('History');
+  const item = page.locator('dialog .rights-menu button', { hasText: 'Period · ' + stamp(start) });
+  await item.waitFor();
+  await page.getByText('Upcoming reminders', { exact: true }).click();
+  const upcoming = page.locator('dialog .calendar-info');
+  const oldSchedule = await upcoming.innerText();
+  assert.doesNotMatch(oldSchedule, /Period preparation/);
+  assert.equal(await upcoming.locator('p').count(), common.length);
+  await click('Calendar');
+  assert.equal(await page.locator('[data-estimate]').count(), 0);
+  assert.equal(await button('Add a period here').count(), 0);
+  await click('List');
+  await item.click();
+  await click('Edit entry');
+  const changed = addDays(start, -1);
+  await page.getByLabel('First day').fill(changed);
+  await click('Review changes');
+  await click('Save correction');
+  await page.getByText(/Correction saved/).waitFor();
+  assert.doesNotMatch(
+    await page.locator('.history-pane').innerText(),
+    /Period preparation|Next estimate|estimated day/i,
+  );
+  assert.equal((await a.web.send('history?kind=period')).body.items[0].value.start_date, changed);
+  assert.equal(JSON.parse(app.file).items.length, 1);
+  assert.deepEqual(app.errors, []);
+});
+
+for (const kind of ['log', 'period', 'resumed period']) {
+  test('delayed maternal screening survives saving a ' + kind + ' with new spotting', async (t) => {
+    const { a, app, page, click } = await isolatedInstall(t, 'android', { goal: 'cycle' });
+    const day = (await a.web.send('state')).body.date;
+    const start = addDays(day, -25);
+    const note = 'A walk this afternoon';
+    const created =
+      kind === 'log'
+        ? await a.web.captured('logs', { free_text: note })
+        : await a.web.captured('periods', { start_date: start, flow_intensity: 'light' });
+    assert.equal(created.status, 200);
+    await page.reload();
+    await page.getByRole('button', { name: 'Quick check-in' }).first().waitFor();
+    await page.route('**/api/logs', (r) => r.abort('connectionfailed'));
+    await click('Quick check-in');
+    await page
+      .locator('select[name=pregnancy_context]')
+      .selectOption(kind === 'resumed period' ? 'recent' : 'uncertain');
+    await click('Save check-in');
+    await click('Done');
+    await page.getByText('1 pending · Waiting for connection').waitFor();
+    let saved;
+    if (kind === 'resumed period') {
+      await page.locator('.cycle-ring').click();
+      await page.getByRole('combobox', { name: 'Flow', exact: true }).selectOption('spotting');
+      await page.getByRole('region', { name: 'Urgent guidance' }).first().waitFor();
+      saved = response(page, 'POST', 'periods');
+      await click('Save period');
+    } else {
+      await click('History');
+      await page
+        .locator('dialog .rights-menu button', {
+          hasText: kind === 'log' ? note : 'Period · ' + stamp(start),
+        })
+        .click();
+      await click('Edit entry');
+      await page.getByLabel('Notes', { exact: true }).fill('I am spotting');
+      await click('Review changes');
+      await page.getByText('Please get urgent help now', { exact: true }).first().waitFor();
+      saved = response(page, 'PATCH', 'history/' + kind + '/');
+      await click('Save correction');
+    }
+    const reply = await saved;
+    assert.equal(reply.status(), 200);
+    const result = await reply.json();
+    assert.equal(result.safety.level, 'urgent');
+    assert.equal(result.safety.guidance, 'maternity');
+    if (kind !== 'resumed period') assert.equal(result.memoryStatus, 'off');
+    const state = (await a.web.send('state')).body;
+    assert.equal(state.safetyNotice.action, 'maternity');
+    assert.equal(state.episode, null);
+    assert.equal(state.currentOrRecentPregnancy, false);
+    assert.equal(state.cycleEnabled, true);
+    if (kind === 'log') {
+      assert.equal(state.todayLog.pregnancy_context, null);
+      assert.equal(state.todayLog.free_text, 'I am spotting');
+    } else assert.equal(state.todayLog, null);
+    assert.equal(JSON.parse(app.file).items.length, 1);
+    assert.deepEqual(app.errors, []);
+  });
+}
+
+test('a period correction shows guidance on the flow choice even offline before review or a valid date', async (t) => {
+  const { a, app, page, click, context } = await isolatedInstall(t, 'ios', { goal: 'cycle' });
+  const day = (await a.web.send('state')).body.date;
+  const start = addDays(day, -27);
+  const first = await a.web.captured('periods', { start_date: start, flow_intensity: 'light' });
+  assert.equal(first.status, 200);
+  assert.equal((await a.web.captured('logs', { pregnancy_context: 'recent' })).status, 200);
+  await page.reload();
+  await click('History');
+  await page.locator('dialog .rights-menu button', { hasText: 'Period · ' + stamp(start) }).click();
+  await click('Edit entry');
+  await page.getByLabel('First day').fill('');
+  await context.setOffline(true);
+  await page.locator('select[name=flow_intensity]').selectOption('spotting');
+  const help = page.getByRole('region', { name: 'Urgent guidance' }).first();
+  await help.waitFor();
+  assert.match(await help.innerText(), /maternity unit/);
+  assert.equal((await a.web.send('history/period/' + first.body.period.id)).body.revision, 1);
+  assert.equal((await a.web.send('state')).body.safetyNotice, null);
+  assert.deepEqual(app.errors, []);
 });

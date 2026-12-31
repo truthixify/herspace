@@ -1,4 +1,21 @@
 import { z } from 'zod';
+import type { PregnancyContext } from './tracking.js';
+import type { Safety } from './safety-rules.js';
+
+export const deviceScreen = z.object({
+  currentOrRecentPregnancy: z.boolean().optional(),
+  minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
+});
+export type DeviceScreen = z.infer<typeof deviceScreen>;
+export function safetyFloor(safety: Safety, currentOrRecentPregnancy: boolean): DeviceScreen {
+  return {
+    ...(safety.level !== 'normal' ? { minimumLevel: safety.level } : {}),
+    ...(safety.level === 'urgent' && currentOrRecentPregnancy
+      ? { currentOrRecentPregnancy: true }
+      : {}),
+  };
+}
+
 export const fields = [
   'mood',
   'pain_level',
@@ -28,6 +45,7 @@ export const cravings = z.string().trim().min(1).max(500).nullable();
 type Values = Partial<Record<Answer, number | string | readonly string[] | null>> & {
   declined?: Answer[];
   fetal_kicks?: number | null;
+  pregnancy_context?: PregnancyContext | null;
 };
 export function hasAnswer(values: Values, key: Answer) {
   const value = values[key];
@@ -48,7 +66,8 @@ export function checkAnswers(values: Values) {
       fieldName[both].toLowerCase() +
       ' or remove it from “Prefer not to say”.'
     );
-  if (!values.declined?.length && !hasObservation(values))
+  // A screening answer can stand alone without becoming a memory or visit-brief source.
+  if (!values.pregnancy_context && !values.declined?.length && !hasObservation(values))
     return 'Choose a value, add a note or tell us what you prefer not to answer.';
 }
 export function observationText(value: { free_text?: string; cravings?: string | null }) {

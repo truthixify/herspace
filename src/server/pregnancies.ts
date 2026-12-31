@@ -1,4 +1,3 @@
-import { invalidatePatterns } from '../storage/patterns.js';
 import { suspendCare } from '../storage/care.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -8,7 +7,7 @@ import { approvedRegions } from '../domain/weekly-review.js';
 import { transaction } from '../storage/db.js';
 import {
   trackingFor,
-  bumpSchedule,
+  advanceTracking,
   latestEpisode,
   insertEpisode,
   outcome,
@@ -78,14 +77,13 @@ export function pregnancyDates(
 
 function invalidate({ db, profile, now }: Context) {
   suspendCare(db, profile.id, now);
-  invalidatePatterns(db, profile.id);
   db.prepare(
     "UPDATE reminders SET status='acknowledged' WHERE profile_id=? AND status!='acknowledged'",
   ).run(profile.id);
   db.prepare(
     "UPDATE provider_jobs SET status='cancelled',next_at=NULL WHERE profile_id=? AND status IN ('retry','pending','sending','uncertain') AND source_id IN (SELECT source_id FROM entry_sources WHERE profile_id=? AND kind!='report')",
   ).run(profile.id, profile.id);
-  bumpSchedule(db, profile.id);
+  advanceTracking(db, profile.id, now.toISOString());
 }
 
 function saveChanges(context: Context, previous: Episode, patch: Partial<Episode>) {
@@ -113,6 +111,13 @@ function saveChanges(context: Context, previous: Episode, patch: Partial<Episode
   const ended = next.status === 'ended';
   store.profiles.update(profile.id, {
     mode: ended ? 'cycle' : 'pregnancy',
+    ...(ended && next.cycle_since
+      ? {
+          tracking_preference: 'cycle' as const,
+          cycle_hold: null,
+          cycle_confirmed_at: next.updated_at,
+        }
+      : {}),
     lmp_date: ended ? null : next.lmp_date,
     due_date: ended ? null : next.due_date,
     updated_at: next.updated_at,

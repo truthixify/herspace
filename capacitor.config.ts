@@ -36,7 +36,12 @@ const config: CapacitorConfig = {
   plugins: {
     SystemBars: { insetsHandling: 'disable' },
     HerSpaceDevice: { origin, linkOrigin, approved: approved.join(',') },
-    SplashScreen: { launchAutoHide: false, showSpinner: false, launchFadeOutDuration: 120 },
+    SplashScreen: {
+      launchAutoHide: true,
+      launchShowDuration: 1200,
+      showSpinner: false,
+      launchFadeOutDuration: 120,
+    },
   },
 };
 

@@ -1,3 +1,4 @@
+import { noteTurn } from '../qualification/activity.js';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -72,6 +73,13 @@ export function saveTurn(
     proof(details.speech),
     details.reportRevision ?? null,
   );
+  if (correction)
+    db.prepare(
+      `UPDATE entry_sources SET tracking_revision=coalesce((
+      SELECT tracking_revision FROM schedule_versions WHERE profile_id=entry_sources.profile_id
+    ),0) WHERE profile_id=? AND source_id=? AND kind='conversation' AND episode_id IS NULL`,
+    ).run(row.profile_id, row.id);
+  noteTurn(db, row.id, correction?.revision ?? 1);
   return saved;
 }
 

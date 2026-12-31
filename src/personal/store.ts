@@ -3,6 +3,8 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { openDatabase, transaction } from '../storage/db.js';
+import { expireArchives } from './archive.js';
+import { attachProtections, preflight } from './protections.js';
 import { repositories } from '../storage/repositories.js';
 
 const identifier = 0x48535043;
@@ -77,6 +79,7 @@ export function initializeOwnerStore(path: string, binding: Binding) {
       });
       verifyBinding(db, binding);
     });
+    attachProtections(db, path, binding, 'initialize');
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     db.close();
@@ -86,5 +89,16 @@ export function initializeOwnerStore(path: string, binding: Binding) {
 export function openOwnerStore(path: string, binding: Binding) {
   bindingSchema.parse(binding);
   validateFile(path);
-  return openDatabase(path, (db) => verifyBinding(db, binding));
+  const db = openDatabase(path, (db) => {
+    verifyBinding(db, binding);
+    preflight(db, path, binding);
+  });
+  try {
+    attachProtections(db, path, binding, 'open');
+    expireArchives(db, path);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }

@@ -177,6 +177,22 @@ small {
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
+:root[data-keyboard] .handset {
+  height: var(--typing-height, 100dvh);
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+:root[data-keyboard] .dock {
+  display: none;
+}
+:root[data-keyboard] .sheet-body {
+  max-height: min(92dvh, var(--typing-height, 100dvh) - env(safe-area-inset-top) - 10px);
+}
+@media (pointer: coarse) {
+  :is(input, textarea, select):focus {
+    font-size: max(1rem, 16px);
+  }
+}
 .app-head {
   display: flex;
   align-items: center;
@@ -209,9 +225,9 @@ small {
 .dock {
   background: var(--surface);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: minmax(44px, 1fr) minmax(max-content, 1.3fr) repeat(3, minmax(44px, 1fr));
   border-top: 1px solid var(--border);
-  padding: 0 8px env(safe-area-inset-bottom);
+  padding: 0 6px env(safe-area-inset-bottom);
   height: calc(65px + env(safe-area-inset-bottom));
 }
 .dock button {
@@ -268,12 +284,42 @@ small {
   margin-top: 7px;
   font-size: clamp(1.75rem, 7.8vw, 2.0625rem);
 }
+.tracking-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  letter-spacing: inherit;
+  min-height: 44px;
+  color: var(--ink);
+}
+.tracking-title svg {
+  color: var(--action-text);
+  flex: none;
+}
+.tracking-menu .tracking {
+  padding-top: 0;
+  border: none;
+}
 .welcome em {
   color: var(--action-text);
   font-weight: 440;
 }
 .welcome .eyebrow {
+  overflow-wrap: anywhere;
   color: var(--ink-muted);
+}
+.welcome.with-reminders {
+  position: relative;
+  padding-inline: 40px;
+  overflow-wrap: anywhere;
+}
+.welcome.with-reminders .icon-btn {
+  position: absolute;
+  inset-inline-end: -10px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .ring-stage {
   display: flex;
@@ -359,6 +405,17 @@ small {
   line-height: 1.45;
   color: var(--ink-secondary);
 }
+.nudge.tracking-link > span {
+  flex: 1;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  color: var(--ink);
+  margin-top: 0;
+}
+.tracking-link > svg:last-child {
+  flex: none;
+  color: var(--accent-sage);
+}
 .nudge-symbol {
   color: var(--accent-sage);
 }
@@ -421,22 +478,43 @@ small {
   margin-top: 4px;
   font-size: 0.75rem;
 }
-.skeleton {
+.content > .opening-scene {
   padding: var(--gutter);
-  display: grid;
-  justify-items: center;
-  gap: 24px;
 }
-.skeleton > div {
-  width: 100%;
-  height: 64px;
-  background: var(--surface-2);
-  border-radius: var(--radius-card);
+.loading-dots {
+  letter-spacing: normal;
 }
-.skeleton > div:nth-of-type(2) {
-  width: 235px;
-  height: 235px;
-  border-radius: 50%;
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((background-clip: text) or (-webkit-background-clip: text)) and
+    (-webkit-text-fill-color: transparent) {
+    .loading-dots {
+      /* WebKit ignores animated masks on inline text. Keep the ellipsis in the same word. */
+      background: linear-gradient(currentColor 0 0) left center no-repeat;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: loading-dots 1.2s step-end infinite;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .loading-dots {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+@keyframes loading-dots {
+  0% {
+    background-size: 33.33% 100%;
+  }
+  33.33% {
+    background-size: 66.66% 100%;
+  }
+  66.66%,
+  100% {
+    background-size: 100% 100%;
+  }
 }
 .error-note {
   padding: 12px var(--gutter);
@@ -498,6 +576,20 @@ small {
 .sheet-body > .section-head .icon-btn {
   margin-right: -9px;
 }
+.sheet-body > .section-head .sheet-back {
+  margin-inline: -10px 0;
+}
+.sheet-back + h2 {
+  flex: 1;
+}
+.app-support {
+  border-top: 1px solid var(--border);
+}
+.app-support summary {
+  min-height: 48px;
+  padding-block: 14px;
+  color: var(--accent-sage);
+}
 @media (min-width: 600px) {
   .sheet {
     margin: auto;
@@ -542,6 +634,21 @@ textarea {
   margin-top: 6px;
   color: var(--ink);
 }
+/* WebKit's native menu overrides min-height. Include the text line, padding and borders. */
+select:not([multiple], [size]) {
+  height: max(46px, 1.4em + 24px);
+}
+/* The WebKit date picker can add its native inset outside a full-width field. */
+html[data-platform='ios'] input:is([type='date'], [type='time'], [type='datetime-local']) {
+  appearance: none;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+html[data-platform='ios'] input::-webkit-date-and-time-value {
+  text-align: start;
+  min-height: 1.4em;
+}
 textarea {
   resize: vertical;
 }
@@ -573,7 +680,17 @@ input[type='range'] {
   border-radius: 999px;
   position: relative;
 }
+.chips label > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
 .chips label > span {
+  position: relative;
   display: flex;
   align-items: center;
   min-height: 36px;
@@ -847,6 +964,23 @@ input[type='range'] {
   padding: 12px;
   font-size: 0.875rem;
 }
+.check-actions {
+  display: grid;
+}
+@media (min-height: 500px) {
+  .sheet-body:not(:has(.check-warning)):has(.check-actions) {
+    padding-bottom: 0;
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+  .sheet-body:not(:has(.check-warning)) .check-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: 10px max(14px, env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+}
 .form-error {
   padding: 12px 0;
   font-weight: 550;
@@ -883,6 +1017,28 @@ input[type='range'] {
   background: var(--action);
   color: var(--on-action);
   border-color: var(--action);
+}
+@media (min-width: 1024px) and (max-height: 865px) {
+  :root:not([data-tablet]) .workspace {
+    padding-block: 16px;
+  }
+  :root:not([data-tablet]) .handset {
+    height: max(620px, 100dvh - 32px);
+  }
+}
+@media (min-width: 1024px) and (max-height: 815px) {
+  :root:not([data-tablet]) .app-head {
+    padding-top: 8px;
+  }
+  :root:not([data-tablet]) .ring-stage {
+    padding-block: 8px 12px;
+  }
+  :root:not([data-tablet]) .cycle-ring {
+    width: max(200px, 26dvh);
+  }
+  :root:not([data-tablet]) .dock {
+    height: 66px;
+  }
 }
 @media (max-height: 490px) {
   .check-warning {
@@ -946,8 +1102,11 @@ input[type='range'] {
   min-height: calc(65px + env(safe-area-inset-bottom));
 }
 :root[data-text-size] .dock button {
-  padding-block: 5px;
+  padding-top: 5px;
   line-height: 1.15;
+}
+:root[data-text-size] .dock button {
+  padding-bottom: 5px;
 }
 :root[data-text-size] .wordmark {
   font-size: min(1.5625rem, 7vw);
@@ -992,4 +1151,41 @@ input[type='range'] {
 }
 :root[data-text-size='large'] .ring-copy {
   padding: 0;
+}
+
+@media (min-width: 700px) {
+  [data-tablet] .handset {
+    border-inline-end: 1px solid var(--border);
+    height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  [data-tablet] .app-head {
+    padding-top: calc(env(safe-area-inset-top) + 12px);
+  }
+  [data-tablet] .dock {
+    height: calc(74px + env(safe-area-inset-bottom));
+    padding: 0 14px env(safe-area-inset-bottom);
+  }
+  [data-tablet] :is(.screen, .today) {
+    max-width: 640px;
+  }
+  [data-tablet] .workspace {
+    padding: 0;
+    gap: clamp(24px, 4vw, 70px);
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 32%);
+  }
+  [data-tablet] .rail {
+    max-height: 100dvh;
+    overflow-y: auto;
+    padding: calc(env(safe-area-inset-top) + 36px) 32px calc(env(safe-area-inset-bottom) + 36px) 0;
+  }
+}
+@media (min-width: 600px) {
+  .sheet.sheet-wide {
+    max-width: min(
+      1120px,
+      calc(100% - 48px - env(safe-area-inset-left) - env(safe-area-inset-right))
+    );
+  }
 }

@@ -177,6 +177,11 @@ export function retireRevision(
       `UPDATE brief_files SET pdf=NULL,outdated=1 WHERE profile_id=? AND source_id IN
       (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,
     ).run(owner, owner, id);
+    // Invalidate open copies even when already outdated. Never retain deleted text in revision history.
+    db.prepare(
+      `UPDATE entry_sources SET revision=revision+1 WHERE profile_id=? AND kind='report' AND source_id IN
+      (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,
+    ).run(owner, owner, id);
     db.prepare(
       `UPDATE medical_records SET extracted_text='A source was removed. Prepare a new brief.' WHERE profile_id=? AND id IN
       (SELECT brief_id FROM brief_sources WHERE profile_id=? AND source_id=?)`,

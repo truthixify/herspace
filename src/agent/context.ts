@@ -1,4 +1,6 @@
 import { reminderFilter } from '../storage/inbox.js';
+import { calendarAnswerCurrent } from '../connectors/llm.js';
+import { cautionAdvice } from '../domain/safety-rules.js';
 import { actionableUntil } from '../storage/occurrences.js';
 import { reviewOf } from '../storage/turns.js';
 import { assistanceFor } from '../storage/assistance.js';
@@ -40,18 +42,28 @@ export function contextFor(
   const currentSessions = recentSessions.filter((s) =>
     sourceMatches(store, profile.id, s.id, tracking, true),
   );
-  const symptoms = [...extraSymptoms, ...(todayLog?.symptoms_json ?? [])];
+  const relevant = todayLog && sourceMatches(store, profile.id, todayLog.id, tracking, true);
+  const symptoms = [...extraSymptoms, ...(relevant ? todayLog.symptoms_json : [])];
   const safetyNotice = openNotice(store.profiles.connection(), profile.id);
+  const conservative =
+    tracking.currentOrRecentPregnancy ||
+    tracking.status === 'recovery' ||
+    tracking.status === 'quiet' ||
+    logs.some((log) => !!log.pregnancy_context);
   const care = safetyNotice
     ? []
     : recommendReliefActivities({
-        ...(tracking.currentOrRecentPregnancy || tracking.status !== 'cycle'
+        ...(tracking.pregnancyContext === 'current'
           ? { mode: 'pregnancy' as const, trimester: pregnancy?.trimester ?? null }
-          : { mode: 'cycle' as const, phase: cycle?.phase }),
+          : { mode: 'cycle' as const, phase: cycle?.phase, conservative }),
         sessions: currentSessions,
         symptoms,
       });
   const records = store.records.list(scope).map((r) => recordView(store, r));
+  // With no dates, symptoms or history, lead with a general activity from the eligible list.
+  if (tracking.status === 'wellbeing' && !symptoms.length && !currentSessions.length) {
+    care.sort((a, b) => Number(b.id === 'slow-breath') - Number(a.id === 'slow-breath'));
+  }
   return {
     profile,
     safetyNotice,
@@ -71,7 +83,11 @@ export function contextFor(
               ? 'Take the time you need.'
               : tracking.status === 'recovery'
                 ? 'You can check in at your own pace.'
-                : null,
+                : tracking.status === 'wellbeing'
+                  ? 'Everyday wellbeing · Check in at your own pace.'
+                  : !tracking.cycleEnabled && tracking.status === 'cycle'
+                    ? 'Cycle estimates and period reminders are paused. Review your preferences in Vault.'
+                    : null,
     todayLog,
     kicksToday: logs.reduce((n, log) => n + (log.fetal_kicks ?? 0), 0),
     currentSessionIds: currentSessions.slice(0, 20).map((s) => s.id),
@@ -97,31 +113,53 @@ export function dashboard(store: Store, profile: Profile, now: Date, device = ''
   const conversations = store.conversations
     .list(scope, 24)
     .reverse()
-    .map((c) =>
-      sourceMatches(store, profile.id, c.id, context, true)
-        ? {
+    .map((c) => {
+      const matching = sourceMatches(store, profile.id, c.id, context, true);
+      const checkIn = c.id.startsWith('checkin-');
+      if (matching) {
+        const review = reviewOf(store.profiles.connection(), profile.id, c.id);
+        const lookup = lookupEvidence(store, profile.id, c.id);
+        if (
+          checkIn ||
+          lookup ||
+          (review && !['original', 'answered'].includes(review.stage)) ||
+          calendarAnswerCurrent(context, c.transcript, c.reply_text, c.safety_level)
+        )
+          return {
             ...c,
-            review: reviewOf(store.profiles.connection(), profile.id, c.id),
+            earlierRevision: null,
+            review,
             assistance: assistanceFor(store.profiles.connection(), profile.id, c.id),
-            lookup: lookupEvidence(store, profile.id, c.id),
-          }
-        : {
-            ...c,
-            ...((c.cited_memory_ids_json.length || c.cited_record_ids_json.length) &&
-            c.safety_level !== 'urgent'
-              ? {
-                  reply_text: 'The source belongs to another timeline. Open History to review it.',
-                  audio_available: 0,
-                }
-              : {}),
-            review: null,
-            assistance: null,
-            cited_record_ids_json: [],
-            lookup: null,
-            suggested_activities_json: [],
-            cited_memory_ids_json: [],
-          },
-    );
+            lookup,
+          };
+      }
+      const reason = matching
+        ? 'Your estimate has changed.'
+        : 'This reply used earlier tracking settings.';
+      const previous = reason + ' Open History to review it.';
+      return {
+        ...c,
+        earlierRevision:
+          c.safety_level !== 'urgent' && !checkIn
+            ? (findSource(store.profiles.connection(), profile.id, c.id)?.revision ?? null)
+            : null,
+        audio_available: 0,
+        reply_text:
+          c.safety_level === 'urgent'
+            ? c.reply_text
+            : c.safety_level === 'caution'
+              ? checkIn
+                ? cautionAdvice
+                : cautionAdvice + ' ' + previous
+              : previous,
+        review: null,
+        assistance: null,
+        cited_record_ids_json: [],
+        lookup: null,
+        suggested_activities_json: [],
+        cited_memory_ids_json: [],
+      };
+    });
   const sourceDates: Record<string, string> = {};
   for (const message of conversations)
     for (const id of message.cited_memory_ids_json) {

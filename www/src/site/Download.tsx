@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
@@ -8,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { Downloads } from '../../../src/server/downloads';
 import { version } from '../../package.json';
+import { AvailabilityLabel, useAvailability } from './Availability';
 
 function validated(data: Downloads): Downloads {
   const { android, testFlight } = data;
@@ -32,24 +34,37 @@ function validated(data: Downloads): Downloads {
   };
 }
 export function DownloadPage() {
-  const [release, ready] = useState<Downloads>();
+  const [release, ready] = useState<Downloads | null>();
+  const [attempt, retry] = useState(0);
+  const availability = useAvailability();
   useEffect(() => {
     const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      ready(null);
+    }, 8000);
     fetch('/download/manifest.json', {
       credentials: 'omit',
       cache: 'no-store',
+      redirect: 'error',
       signal: controller.signal,
     })
       .then(async (r) => {
         if (!r.ok) throw new Error();
         return validated(await r.json());
       })
-      .then(ready)
+      .then((manifest) => {
+        if (!controller.signal.aborted) ready(manifest);
+      })
       .catch(() => {
-        if (!controller.signal.aborted) ready({ android: null, testFlight: null });
-      });
-    return () => controller.abort();
-  }, []);
+        if (!controller.signal.aborted) ready(null);
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [attempt]);
   const droid = release?.android;
   const apple = release?.testFlight;
   return (
@@ -60,16 +75,41 @@ export function DownloadPage() {
           HerSpace on <i>your phone.</i>
         </h1>
         <p>
-          {__HERSPACE_DEV__
-            ? 'The web preview is open. Use fictional details while personal enrollment is closed.'
-            : 'Personal enrollment is closed. Verified installation options appear here when available.'}
+          {release === null ? (
+            <span role="status">Couldn’t check downloads.</span>
+          ) : !release ? (
+            <span role="status">
+              <LoadingText>Checking available builds</LoadingText>
+            </span>
+          ) : __HERSPACE_DEV__ ? (
+            'The web preview is open. Use fictional details while personal enrollment is closed.'
+          ) : (
+            <>
+              <AvailabilityLabel />
+              {availability !== undefined &&
+                '. Verified installation options appear here when available.'}
+            </>
+          )}
         </p>
+        {release === null && (
+          <button
+            className="secondary"
+            onClick={() => {
+              ready(undefined);
+              retry((value) => value + 1);
+            }}
+          >
+            Try again
+          </button>
+        )}
       </header>
       <div className="platforms" aria-live="polite">
         <section>
           <MonitorSmartphone />
           <h2>Web companion</h2>
-          <small>Preview · v{version}</small>
+          <small>
+            {__HERSPACE_DEV__ ? 'Preview' : 'Web'} · v{version}
+          </small>
           <p>
             Use a recent browser on your phone or computer. Reload for updates. A home screen
             shortcut still opens the website.
@@ -100,17 +140,18 @@ export function DownloadPage() {
               </a>
             </>
           ) : (
-            <p>
-              {release
-                ? 'No verified Android download is available. Return here for a signed package and its checksum.'
-                : 'Checking available builds…'}
-            </p>
+            release && (
+              <p>
+                No verified Android download is available. Return here for a signed package and its
+                checksum.
+              </p>
+            )
           )}
         </section>
         <section>
           <TabletSmartphone />
-          <h2>iPhone</h2>
-          <small>iOS 16 or later</small>
+          <h2>iPhone and iPad</h2>
+          <small>iOS or iPadOS 16 or later</small>
           {apple ? (
             <>
               <strong>
@@ -122,11 +163,7 @@ export function DownloadPage() {
               </a>
             </>
           ) : (
-            <p>
-              {release
-                ? 'The iPhone beta is closed. An invitation will appear here after installation is verified through TestFlight.'
-                : 'Checking available builds…'}
-            </p>
+            release && <p>No verified iPhone or iPad invitation is available.</p>
           )}
         </section>
       </div>

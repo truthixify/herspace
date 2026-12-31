@@ -2,6 +2,8 @@
 
 HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. Ask what helped the last time you had cramps, try a timed activity, and record how you feel afterward. When a visit is coming up, turn your recent history and lab reports into a one-page brief for your clinician.
 
+**Product requirements.** The [personal service contract](docs/production.md) and [everyday journeys](docs/journeys.md) define the intended release on iPhone, iPadOS, Android and web. The current interface is the design baseline. The personal service and all integrations still need independent live verification.
+
 **Local preview** runs with fictional profiles and simulated connectors. Account setup and recovery can be exercised with isolated fictional identities. Real sign-in, live provisioning and deployment remain unavailable. Use sample information only in the preview.
 
 | Today                                                                       | Voice and memory                                                                              | Pregnancy                                                                          | Box records                                                                              |
@@ -14,25 +16,27 @@ HerSpace is a phone companion for cycle tracking, pregnancy, and everyday care. 
 
 `make build-development` writes the loopback-only targets under `dist/development`. Development identities and simulated provider traffic belong to those targets only. Never deploy development outputs or reuse their data files for a personal account.
 
-The [managed identity service](docs/managed.md) runs separately from the private runtime. It supports WorkOS sign-in and single-use verification on configured HTTPS origins. It requires a WorkOS application, a private registry and verified return domains for the installed apps. Live enrollment has not been qualified.
+The [managed identity service](docs/managed.md) runs separately from the private runtime. The single **Sign in** button opens HerSpace’s hosted WorkOS AuthKit page. iPhone and iPad use a system authentication session, and the service verifies the one-time return. It requires a WorkOS application, a private registry and verified return domains for the installed apps. Live enrollment has not been qualified.
 
-[Managed provisioning](docs/managed.md#owner-provisioning) reserves one environment per verified subject and reconciles interrupted allocations. `make owner-image` builds a local Linux image. Only the separate provisioning worker can create a Sprite. The image and Fly integration require release qualification before enrollment.
+[Managed provisioning](docs/managed.md#owner-provisioning) reserves one environment per verified subject and reconciles interrupted allocations. `make owner-image` builds a local Linux image. Only the separate provisioning worker can create a Sprite. The [private support runbook](docs/managed.md#usage-and-incident-response) covers metering, funding holds and recovery. The image and Fly integration require release qualification before enrollment.
 
 A configured [private router](docs/managed.md#private-routing) checks account and device authorization before accessing the assigned service. Personal records and export creation remain on that service. Qualification requires separate, live accounts.
 
 [Device access](docs/managed.md#device-sessions) uses a protected browser cookie or an installed app credential. A session must still have a matching active WorkOS identity. Devices can be reviewed and disconnected in Account & privacy.
 
-[Personal entry](docs/managed.md#personal-entry) checks the current offer, reservation, paired session and private destination before setup. An unconfigured release build keeps enrollment closed and urgent help accessible.
+[Personal entry](docs/managed.md#personal-entry) checks the current offer, reservation, paired session and private destination before setup. An unconfigured release build keeps enrollment closed. Inside the app, **Help** is in the tab bar. Urgent symptoms still trigger local warnings automatically.
 
 [Service status](docs/managed.md#service-status) in Sharing choices and Inspect Sprite separates live mode, optional permission and delivery evidence. A missing receipt remains visible even when the local observation is saved.
 
-[Sensitive actions](docs/managed.md#sensitive-actions) require fresh verification and a final review. Keep your removal reference. You can check it after signing out without reopening your account.
+[Sensitive actions](docs/managed.md#sensitive-actions) require fresh verification and a final review. Keep your removal reference. You can check it after signing out without reopening your account. [Removal status](docs/managed.md#removal-register) distinguishes clearing records, cleaning up memory, retiring the service and checking recovery copies. Operators can [recover a protected health database](docs/managed.md#private-recovery-copies) while preserving later exclusions.
 
-[Account recovery](docs/managed.md#recovering-access) works from a clean device. **Reconnect my account** looks up the existing space. It cannot reserve a new one. Review your devices and remove a lost phone. Unsent entries stay on the original device.
+To [export a history](docs/access.md#export-and-removal), choose **Export my history** in account controls. On the requesting device, reopen this screen to recover a pending download. The text timeline and JSON link current entries to earlier revisions. [Android Files](docs/mobile.md#saving-a-private-copy-on-android) and [Apple Files](docs/mobile.md#saving-a-private-copy-on-apple-devices) handle the installed apps’ private downloads.
+
+[Account recovery](docs/managed.md#recovering-access) works from a clean device. Choose **Sign in** with the original account. HerSpace looks up the existing space before offering any setup. Recovery cannot reserve another space. Review your devices and remove a lost phone. Unsent entries stay on the original device.
 
 The provisioning worker registers [scheduled preparation](docs/managed.md#scheduled-preparation) on the assigned Sprite. A private reminder can be prepared while clients are closed. Device delivery requires separate verification.
 
-[Reviewed partner assignments](docs/managed.md#reviewed-connection-assignments) are checked against the organization and the owner’s own Sprite. All optional sharing starts off. A changed recipient requires fresh approval.
+[Reviewed partner assignments](docs/managed.md#reviewed-connection-assignments) are checked against the organization and the owner’s own Sprite. All optional sharing starts off. A changed recipient requires fresh approval. In **Account & privacy → Sharing choices**, open a service and choose **Past approvals and copies** to check its original retention and removal instructions.
 
 [Optional WorkOS activity audit](docs/managed.md#optional-activity-audit) is independent of account access. Only a matching authenticated log-stream event confirms delivery.
 
@@ -40,15 +44,15 @@ During setup, skip dates and leave the seven sharing choices undecided or declin
 
 [Urgent guidance](docs/clinical-safety.md) runs on a loaded device and the personal service. The English rules still require qualified review before personal use.
 
-[Urgent guidance](docs/clinical-safety.md) runs on a loaded device and the personal service. The English rules still require qualified review before personal use.
-
 Local owner builds and the full test suite use Poppler’s `pdftoppm` for visit previews. Install `poppler` with Homebrew or `poppler-utils` on Debian or Ubuntu. The owner image includes it and the [Inter 4.1 print font](https://github.com/rsms/inter/releases/tag/v4.1) under the [SIL Open Font License](fonts/Inter-LICENSE.txt).
 
-In a personal account, open **Review message** in Friend or History to check the saved wording. Editing a voice transcript retires its old reply. **Ask again** uses the saved text with current sharing choices. The original audio is never resent. Open a dated source to check the underlying observation or report. Mark an unsupported answer to hide it. Urgent guidance stays visible.
+In a personal account, open **Review message** in Homegirl or History to check the saved wording. Editing a voice transcript retires its old reply. **Ask again** uses the saved text with current sharing choices. The original audio is never resent. Open a dated source to check the underlying observation or report. Mark an unsupported answer to hide it. Urgent guidance stays visible.
 
-The reminder bell shows how far this device’s [local schedule](docs/mobile.md#phone-reminders-and-taps) reaches and how many requests still need a slot. An accepted request does not guarantee an alert will appear. Reopen the app after travel or a change on another device to reconcile the schedule.
+The bell on **Today** opens **Phone reminders and haptics**. It shows how far this device’s [local schedule](docs/mobile.md#phone-reminders-and-taps) reaches and how many requests still need a slot. An accepted request does not guarantee an alert will appear. Reopen the app after travel or a change on another device to reconcile the schedule.
 
 In a paired account, **Today → Inbox** shows current updates even if you decline system notifications. Review a source, snooze a reminder or dismiss an update. Change categories in **Update preferences**. A notification opens a review only after the device and the current occurrence have been checked. An entry that needs help syncing stays on the phone that saved it.
+
+Once a check-in has synced, choose **Use this check-in in a visit brief**. Review the selected entry, add any questions and choose **Preview one-page brief**. You can change your choices before you **Keep privately in Vault**. The saved copy stays private unless you separately choose a Box account and folder, review both files and confirm delivery.
 
 Installed check-ins and movements use a [protected queue](docs/mobile.md#app-lock-and-private-entries). Disconnected entry requires an approved window and device verification. The default requires a connection. A receipt must match the captured entry before its pending copy is removed.
 
@@ -56,9 +60,13 @@ A history correction uses a stable [operation key and version](docs/spec.md#52-a
 
 ## Run the installed apps
 
-The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Open the bell for device reminders and optional taps. In Friend, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.
+The [mobile build guide](docs/mobile.md) covers HerSpace for iPhone and iPad under `ios/` and Android under `android/`. Both apps bundle the companion, open directly to first use, and restore a paired device on launch. Local debug builds use the fictional service started by `make mobile-preview`. Use a dedicated simulator or emulator and synthetic data. Use **Account & privacy → App lock** for device verification. During a connection loss the paired app can protect check-ins and movement entries locally. Open the pending count to check times and retry. Reconnect to open history after a restart. Tap the bell beside your greeting on **Today** for local alerts and optional taps. In Homegirl, **Test microphone** records an unsent clip for local review. Public distribution and personal enrollment remain closed.
 
 ## Try the website and web companion
+
+The managed website reads public availability and support terms from `/availability.json`. It never requests a personal session. Choose **Sign in** or **Open web app** to open `/app`. The four tabs support direct links such as `/app#vault`. The [managed entry guide](docs/access.md#opening-the-companion) explains returning from hosted sign-in and protecting other open tabs. The download page withholds unverified and rehearsal packages.
+
+### Local development
 
 Use Node.js 24 or later, npm, and Make.
 
@@ -77,7 +85,7 @@ Select **Open web app** to visit `/app`. Choose **Start privately** for the loca
 **Explore a sample** provides prepared interactions with Amara and Nadia. The sample can be reset or closed. It never accepts your own text, files or recordings. To run the separate editable developer example described below, use `HERSPACE_SURFACE=development make dev` and choose **Explore a sample**. Its database is `./data/herspace.db`.
 
 - **Today** opens on Amara’s second cycle day in a fresh preview. Choose **Quick check-in** to record symptoms or tap the ring to log a period. The bell opts into generic browser reminders while the app is open.
-- **Friend** accepts a typed message or a recording. Try “What helped my cramps last time?” or **Try sample voice**. Stop a test recording to listen locally, discard it or choose **Send recording**. The editable example uses a fixed transcript and a silent WAV. It cannot interpret your recording. The paired local preview offers text and check-ins only. Live speech requires Deepgram, microphone permission, and HTTPS or localhost.
+- **Homegirl** accepts a typed message or a recording. Try “What helped my cramps last time?” or **Try sample voice**. Stop a test recording to listen locally, discard it or choose **Send recording**. The editable example uses a fixed transcript and a silent WAV. It cannot interpret your recording. The paired local preview offers text and check-ins only. Live speech requires Deepgram, microphone permission, and HTTPS or localhost.
 - **Care** ranks activities using your phase or trimester, symptoms, and previous feedback. Start a timer, return to it from Care, then enter your pain score and whether it helped.
 - **Vault** lets you switch modes, set a due date or last period, count movements, open extracted report text, and generate a visit brief. Choose Nadia from the profile menu for a week 18 pregnancy example. Desktop also has profile shortcuts and **Simulate Check-In**.
 
@@ -89,21 +97,23 @@ The intended deployment gives each person a dedicated, persistent Fly.io Sprite.
 
 Live mode sends selected data to external providers. [Sprites Connectors](https://docs.fly.io/flyctl/cmd/fly_sprites_connectors) hold provider credentials outside the Sprite. HerSpace calls the gateway with non-secret connection IDs. Review each provider’s permissions and data handling before using personal information.
 
-| Provider         | Data and purpose                                                                                                                |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Box              | Medical documents in `/HerSpace/Records/` and paired PDF and Markdown briefs in `/HerSpace/VisitBriefs/`                        |
-| Deepgram         | Recorded messages under 10 MiB for transcription and reply text for speech                                                      |
-| Pinecone         | Profile-scoped memory of symptoms, activity outcomes, conversation summaries, and record highlights                             |
-| Language model   | The message, relevant history, and allowed activities for a structured response choice. HerSpace assembles the wording locally. |
-| WorkOS, optional | Owner session validation and audit events without clinical text                                                                 |
+| Provider       | Data and purpose                                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Box            | Medical documents in `/HerSpace/Records/` and paired PDF and Markdown briefs in `/HerSpace/VisitBriefs/`                        |
+| Deepgram       | Recorded messages under 10 MiB for transcription and reply text for speech                                                      |
+| Pinecone       | Profile-scoped memory of symptoms, activity outcomes, conversation summaries, and record highlights                             |
+| Language model | The message, relevant history, and allowed activities for a structured response choice. HerSpace assembles the wording locally. |
+| WorkOS         | Required AuthKit sign-in and recovery, plus consented Audit Logs without clinical content                                       |
 
-Paired accounts start with optional sharing off. Tracking, built-in replies and local visit briefs work without providers. The [sharing controls](docs/access.md#optional-sharing) separate Box storage, transcription and playback, pattern recall, model replies, use of reviewed results and activity auditing. The two editable development profiles use simulated grants for demonstrations.
+Paired accounts start with optional sharing off. After authentication, tracking, built-in replies and local visit briefs must work without optional external content transfers. The [sharing controls](docs/access.md#optional-sharing) separate Box storage, transcription and playback, pattern recall, model replies, use of reviewed results and activity auditing. The two editable development profiles use simulated grants for demonstrations.
 
 Open **Inspect Sprite** in the paired account’s advanced connection details or the developer toolbar. It reports runtime identity, SQLite size and row counts, the environment variable name check, and the latest 40 redacted connector traces. The check cannot certify disk contents, past environments, or credentials under unexpected names. In the developer example, **Verify Box Delete Protection** targets the fixed non-file ID `0`. A simulated 403 stays labeled `preview_mock`. Only a live connector response can verify a live refusal.
 
 ![Inspect Sprite with the runtime identity collapsed and the simulated Box refusal labeled](docs/images/inspect.png)
 
 ## Health and record limits
+
+Choose **Quick check-in** to record bleeding or spotting separately from a period. A past pregnancy and a current pregnancy have different check-in choices. Reporting a current or possible pregnancy for today pauses estimates and period reminders without changing the timeline. Review these choices in **Vault → Your preferences**. Starting, pausing or ending pregnancy tracking keeps earlier periods in History.
 
 HerSpace supports tracking, everyday comfort, and visit preparation. It does not diagnose conditions or prescribe medication. Automated checks can miss warning signs. **Do not wait for an app response before seeking urgent help.** Urgent reports replace routine suggestions with guidance to contact emergency services or the maternity team. A loaded companion checks selected warning signs immediately and typed text on submission, even if the save fails. Use **Get urgent help** at any time. While the alert is open, routine activities and reminders pause. Acknowledging a warning does not resolve symptoms. The [rule register](docs/clinical-safety.md) records which checks still need clinical review.
 
@@ -115,17 +125,21 @@ In **Vault → Appointments & checklists**, name a visit, choose a date and time
 
 To share a kept brief with your private Box folder, open it and select **Save to Box**. Review the account, destination and both files before confirming. If delivery stops, reopen the same brief and check **Delivery details**. A retry compares the existing versions before sending any missing file. If a report changes, prepare a new brief. Removing your copy in HerSpace leaves the originals in Box.
 
-In **Friend**, enable voice in sharing choices, then tap the microphone or hold it while speaking. **Start hands-free** keeps the controls available between turns. Pause to review and resume with the microphone off. Listen, trim, record again or discard. Only **Send recording** shares the selected audio with Deepgram. Ending the session or leaving the app discards unsent audio. Spoken replies have their own mute control.
+In **Homegirl**, enable voice in sharing choices, then tap the microphone or hold it while speaking. **Start hands-free** keeps the controls available between turns. Pause to review and resume with the microphone off. Listen, trim, record again or discard. Only **Send recording** shares the selected audio with Deepgram. Ending the session or leaving the app discards unsent audio. Spoken replies have their own mute control.
 
-Choose **Enable spoken replies** in Friend on the device you want to hear. Check your system audio output first. The mute control stops playback and turns off future speech across the account. A silent or failed playback leaves the written reply available. If the recording could not be assessed, type a message or use **Quick check-in** or **Get urgent help**. Live recognition and speaker and headset playback still need device verification.
+Choose **Enable spoken replies** in Homegirl on the device you want to hear. Check your system audio output first. The mute control stops playback and turns off future speech across the account. A silent or failed playback leaves the written reply available. If the recording could not be assessed, type a message or use **Quick check-in** or the **Help** tab. Live recognition and speaker and headset playback still need device verification.
 
 In **Account & privacy → Sharing choices → Recall past patterns**, open **Check latest job** to see the saved revision, Pinecone acknowledgment and the separate check of the remote copy. A pending or unavailable memory update leaves your saved entry in History. Enabling memory starts with newly permitted entries. It does not import earlier history. See [memory setup and reconciliation](docs/managed.md#personal-memory).
 
-In **Account & privacy → Sharing choices → Assist with replies**, review the recipient, model and terms first. OpenRouter also names the approved downstream provider. Friend labels applied choices with the recipient and model. A built-in reply explains when assistance is off, unavailable or could not be verified. HerSpace uses the saved calendar, activity choices and reviewed results to supply the facts in a reply. See [model route checks](docs/managed.md#model-assistance).
+In **Account & privacy → Sharing choices → Assist with replies**, review the recipient, model and terms first. OpenRouter also names the approved downstream provider. Homegirl labels applied choices with the recipient and model. A built-in reply explains when assistance is off, unavailable or could not be verified. HerSpace uses the saved calendar, activity choices and reviewed results to supply the facts in a reply. See [model route checks](docs/managed.md#model-assistance).
 
-Ask **Friend** about a past check-in or how you rated an activity. Tap a dated answer to open the entry in **History**. Friend labels a personal memory match and shows when it checked local history because memory was off or unavailable. A missing or uncertain match offers a check-in and access to History. A correction or removal retires the linked answer. Cleanup of a shared copy has its own receipt.
+Ask **Homegirl** about a past check-in or how you rated an activity. Tap a dated answer to open the entry in **History**. Homegirl labels a personal memory match and shows when it checked local history because memory was off or unavailable. A missing or uncertain match offers a check-in and access to History. A correction or removal retires the linked answer. Cleanup of a shared copy has its own receipt.
 
 Open a report in **Vault** to compare each value with its original page and line. Correct, include or exclude each field. A printed flag and a comparison with the printed range are labeled separately. Check **Optional sharing** and confirm the included values and recipients if you want to use this review for memory or model assistance. Leaving both off keeps this review local.
+
+If a check-in changes your pregnancy screening while your phone is waiting to sync, Homegirl pauses new replies and voice input. You can still type, read past messages and get urgent help. After sync, choose **Send message** or **Ask again** when you’re ready. Your draft stays in the open app and is never sent automatically.
+
+While a check-in is pending, you can still edit earlier entries, record how care felt and prepare a visit. If your device detects an urgent concern, the warning also applies when you save. Your pending pregnancy answer stays out of those records and visit files.
 
 Open **History** on Today for a calendar or list. Filter by entry type or tracking timeline. Choose a reported entry to inspect its original date and time zone, correct a value or remove it. Review the effect before saving. A changed entry on another device opens a comparison. Check-ins accept earlier dates. Vault also offers undated pregnancy tracking, optional reminders, a pause without a reason and a choice of whether to record an outcome, opt into support or return to cycle estimates.
 
@@ -133,7 +147,7 @@ The [history and report API](docs/spec.md#52-account-history-and-data-controls) 
 
 The [export and removal API](docs/access.md#export-and-removal) lets a paired owner download a one-time JSON or text copy, remove memory copies separately, or close the account. Keep the receipt ID to check remaining work after sign-out. The local rehearsal uses fictional providers and cannot verify external erasure or backup expiry.
 
-A check-in, movement, period, care action or reminder response carries a stable [event ID and capture time](docs/spec.md#53-repeat-safe-writes-and-schedule-reconciliation). Retrying the same request after a lost response recovers its original receipt. Local saves survive a failed optional memory transfer.
+A check-in, movement, period, care action or reminder response carries a stable [event ID and capture time](docs/spec.md#53-repeat-safe-writes-and-schedule-reconciliation). Retrying the same request after a lost response recovers its original receipt. Local saves survive a failed optional memory transfer. If you see **Save not confirmed** on your phone, open the pending entry to review it. Choose **Sync now** to check the original save before entering it again.
 
 A new check-in starts blank. You can record zero, leave a question unanswered or use **Prefer not to say** for specific questions. The ring opens optional date entry. **History** shows each check-in separately with its capture time, even if you add several on the same day. If a receipt is missing, keep the same details and retry to recover the original entry.
 
@@ -141,7 +155,7 @@ Open **History → Calendar** to see recorded days, estimates and planned remind
 
 Open **History → Patterns** for a local review of symptom selections and care feedback. Filter by dates or the days of a recorded period. Open the entries behind a count, including exceptions and skipped ratings. Pin a summary to the top of the timeline or dismiss it without deleting any entries. The review works with optional sharing off.
 
-From **Today**, open an activity to see why it appeared, the steps and a quieter alternative. **Care** keeps one unfinished session. Pause it, extend it where available or take it over on a paired device. Finish early to leave optional feedback, or cancel to keep an unfinished entry in History. A skipped pain score stays blank. A report that something didn’t help lowers its priority.
+From **Today**, open an activity to see why it appeared, the steps and a quieter alternative. **Care** keeps one unfinished session. Pause it, extend it where available or take it over on a paired device. Finish early to leave optional feedback, or cancel to keep an unfinished entry in History. A skipped pain score stays blank. A report that something didn’t help lowers its priority. If an unsynced check-in pauses cycle estimates, you can still use eligible activities. New sessions leave out the estimated cycle phase.
 
 Pregnancy tracking works without dates. In Vault, pause updates, adjust dates, turn on reminders separately or stop without giving a reason. A movement awaiting review on a phone stays in its original timeline. Compare it with History before deciding to keep it there or discard the phone copy. Personal weekly material is unavailable until [clinical review](docs/clinical-safety.md#weekly-material).
 
@@ -165,27 +179,29 @@ A web check-in remains in memory when you close the sheet. Resume and retry it b
 
 The browser checks use Playwright Core and axe-core. Automated checks cover common accessibility issues. Manual assistive technology testing remains important. [Newsreader](https://fontsource.org/fonts/newsreader) and [Inter](https://fontsource.org/fonts/inter) are bundled locally with their licenses.
 
+When running simulators on the same machine, use `make ci TEST=--maxWorkers=3 RELEASE_WORKERS=3` to limit concurrent Vitest workers and release test files. This runs every suite with its original time limits.
+
 ## Access and deployment boundaries
 
 Run `make test TEST=test/access.test.ts` to exercise the [local account and sample service](docs/access.md) with two fictional owners. The default companion opens on the local account and sample choices. The access service uses a separate database and a fresh private destination per test owner. Keep local examples fictional.
 
-Start with a private Sprite, Node.js 24+, a writable durable data directory, and an isolated provider account or namespace per person. Set the main service’s URL authentication to private and restrict access to the intended owner. [Fly’s service guide](https://docs.fly.io/sprites/concepts/services) covers registration and URL access. The local process binds to loopback. It refuses live or personal startup without a separate service enforcing the verified owner and device. A deployment adapter and identity configuration must be reviewed and tested before registration. The protected service rejects seeded demo databases.
+Start with a private Sprite, Node.js 24+, a writable durable data directory, and an isolated provider account or namespace per person. Set the main service’s URL authentication to private and restrict access to the intended owner. [Fly’s service guide](https://docs.fly.io/sprites/concepts/services) covers registration and URL access. The local process binds to loopback. The current entry point refuses live and personal startup. Environment settings alone cannot enable enrollment. A deployment adapter and identity configuration must be reviewed and tested before registration. The protected service rejects seeded demo databases.
 
-Run `make setup && make ci` in the project directory. Configure these settings in the service environment before registration. Provider credentials belong in the organization’s connector configuration.
+Run `make setup && make ci` in the project directory. The table lists intended deployment settings for a future authorized runtime. Provider credentials belong in the organization’s connector configuration.
 
 | Setting                                                                                                  | Value                                                                                           |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `HERSPACE_CONNECTOR_MODE`, `HERSPACE_DEMO_MODE`                                                          | `live` and `false`                                                                              |
 | `HERSPACE_DB_PATH`                                                                                       | `/data/herspace.db`                                                                             |
-| `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` | Optional IDs, individually authorized for this Sprite                                           |
+| `HERSPACE_BOX_CONN_ID`, `HERSPACE_DEEPGRAM_CONN_ID`, `HERSPACE_PINECONE_CONN_ID`, `HERSPACE_LLM_CONN_ID` | Required integration configuration, individually scoped and subject to user grants              |
 | `HERSPACE_LLM_PROVIDER`, `HERSPACE_LLM_MODEL`                                                            | `openrouter`, `openai`, `anthropic`, or `google-gemini`, and a model supported by that provider |
 | `HERSPACE_PINECONE_INDEX`, `HERSPACE_PINECONE_INDEX_KIND`                                                | Defaults to `herspace-memory` and `documents` with integrated embeddings on the `text` field    |
 | `HERSPACE_GATEWAY_BASE_URL`                                                                              | Defaults to `http://sprite.internal/v1/gateway` for Sprites 2                                   |
 
 For Pinecone, see [document upsert](https://docs.pinecone.io/reference/api/2026-10/data-plane/upsert_documents) and [semantic search](https://docs.pinecone.io/reference/api/2026-10/data-plane/search_documents). With a compatible vector index, set the kind to `vectors` to use [Pinecone inference](https://docs.pinecone.io/reference/api/2025-10/inference/generate-embeddings) through the gateway.
 
-Optional WorkOS audits require a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID`, and `HERSPACE_WORKOS_ORG_ID`. WorkOS can support [identity verification](https://workos.com/docs/reference/authkit/session-tokens/access-token) and [audit events](https://workos.com/docs/reference/audit-logs/event/create). Configuring WorkOS alone does not bind a device. Public health returns only liveness and provider mode.
+The required WorkOS audit integration uses a custom API connector targeting the WorkOS API, `HERSPACE_WORKOS_CONN_ID`, and `HERSPACE_WORKOS_ORG_ID`. The release requires WorkOS for [identity verification](https://workos.com/docs/reference/authkit/session-tokens/access-token) and [audit events](https://workos.com/docs/reference/audit-logs/event/create). Configuring WorkOS alone does not bind a device. Public health returns only liveness and provider mode.
 
-The [deployment target](docs/spec.md#31-sprite-runtime) is a private service listening on the Sprite’s assigned port. Check `GET /api/health` and inspect the live service. The current `make sprite-check` target reads health only using `HERSPACE_SPRITE_URL`. Verify storage across sleep and wake, scheduled check-ins, actual gateway policies, and provider round trips separately before relying on live behavior. The in-process scheduler runs while the service is awake.
+The [deployment target](docs/spec.md#31-sprite-runtime) is a private service listening on the Sprite’s assigned port. Check `GET /api/health` and inspect the live service. The [private service verifier](docs/managed.md#private-service-verification) separates read-only observation with `make sprite-check` from explicitly authorized storage checks. A health response alone is insufficient. Verify storage across sleep and wake, scheduled check-ins, actual gateway policies, and provider round trips separately before relying on live behavior. The in-process scheduler runs while the service is awake.
 
 See the [implementation specification and API contract](docs/spec.md#5-http-api-contract) for request bodies, return fields, and safety rules.

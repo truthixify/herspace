@@ -1,122 +1,177 @@
+import { LoadingText } from './LoadingText';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import {
+  CalendarDays,
+  CheckSquare,
+  ChevronDown,
+  ClipboardList,
+  MessageCirclePlus,
+  Trash2,
+} from 'lucide-react';
 import { addDays } from '../../../src/domain/dates';
 import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
-import { plan, referenceId, type Appointment, type Plan } from '../../../src/domain/visits';
+import { safetyFloor } from '../../../src/domain/check-in';
+import { confirmsMinimum } from '../logReceipt';
+import {
+  dateRange,
+  plan,
+  referenceId,
+  type Appointment,
+  type Plan,
+} from '../../../src/domain/visits';
 import type { saveAppointment } from '../../../src/server/appointments';
 import type { Selection } from '../../../src/vault/appointment-brief';
-import { ApiFailure, errorMessage, useApi, type Safety, type State } from '../api';
+import { ApiFailure, errorMessage, shortDate, useApi, type Safety, type State } from '../api';
 import { useWrite } from '../hooks/useWrite';
 import type { Brief } from './RecordViewer';
-import { VisitSources, type List } from './VisitSources';
+import { VisitSources, type BriefEntry, type List } from './VisitSources';
 import { VisitBriefPreview, type PendingPreview } from './VisitBriefPreview';
 
 function VisitDetails({
   fields,
   update,
   enabled,
+  saved,
 }: {
   fields: Plan;
   update: (change: Partial<Plan>) => void;
   enabled: boolean;
+  saved: boolean;
 }) {
   const { reminder, checklist } = fields;
+  const [editing, showSchedule] = useState(!saved);
   const change = (index: number, patch: Partial<Plan['checklist'][number]>) =>
     update({ checklist: checklist.map((item, i) => (i === index ? { ...item, ...patch } : item)) });
   const zones =
     typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
   return (
     <>
-      <section className="flow">
-        <label>
-          Visit name
-          <input
-            required
-            maxLength={120}
-            value={fields.title}
-            onChange={(e) => update({ title: e.target.value })}
-          />
-        </label>
-        <div className="visit-dates">
+      {!editing && (
+        <button className="visit-summary" type="button" onClick={() => showSchedule(true)}>
+          <CalendarDays size={21} />
+          <span>
+            <strong>{fields.title}</strong>
+            <small>
+              {shortDate(fields.date, true)} {fields.time} · {fields.zone.replaceAll('_', ' ')}
+            </small>
+            {reminder && (
+              <small>
+                Reminder · {shortDate(reminder.date, true)} at {reminder.time}
+              </small>
+            )}
+          </span>
+          <span className="visit-edit">Edit</span>
+        </button>
+      )}
+      {editing && (
+        <section className="flow">
           <label>
-            Visit date
+            Visit name
             <input
-              type="date"
               required
-              value={fields.date}
-              onChange={(e) => update({ date: e.target.value })}
+              maxLength={120}
+              value={fields.title}
+              onChange={(e) => update({ title: e.target.value })}
             />
           </label>
-          <label>
-            Time (optional)
+          <div className="visit-dates">
+            <label>
+              Visit date
+              <input
+                type="date"
+                required
+                value={fields.date}
+                onChange={(e) => {
+                  const date = e.target.value;
+                  update({
+                    date,
+                    ...(date && reminder && !reminder.date
+                      ? { reminder: { ...reminder, date: addDays(date, -1) } }
+                      : {}),
+                  });
+                }}
+              />
+            </label>
+            <label>
+              Time (optional)
+              <input
+                type="time"
+                value={fields.time ?? ''}
+                onChange={(e) => update({ time: e.target.value || null })}
+              />
+            </label>
+          </div>
+          <details className="visit-zone">
+            <summary>Time zone · {fields.zone.replaceAll('_', ' ') || 'Choose'}</summary>
+            <label>
+              Visit time zone
+              <input
+                list="visit-zones"
+                required
+                value={fields.zone}
+                onChange={(e) => update({ zone: e.target.value })}
+              />
+            </label>
+            <datalist id="visit-zones">
+              {['UTC', ...zones].map((zone) => (
+                <option key={zone} value={zone} />
+              ))}
+            </datalist>
+          </details>
+          <label className="visit-choice recent-check">
             <input
-              type="time"
-              value={fields.time ?? ''}
-              onChange={(e) => update({ time: e.target.value || null })}
+              type="checkbox"
+              checked={!!reminder}
+              onChange={(e) =>
+                update({
+                  reminder: e.target.checked
+                    ? { date: fields.date ? addDays(fields.date, -1) : '', time: '09:00' }
+                    : null,
+                })
+              }
             />
+            Remind me to prepare
           </label>
-        </div>
-        <label>
-          Visit time zone
-          <input
-            list="visit-zones"
-            required
-            value={fields.zone}
-            onChange={(e) => update({ zone: e.target.value })}
-          />
-        </label>
-        <datalist id="visit-zones">
-          {['UTC', ...zones].map((zone) => (
-            <option key={zone} value={zone} />
-          ))}
-        </datalist>
-        <label className="visit-choice recent-check">
-          <input
-            type="checkbox"
-            checked={!!reminder}
-            onChange={(e) =>
-              update({
-                reminder: e.target.checked
-                  ? { date: fields.date ? addDays(fields.date, -1) : '', time: '09:00' }
-                  : null,
-              })
-            }
-          />
-          Remind me to prepare
-        </label>
-        {reminder && (
-          <>
-            <div className="visit-dates">
-              <label>
-                Reminder date
-                <input
-                  type="date"
-                  required
-                  value={reminder.date}
-                  onChange={(e) => update({ reminder: { ...reminder, date: e.target.value } })}
-                />
-              </label>
-              <label>
-                Remind at
-                <input
-                  type="time"
-                  required
-                  value={reminder.time}
-                  onChange={(e) => update({ reminder: { ...reminder, time: e.target.value } })}
-                />
-              </label>
-            </div>
-            <p className="muted">
-              {enabled
-                ? 'Uses the visit time zone and respects your quiet hours. If the clock changes, the first available time is used.'
-                : 'Your reminders are paused. This visit will stay in your checklist.'}
-            </p>
-          </>
+          {reminder && (
+            <>
+              <div className="visit-dates">
+                <label>
+                  Reminder date
+                  <input
+                    type="date"
+                    required
+                    value={reminder.date}
+                    onChange={(e) => update({ reminder: { ...reminder, date: e.target.value } })}
+                  />
+                </label>
+                <label>
+                  Remind at
+                  <input
+                    type="time"
+                    required
+                    value={reminder.time}
+                    onChange={(e) => update({ reminder: { ...reminder, time: e.target.value } })}
+                  />
+                </label>
+              </div>
+              <p className="muted">
+                {enabled
+                  ? 'Uses the visit time zone and quiet hours. Clock changes use the first available time.'
+                  : 'Reminders paused. The visit stays in your checklist.'}
+              </p>
+            </>
+          )}
+        </section>
+      )}
+      <section className="visit-extra" aria-label="Private checklist">
+        {!!checklist.length && (
+          <h3>
+            Private checklist{' '}
+            <small>
+              {checklist.filter((item) => item.done).length} of {checklist.length} done
+            </small>
+          </h3>
         )}
-      </section>
-      <section className="flow">
-        <h3>Private checklist</h3>
-        <p className="muted">These items stay out of the brief.</p>
         {checklist.map((item, i) => (
           <div className="visit-row" key={i}>
             <label className="recent-check">
@@ -127,12 +182,15 @@ function VisitDetails({
                 aria-label={'Complete item ' + (i + 1)}
               />
             </label>
-            <input
+            <textarea
+              rows={2}
               required
               aria-label={'Checklist item ' + (i + 1)}
+              placeholder="Something to bring"
+              autoFocus={!item.text}
               value={item.text}
               maxLength={500}
-              onChange={(e) => change(i, { text: e.target.value })}
+              onChange={(e) => change(i, { text: e.target.value.replace(/[\r\n]+/g, ' ') })}
             />
             <button
               type="button"
@@ -150,19 +208,12 @@ function VisitDetails({
             className="text-btn"
             onClick={() => update({ checklist: [...checklist, { text: '', done: false }] })}
           >
-            <Plus size={16} />
+            <CheckSquare size={18} />
             Add checklist item
           </button>
         )}
+        {!!checklist.length && <small>This list stays out of your brief.</small>}
       </section>
-      <label className="visit-choice recent-check">
-        <input
-          type="checkbox"
-          checked={fields.includeAppointment}
-          onChange={(e) => update({ includeAppointment: e.target.checked })}
-        />
-        Include visit name, date and time in the brief
-      </label>
     </>
   );
 }
@@ -173,10 +224,13 @@ export type VisitProps = {
   kept: (brief: Brief) => void;
 };
 type EditProps = VisitProps & {
+  preview?: PendingPreview;
+  show: (preview: PendingPreview) => void;
+  back: () => void;
   before?: Appointment;
+  entry?: BriefEntry;
   latest?: Appointment;
   standalone: boolean;
-  exit: () => void;
   saved: (a: Appointment) => void;
   lock: (v: boolean) => void;
   reload: () => void;
@@ -188,9 +242,12 @@ export function VisitEditor({
   warn,
   kept,
   before,
+  preview,
+  show,
+  back,
+  entry,
   latest,
   standalone,
-  exit,
   saved,
   lock,
   reload,
@@ -210,14 +267,31 @@ export function VisitEditor({
           checklist: [],
           reminder: null,
           includeAppointment: false,
-          range: { from: addDays(data.date, -59), to: data.date },
-          selected: [],
+          range: entry
+            ? { from: entry.date, to: entry.date }
+            : { from: addDays(data.date, -59), to: data.date },
+          selected: entry && 'ref' in entry ? [entry.ref] : [],
         },
   );
   const [list, accept] = useState<List>();
-  const [preview, show] = useState<PendingPreview>();
+  const [records, showRecords] = useState(standalone);
+  const hasContent = !!(
+    fields.questions.length ||
+    fields.includeAppointment ||
+    fields.selected.length
+  );
+  const recordsSection = useRef<HTMLDivElement>(null);
+  const [enteringRecords, enterRecords] = useState(false);
+  useLayoutEffect(() => {
+    if (enteringRecords && !data.safetyNotice) {
+      recordsSection.current?.focus({ preventScroll: true });
+      recordsSection.current?.scrollIntoView({ block: 'start' });
+      enterRecords(false);
+    }
+  }, [enteringRecords, data.safetyNotice]);
   const [error, report] = useState('');
-  const [busy, wait] = useState(false);
+  const [pending, wait] = useState<'save' | 'cancel' | 'preview'>();
+  const busy = pending !== undefined;
   const [confirm, ask] = useState(false);
   const [attempt, compare] = useState(0);
   const top = useRef<HTMLDivElement>(null),
@@ -226,6 +300,16 @@ export function VisitEditor({
     !standalone &&
     (!before || JSON.stringify(fields) !== JSON.stringify(plan.strip().parse(before)));
   const conflict = !!before && !!latest && before.revision < latest.revision;
+  const reportChanged = preview?.selection.selected.some((ref) => {
+    if (ref.kind !== 'report') return false;
+    const current = data.records.find((record) => record.id === ref.id);
+    return (
+      !current ||
+      current.revision !== ref.revision ||
+      current.sourceVersion !== ref.version ||
+      current.boxSource?.superseded
+    );
+  });
   const set = (patch: Partial<Plan>) => {
     report('');
     edit({ ...fields, ...patch });
@@ -244,20 +328,25 @@ export function VisitEditor({
       text: [fields.title, ...fields.questions, ...fields.checklist.map((c) => c.text)].join('. '),
     });
     if (safety.level === 'urgent') warn(safety);
+    return safetyFloor(safety, data.currentOrRecentPregnancy);
   }
   async function submit(action: 'save' | 'cancel' | 'preview') {
     if (busy || conflict) return;
-    if (action !== 'cancel') check();
-    wait(true);
+    const screen = action === 'cancel' ? {} : check();
+    wait(action);
     lock(true);
     report('');
     try {
       if (action === 'preview') {
-        if (!list || modified)
-          throw new Error('Save any visit changes and check your entries first.');
-        const available = new Set(list.items.map((row) => referenceId(row.ref)));
-        if (fields.selected.some((ref) => !available.has(referenceId(ref))))
-          throw new Error('Review the selections outside this list before preparing a brief.');
+        if (modified || (!list && records))
+          throw new Error('Check your records and save any visit changes first.');
+        const current =
+          list ?? (await api<List>('vault/brief-sources?' + new URLSearchParams(fields.range)));
+        const available = new Set(current.items.map((row) => referenceId(row.ref)));
+        if (fields.selected.some((ref) => !available.has(referenceId(ref)))) {
+          showRecords(true);
+          throw new Error('Review the selections outside this list.');
+        }
         if (fields.questions.some((q) => !q.trim()))
           throw new Error('Write or remove any empty questions.');
         const selection: Selection = {
@@ -267,13 +356,22 @@ export function VisitEditor({
           questions: fields.questions.map((q) => q.trim()),
           includeAppointment: fields.includeAppointment,
           selected: fields.selected,
-          omissions: { stamp: list.stamp, count: list.total - fields.selected.length },
+          omissions: { stamp: current.stamp, count: current.total - fields.selected.length },
         };
         const copy = await api<PendingPreview['copy']>('vault/visit-brief', {
           action: 'preview',
           selection,
+          ...screen,
         });
-        if (!copy.preview || !copy.page || !copy.pdfBase64 || !copy.previewId || !copy.markdown)
+        if (copy.safety?.level === 'urgent') warn(copy.safety);
+        if (
+          !copy.preview ||
+          !copy.page ||
+          !copy.pdfBase64 ||
+          !copy.previewId ||
+          !copy.markdown ||
+          !confirmsMinimum(screen, copy.safety)
+        )
           throw new Error('Preview incomplete. Try again.');
         show({ copy, selection });
       } else {
@@ -282,7 +380,7 @@ export function VisitEditor({
           throw new Error('Check the visit name, dates, time zone and any empty items.');
         const { appointment } = await write<ReturnType<typeof saveAppointment>>(
           before ? 'appointments/' + before.id : 'appointments',
-          action === 'cancel' ? { cancel: true } : value.data!,
+          action === 'cancel' ? { cancel: true } : { ...value.data, ...screen },
           before?.revision,
         );
         dirty(false);
@@ -296,16 +394,11 @@ export function VisitEditor({
         compare((n) => n + 1);
       }
     } finally {
-      wait(false);
+      wait(undefined);
       lock(false);
     }
   }
   const addQuestion = (value: string) => set({ questions: [...fields.questions, value] });
-  const back = () => {
-    show(undefined);
-    reload();
-    compare((n) => n + 1);
-  };
   return (
     <div ref={top} className="form-stack">
       {conflict && latest && (
@@ -341,7 +434,16 @@ export function VisitEditor({
           </button>
         </div>
       )}
-      {preview ? (
+      {preview && reportChanged ? (
+        <div className="form-stack">
+          <p role="alert" className="access-note">
+            A reviewed result changed or was removed. Check the report and reselect results.
+          </p>
+          <button type="button" className="secondary" onClick={back}>
+            Change selection
+          </button>
+        </div>
+      ) : preview ? (
         <VisitBriefPreview
           preview={preview}
           back={back}
@@ -353,27 +455,55 @@ export function VisitEditor({
         <>
           <form
             className="form-stack"
+            onInvalidCapture={(e) => {
+              const container = e.target instanceof Element ? e.target.closest('details') : null;
+              if (container) container.open = true;
+              check();
+            }}
             onSubmit={(e) => {
               e.preventDefault();
+              if (!modified && !hasContent && !standalone && !records) {
+                check();
+                showRecords(true);
+                enterRecords(true);
+                return;
+              }
               void submit(modified ? 'save' : 'preview');
             }}
           >
-            <fieldset disabled={busy || conflict} className="form-stack">
-              {!standalone && (
-                <VisitDetails fields={fields} update={set} enabled={data.remindersEnabled} />
+            <fieldset disabled={busy || conflict} className="form-stack visit-editor">
+              {entry && (
+                <p className="access-note">
+                  {'report' in entry
+                    ? 'Choose the reviewed results to include.'
+                    : 'One entry selected. Adjust dates or add a question.'}
+                </p>
               )}
-              <section className="flow">
-                <h3>Questions for my visit</h3>
+              {!standalone && (
+                <VisitDetails
+                  fields={fields}
+                  update={set}
+                  enabled={data.remindersEnabled}
+                  saved={!!before}
+                />
+              )}
+              <section className="visit-extra" aria-label="Questions for my visit">
+                {!!fields.questions.length && <h3>Questions for my visit</h3>}
                 {fields.questions.map((question, i) => (
                   <div className="visit-row" key={i}>
-                    <input
+                    <textarea
+                      rows={2}
                       aria-label={'Question ' + (i + 1)}
+                      placeholder="What would you like to ask?"
+                      autoFocus={!question}
                       required
                       maxLength={500}
                       value={question}
                       onChange={(e) =>
                         set({
-                          questions: fields.questions.map((q, n) => (i === n ? e.target.value : q)),
+                          questions: fields.questions.map((q, n) =>
+                            i === n ? e.target.value.replace(/[\r\n]+/g, ' ') : q,
+                          ),
                         })
                       }
                     />
@@ -390,10 +520,10 @@ export function VisitEditor({
                 {fields.questions.length < 30 && (
                   <>
                     <button type="button" className="text-btn" onClick={() => addQuestion('')}>
-                      <Plus size={16} />
+                      <MessageCirclePlus size={18} />
                       Write a question
                     </button>
-                    <details>
+                    <details className="visit-ideas">
                       <summary>Choose a question to edit</summary>
                       {[
                         'Which changes should I call about?',
@@ -405,7 +535,11 @@ export function VisitEditor({
                           className="text-btn"
                           key={q}
                           disabled={fields.questions.includes(q)}
-                          onClick={() => addQuestion(q)}
+                          onClick={(e) => {
+                            const choices = e.currentTarget.closest('details');
+                            if (choices) choices.open = false;
+                            addQuestion(q);
+                          }}
                         >
                           {q}
                         </button>
@@ -414,13 +548,60 @@ export function VisitEditor({
                   </>
                 )}
               </section>
-              <VisitSources
-                fields={fields}
-                update={set}
-                list={list}
-                accept={accept}
-                revision={attempt + '-' + data.scheduleRevision}
-              />
+              {!standalone && (
+                <label className="visit-choice recent-check">
+                  <input
+                    type="checkbox"
+                    checked={fields.includeAppointment}
+                    onChange={(e) => set({ includeAppointment: e.target.checked })}
+                  />
+                  Include visit details in my brief
+                </label>
+              )}
+              {before && (hasContent || records || modified) && (
+                <button
+                  type="button"
+                  className="visit-summary visit-pick"
+                  aria-expanded={records}
+                  onClick={() => {
+                    if (records && !dateRange.safeParse(fields.range).success) {
+                      report('Choose a valid date range before closing your records.');
+                      return;
+                    }
+                    report('');
+                    if (records && !fields.selected.length) accept(undefined);
+                    if (!records) enterRecords(true);
+                    showRecords(!records);
+                  }}
+                >
+                  <ClipboardList size={18} />
+                  <span>
+                    {fields.selected.length
+                      ? 'Records in brief · ' + fields.selected.length
+                      : 'Add records to brief'}
+                  </span>
+                  <ChevronDown size={18} />
+                </button>
+              )}
+              {records && (
+                <div ref={recordsSection} className="visit-selection" tabIndex={-1}>
+                  <VisitSources
+                    entry={entry}
+                    fields={fields}
+                    update={set}
+                    list={list}
+                    accept={accept}
+                    revision={attempt + '-' + data.scheduleRevision}
+                  />
+                </div>
+              )}
+              {records && !hasContent && !modified && list && (
+                <p className="muted" role="status">
+                  {standalone
+                    ? 'Choose an entry or write a question to preview.'
+                    : 'Choose an entry, add a question or include the visit details.'}
+                </p>
+              )}
               {error && (
                 <p className="access-error" role="alert" tabIndex={-1} ref={issue}>
                   {error}
@@ -428,22 +609,42 @@ export function VisitEditor({
               )}
               {modified ? (
                 <button className="primary" type="submit">
-                  {busy ? 'Saving…' : before ? 'Save changes' : 'Save appointment'}
+                  {pending === 'save' ? (
+                    <LoadingText>Saving</LoadingText>
+                  ) : before ? (
+                    'Save changes'
+                  ) : (
+                    'Save appointment'
+                  )}
                 </button>
               ) : (
-                <button className="primary" type="submit" disabled={!list || busy}>
-                  {busy ? 'Preparing…' : 'Preview one-page brief'}
+                <button
+                  className="primary"
+                  type="submit"
+                  disabled={(records && !list) || busy || (records && !hasContent)}
+                >
+                  {pending === 'preview' ? (
+                    <LoadingText>Preparing your brief</LoadingText>
+                  ) : !standalone && !hasContent && !records ? (
+                    'Prepare a visit brief'
+                  ) : (
+                    'Preview one-page brief'
+                  )}
                 </button>
               )}
               {before &&
                 (confirm ? (
                   <div className="flow">
                     <p>
-                      Cancel the appointment and its reminder? Previous briefs will be marked out of
-                      date. Downloaded copies stay unchanged.
+                      Cancel this visit and reminder? Linked briefs will be out of date. Downloads
+                      stay unchanged.
                     </p>
                     <button type="button" className="secondary" onClick={() => submit('cancel')}>
-                      Confirm cancellation
+                      {pending === 'cancel' ? (
+                        <LoadingText>Cancelling appointment</LoadingText>
+                      ) : (
+                        'Confirm cancellation'
+                      )}
                     </button>
                     <button type="button" className="text-btn" onClick={() => ask(false)}>
                       Keep appointment
@@ -456,9 +657,6 @@ export function VisitEditor({
                 ))}
             </fieldset>
           </form>
-          <button type="button" className="text-btn" disabled={busy} onClick={exit}>
-            All visits
-          </button>
         </>
       )}
     </div>

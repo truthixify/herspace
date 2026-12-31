@@ -1,3 +1,5 @@
+import { noteExchange } from '../qualification/activity.js';
+import { beginMeter } from '../personal/meters.js';
 import type { PersonalGate } from '../access/sessions.js';
 import type { ConsentLedger } from '../domain/consent.js';
 import { randomUUID } from 'node:crypto';
@@ -5,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from '../config.js';
 import type { Trace } from '../storage/repositories.js';
 import { connectorIds, recordTrace } from './telemetry.js';
+import { modelGateway } from './assignment.js';
 
 type Provider = Trace['provider'];
 type PreviewConnectorMode = () => Response | Promise<Response>;
@@ -18,6 +21,7 @@ interface GatewayRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
   auditId?: string;
+  indexVerification?: true;
   beforeSend?: () => void;
   preview?: PreviewConnectorMode;
 }
@@ -39,6 +43,7 @@ const publicSegments = new Set([
   'files',
   'items',
   'content',
+  'upload',
   'listen',
   'speak',
   'indexes',
@@ -142,10 +147,13 @@ export class SpritesConnectorClient {
 
   async request(input: GatewayRequest): Promise<Response> {
     const { provider, method, body } = input;
-    this.consent?.authorize(provider);
+    const authorized = this.consent?.authorize(provider);
     const gatewayProvider =
       provider === 'llm'
-        ? this.config.HERSPACE_LLM_PROVIDER
+        ? modelGateway(
+            this.config.HERSPACE_LLM_PROVIDER,
+            this.gate?.providers?.llm?.gatewayProvider,
+          )
         : provider === 'workos'
           ? 'custom_api'
           : provider;
@@ -192,19 +200,38 @@ export class SpritesConnectorClient {
       connection,
       '/' + pathname,
     );
-    verify?.();
-    this.consent?.authorize(provider);
-    input.signal?.throwIfAborted();
-    input.beforeSend?.();
-    const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000, input.auditId);
+    const permitted = () => {
+      verify?.();
+      authorized?.();
+      input.signal?.throwIfAborted();
+    };
+    permitted();
+    if (input.beforeSend) {
+      input.beforeSend();
+      permitted();
+    }
+    const exchange = input.auditId ?? randomUUID();
+    const finish = this.consent?.beginRequest(provider, input.timeoutMs ?? 30000, exchange);
+    if (finish)
+      noteExchange(
+        this.db,
+        exchange,
+        provider === 'llm' ? this.config.HERSPACE_LLM_PROVIDER : gatewayProvider,
+        pathname,
+        search,
+        input.indexVerification,
+      );
     const started = performance.now();
     let response: Response | undefined;
+    let delivered: Response | undefined;
+    let measured: ReturnType<typeof beginMeter>;
     try {
       if (globalThis.__HERSPACE_DEV__ && this.preview) {
         if (!input.preview) throw new Error('A local connector response is required in preview');
         response = await input.preview();
       } else {
         const deadline = AbortSignal.timeout(input.timeoutMs ?? 30000);
+        measured = beginMeter(this.db, provider, this.config.HERSPACE_LLM_PROVIDER, pathname);
         response = await this.fetchImpl(url, {
           method,
           headers,
@@ -213,20 +240,16 @@ export class SpritesConnectorClient {
           signal: input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
         });
       }
-      verify?.();
-      this.consent?.authorize(provider);
-      return verify
-        ? guarded(response, () => {
-            verify();
-            this.consent?.authorize(provider);
-          })
-        : response;
+      permitted();
+      delivered = verify || authorized ? guarded(response, permitted) : response;
+      return delivered;
     } catch {
       await response?.body?.cancel().catch(() => undefined);
       throw new GatewayError(provider, 0);
     } finally {
       const status = response?.status ?? 0;
       finish?.(status);
+      measured?.(status, delivered);
       if (globalThis.__HERSPACE_DEV__ && this.preview)
         this.consent?.report(provider, !!response?.ok);
       const refused = status === 403 || status === 405;

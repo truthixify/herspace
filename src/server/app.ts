@@ -1,3 +1,4 @@
+import { observeClient, noteRead } from '../qualification/activity.js';
 import { openInbox, setPreference, actOnAlert, resolveAlert } from './inbox.js';
 import { personalDelivery } from '../personal/delivery.js';
 import { coverageFor, deviceCapacity } from '../domain/reminder-plan.js';
@@ -8,13 +9,19 @@ import { ExportLedger, exportContents } from '../access/exports.js';
 import { delegationField, sha } from '../personal/delegation.js';
 import { nativeOrigin } from '../access/native.js';
 import { setUpProfile, setupFor } from './setup.js';
-import { devicePlan, scheduleFor, recordDevicePlan } from '../domain/schedule.js';
-import { history, changeHistory, historyEntry } from './history.js';
+import {
+  devicePlan,
+  finishingDeliveries,
+  scheduleFor,
+  recordDevicePlan,
+} from '../domain/schedule.js';
+import { history, changeHistory, historyEntry, urgentLogReceipt } from './history.js';
 import { appointmentBrief } from '../vault/appointment-brief.js';
 import { briefSources } from '../vault/selection.js';
 import { listAppointments, saveAppointment } from './appointments.js';
 import { checkRevision, startPregnancy, modifyPregnancy } from './pregnancies.js';
-import { sourceMatches } from '../storage/episodes.js';
+import { cycleFor, trackingFor } from '../storage/episodes.js';
+import { localTime } from '../domain/dates.js';
 import { consentPurpose } from '../domain/consent.js';
 import { capturedWrite } from './receipts.js';
 import { replacedReply } from '../storage/citations.js';
@@ -25,6 +32,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { dashboard, contextFor } from '../agent/context.js';
+import { careCatalog } from '../agent/recall.js';
 import { indexRecord } from '../agent/memory.js';
 import { reviseMessage, submitCorrection } from './conversations.js';
 import { companionTurn } from '../agent/orchestrator.js';
@@ -56,7 +64,7 @@ import {
   verifyFixture,
 } from '../vault/review.js';
 import { savePair } from '../vault/box-pair.js';
-import { deliveryStatus } from '../vault/brief-delivery.js';
+import { deliveryStatus, readBriefFile } from '../vault/brief-delivery.js';
 import { generateVisitBrief, confirmBrief } from '../vault/visit-brief.js';
 import { reliefSession } from './care.js';
 import { changeProfile, saveLog, savePeriod, acknowledge } from './actions.js';
@@ -152,6 +160,9 @@ export function createApp(options: Options) {
           return runtime.removeMemory(environment, sourceIds);
         })
       : undefined;
+  if (gate && rights && !gate.withdrawn)
+    gate.withdrawn = (purpose, decision, at) =>
+      rights.ledger.withdrawal(gate.environment, purpose, decision, at);
   const inspect = () => auditSpriteEnvironment(env, config);
   const mode = config.HERSPACE_CONNECTOR_MODE;
   function schedule(id: string, force = false) {
@@ -176,9 +187,22 @@ export function createApp(options: Options) {
     schedule(id);
     return delivered;
   }
+  function calendarStamp(device: string, cycle: ReturnType<typeof cycleFor>) {
+    return sha(JSON.stringify([device, cycle]));
+  }
   function state(profile: Parameters<typeof dashboard>[1], now: Date, device?: string) {
     const reminderSchedule = devicePlan(scheduleFor(store, profile, now, events), device);
     const current = dashboard(store, profile, now, device);
+    if (device) {
+      // An explicit empty list retires previous deliveries. Older services omit this field.
+      reminderSchedule.inFlight = finishingDeliveries(
+        store,
+        profile,
+        device,
+        now,
+        current.reminders,
+      );
+    }
     const conversations = current.conversations.map((c) => {
       const ref = c.lookup?.source;
       if (
@@ -232,6 +256,7 @@ export function createApp(options: Options) {
         ),
       ),
       reminderSchedule,
+      calendarStamp: device ? calendarStamp(device, current.cycle) : undefined,
       scheduleRevision: reminderSchedule.revision,
       conversations,
       mode,
@@ -274,7 +299,7 @@ export function createApp(options: Options) {
       return sendJson(res, result);
     }
     if (options.internal && gate && path.startsWith('/internal/'))
-      return options.internal(req, res);
+      return options.internal(req, res, consent);
     if (!path.startsWith('/api/')) {
       if (!globalThis.__HERSPACE_DEV__) throw new HTTPError(404, 'Unknown route.');
       if (req.method !== 'GET' && req.method !== 'HEAD')
@@ -305,7 +330,24 @@ export function createApp(options: Options) {
       const proof = req.headers[delegationField];
       if (typeof proof === 'string') res.setHeader('x-herspace-response', sha(proof));
     }
-    return consent.run(() => authorized(req, res, path, searchParams, authority), authority?.check);
+    const handle = () =>
+      consent.run(() => authorized(req, res, path, searchParams, authority), authority?.check);
+    if (
+      authority &&
+      gate &&
+      !gate.synthetic &&
+      env.HERSPACE_QUALIFICATION_ENVIRONMENT === authority.environment &&
+      mode === 'live' &&
+      (key === 'GET /api/state' ||
+        key === 'POST /api/logs' ||
+        key === 'POST /api/vault/visit-brief' ||
+        (req.method === 'GET' && path.startsWith('/api/history/')) ||
+        path.startsWith('/api/companion/') ||
+        path.startsWith('/api/conversations/'))
+    ) {
+      return observeClient(db, authority.device.id, handle);
+    }
+    return handle();
   }
   async function authorized(
     req: IncomingMessage,
@@ -349,6 +391,8 @@ export function createApp(options: Options) {
     }
     if (exports && authority && path.startsWith('/api/exports')) {
       if (key === 'GET /api/exports') return sendJson(res, { copies: exports.copies(authority) });
+      if (key === 'GET /api/exports/available')
+        return sendJson(res, { tickets: exports.available(authority) });
       if (key === 'POST /api/exports') {
         const operation = req.headers['idempotency-key'];
         if (
@@ -647,6 +691,15 @@ export function createApp(options: Options) {
     const edit = path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);
     if (edit && req.method === 'GET') {
       const entryId = decodeURIComponent(edit[2]!);
+      if (searchParams.has('urgentReceipt')) {
+        if (
+          edit[1] !== 'log' ||
+          searchParams.size !== 1 ||
+          searchParams.get('urgentReceipt') !== '1'
+        )
+          throw new HTTPError(400, 'Choose the original check-in.');
+        return sendJson(res, urgentLogReceipt(scope, entryId));
+      }
       const kind =
         rights && edit[1] === 'entry'
           ? String(
@@ -657,7 +710,16 @@ export function createApp(options: Options) {
                 .get(id, entryId)?.kind,
             )
           : edit[1]!;
-      return sendJson(res, historyEntry(scope, kind, entryId, searchParams.get('version')));
+      const item = historyEntry(scope, kind, entryId, searchParams.get('version'));
+      sendJson(res, item);
+      if (
+        kind === 'log' &&
+        !searchParams.has('version') &&
+        res.statusCode === 200 &&
+        res.writableEnded
+      )
+        noteRead(db, entryId);
+      return;
     }
     if (edit && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const body = await readJson();
@@ -713,12 +775,27 @@ export function createApp(options: Options) {
       const updated = modifyPregnancy(scope, episodeId, await readJson(), req.headers['if-match']);
       return sendJson(res, state(updated, now, authority?.device.id));
     }
+    const historyPurpose = path.match(/^\/api\/consents\/([^/]+)\/history$/)?.[1];
+    if (req.method === 'GET' && historyPurpose) {
+      const before = z
+        .array(
+          z
+            .string()
+            .regex(/^[1-9]\d*$/)
+            .transform(Number)
+            .pipe(z.int().positive()),
+        )
+        .max(1)
+        .parse(searchParams.getAll('before'))[0];
+      return sendJson(res, consent.history(consentPurpose.parse(historyPurpose), before));
+    }
     const purpose = path.match(/^\/api\/consents\/([^/]+)$/)?.[1];
     if (req.method === 'PUT' && purpose) {
       const body = z
         .strictObject({
           granted: z.boolean(),
           version: z.number().int().positive(),
+          onlyIfUndecided: z.literal(true).optional(),
           approval: z
             .string()
             .regex(/^[a-f0-9]{64}$/)
@@ -730,6 +807,7 @@ export function createApp(options: Options) {
         body.granted,
         body.version,
         body.approval,
+        body.onlyIfUndecided,
       );
       // Changing speech alone must not invalidate the assessed text waiting for playback.
       schedule(id, purpose !== 'voice');
@@ -739,8 +817,13 @@ export function createApp(options: Options) {
     switch (key) {
       case 'GET /api/consents':
         return sendJson(res, { consents: consent.list() });
-      case 'GET /api/state':
-        return sendJson(res, state(profile, now, authority?.device.id));
+      case 'GET /api/state': {
+        const snapshot = state(profile, now, authority?.device.id);
+        sendJson(res, snapshot);
+        if (snapshot.todayLog && res.statusCode === 200 && res.writableEnded)
+          noteRead(db, snapshot.todayLog.id);
+        return;
+      }
       case 'PUT /api/profile/setup': {
         if (!authority) throw new HTTPError(403, 'Pair this device before setting up.');
         const { value, receipt } = await write(setUpProfile);
@@ -800,30 +883,12 @@ export function createApp(options: Options) {
       }
       case 'GET /api/relief/catalog': {
         if (openNotice(db, id)) return sendJson(res, { activities: [] });
-        const context = contextFor(store, profile, now);
-        const queryText =
-          context.todayLog?.symptoms_json.join(' ').replaceAll('_', ' ') ||
-          'pain relief that helped';
-        const matches =
-          context.suggestions.length &&
-          consent.allows('memory') &&
-          (!context.todayLog || consent.canRecall(context.todayLog.id))
-            ? await memory
-                .recallMemories({ profileId: id, queryText, filterKind: 'relief_outcome' })
-                .catch(() => [])
-            : [];
-        const preferred = matches
-          .filter((m) => m.score > 0 && sourceMatches(store, id, m.id, context, true))
-          .flatMap((m) => context.recentSessions.filter((s) => s.id === m.id && s.helped === 1));
-        const eligible = context.care.find(
-          (a) =>
-            a.feedback === 1 &&
-            preferred.some((s) => s.activity_id === a.id && s.id === a.outcomeId) &&
-            a.targetSymptoms.some((t) => context.todayLog?.symptoms_json.includes(t)),
+        const activities = await careCatalog(
+          { store, consent, memory },
+          contextFor(store, profile, now),
+          clock,
         );
-        const activities = eligible
-          ? [eligible, ...context.care.filter((a) => a.id !== eligible.id)]
-          : context.care;
+        authority?.check();
         return sendJson(res, { activities });
       }
       case 'POST /api/relief/sessions':
@@ -858,16 +923,12 @@ export function createApp(options: Options) {
           if (!record || record.profile_id !== id) throw new HTTPError(404, 'Record unavailable.');
           const text = record.extracted_text;
           if (record.record_kind === 'visit_brief') {
+            const file = readBriefFile(db, record);
+            authority?.check();
             if (searchParams.get('includePdf') !== '1') return sendJson(res, { text });
-            const file = db
-              .prepare(
-                'SELECT pdf,destination,outdated FROM brief_files WHERE profile_id=? AND source_id=?',
-              )
-              .get(id, record.id);
             return sendJson(res, {
               text,
-              pdfBase64:
-                file?.pdf instanceof Uint8Array ? Buffer.from(file.pdf).toString('base64') : null,
+              pdfBase64: file?.pdf?.toString('base64') ?? null,
               destination: file?.destination ?? null,
               outdated: !!file?.outdated,
               delivery: globalThis.__HERSPACE_DEV__
@@ -899,7 +960,7 @@ export function createApp(options: Options) {
           throw new HTTPError(403, 'Confirm your private account first.');
         z.strictObject({}).parse(await readJson());
         const current = consent.list().find((c) => c.purpose === 'box')!;
-        if (current.enabled || current.permission === 'review') {
+        if (current.permission === 'allowed' || current.permission === 'review') {
           consent.decide('box', false, current.version);
           events.emit({ type: 'consents_changed', profileId: id });
         }
@@ -1019,18 +1080,26 @@ export function createApp(options: Options) {
           }
           return sendJson(res, prepared);
         }
-        const { saveToBox, previewId } = z
-          .strictObject({
-            saveToBox: z
-              .boolean()
-              .default(demo && globalThis.__HERSPACE_DEV__ && consent.demonstration),
-            previewId: z.uuid().optional(),
-          })
+        const transfer = z
+          .union([
+            z.strictObject({ verifyBox: z.literal(true), previewId: z.uuid() }),
+            z.strictObject({
+              saveToBox: z
+                .boolean()
+                .default(demo && globalThis.__HERSPACE_DEV__ && consent.demonstration),
+              previewId: z.uuid().optional(),
+            }),
+          ])
           .parse(prepared ? { saveToBox: false } : request);
-        if (saveToBox) consent.require('box');
+        const { previewId } = transfer;
+        const verifyOnly = 'verifyBox' in transfer;
+        const saveToBox = !verifyOnly && transfer.saveToBox;
+        if (verifyOnly && globalThis.__HERSPACE_DEV__)
+          throw new HTTPError(409, 'Use your personal account to check saved copies.');
+        if (saveToBox || verifyOnly) consent.require('box');
         if (saveToBox && !previewId && !demo)
           throw new HTTPError(422, 'Review a local preview and select it to share with Box.');
-        if (!saveToBox && previewId)
+        if (!saveToBox && !verifyOnly && previewId)
           throw new HTTPError(422, 'Choose an existing preview only when saving to Box.');
         const previouslySaved =
           prepared?.replayed ||
@@ -1055,6 +1124,7 @@ export function createApp(options: Options) {
                     consent.require('box');
                   },
                   () => events.emit({ type: 'history_changed', profileId: id }),
+                  verifyOnly,
                 )
             : await generateVisitBrief(
                 store,
@@ -1062,10 +1132,13 @@ export function createApp(options: Options) {
                 store.profiles.get(id)!,
                 now,
               ));
-        if (!prepared?.replayed) events.emit({ type: 'brief_ready', profileId: id, id: record.id });
+        if (verifyOnly) events.emit({ type: 'history_changed', profileId: id });
+        else if (!prepared?.replayed)
+          events.emit({ type: 'brief_ready', profileId: id, id: record.id });
         if (globalThis.__HERSPACE_DEV__)
           await access.audit('vault.brief_generated', now).catch(() => undefined);
         else if (
+          !verifyOnly &&
           consent.allows('audit') &&
           !previouslySaved &&
           (destination === 'local' || destination === 'box')
@@ -1079,6 +1152,7 @@ export function createApp(options: Options) {
         }
         return sendJson(res, {
           record: { ...record, ...recordView(store, record) },
+          ...(verifyOnly ? { verifiedBox: true } : {}),
           delivery: globalThis.__HERSPACE_DEV__
             ? undefined
             : deliveryStatus(db, record, consent.allows('box') ? box.space : undefined),
@@ -1087,8 +1161,9 @@ export function createApp(options: Options) {
           pdfBase64: pdf.toString('base64'),
         });
       }
-      case 'GET /api/events':
+      case 'GET /api/events': {
         authority?.watch(res);
+        const day = localTime(now, profile.timezone).date;
         streams.add(res);
         res.once('close', () => streams.delete(res));
         return streamEvents(
@@ -1097,7 +1172,21 @@ export function createApp(options: Options) {
           res,
           authority?.check,
           searchParams.get('schedule') === '1',
+          searchParams.get('tracking') === '1'
+            ? Number(
+                db
+                  .prepare('SELECT tracking_revision FROM schedule_versions WHERE profile_id=?')
+                  .get(id)?.tracking_revision ?? 0,
+              )
+            : undefined,
+          authority && searchParams.get('calendar') === '1'
+            ? calendarStamp(
+                authority.device.id,
+                cycleFor(store, profile, day, trackingFor(store, profile, day)),
+              )
+            : undefined,
         );
+      }
 
       default: {
         const match = path.match(/^\/api\/reminders\/([^/]+)\/ack$/);

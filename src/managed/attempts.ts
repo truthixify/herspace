@@ -49,6 +49,7 @@ const attempts = z.object({
     'cancelled',
     'failed',
     'verified',
+    'checked',
   ]),
   account: z.string().nullable(),
   providerUser: z.string().nullable(),
@@ -76,6 +77,7 @@ export class Attempts {
     this.key = Buffer.from(c.HERSPACE_ACCESS_SECRET, 'base64url');
     this.deployment = this.mac(
       'configuration',
+      'authkit',
       c.HERSPACE_ACCESS_ORIGIN,
       c.WORKOS_ISSUER,
       c.WORKOS_CLIENT_ID,
@@ -106,6 +108,16 @@ export class Attempts {
   }
   subject(user: string) {
     return this.mac('owner', this.c.WORKOS_ORG_ID, user);
+  }
+  deviceBinding(...parts: string[]) {
+    return this.mac('device-owner-v1', this.deployment, ...parts);
+  }
+  rotation(binding: string, session: string, receipt: string) {
+    const context = [this.deployment, binding, session, receipt];
+    return {
+      value: this.mac('device-access-v1', ...context),
+      renewal: this.mac('device-renewal-v1', ...context),
+    };
   }
   private verifier(id: string) {
     return this.mac('pkce', this.deployment, id);
@@ -159,25 +171,45 @@ export class Attempts {
     });
     return { attempt, ticket, expires };
   }
-  launch(ticket: string) {
+  launch(ticket: string, appleSession = false) {
+    if (
+      appleSession &&
+      (!this.c.HERSPACE_RESTRICTED_MEMBER || this.c.HERSPACE_IOS_AUTH_SESSION !== 'restricted')
+    )
+      throw denied();
+    // Hash the return mode with the browser secret so it cannot change at the callback.
     const state = token(),
-      browser = token();
+      browser = (appleSession ? 'apple.' : '') + token();
     const row = this.db
       .prepare(
         `UPDATE identity_attempts SET state=?,browser=?,launch=NULL,result='opened'
-     WHERE deployment=? AND launch=? AND result='waiting' AND expires>? RETURNING *`,
+     WHERE deployment=? AND launch=? AND result='waiting' AND expires>?
+       AND (?=0 OR client='ios') RETURNING *`,
       )
-      .get(digest(state), digest(browser), this.deployment, digest(ticket), Date.now());
+      .get(
+        digest(state),
+        digest(browser),
+        this.deployment,
+        digest(ticket),
+        Date.now(),
+        Number(appleSession),
+      );
     if (!row) throw denied();
     const a = attempts.parse(row);
     const url = this.provider.authorize({
       state,
       verifier: this.verifier(a.id),
-      enroll: a.purpose === 'start',
     });
+    const target = new URL(url);
     if (
-      new URL(url).origin !== 'https://api.workos.com' ||
-      new URL(url).pathname !== '/user_management/authorize'
+      target.origin !== 'https://api.workos.com' ||
+      target.pathname !== '/user_management/authorize' ||
+      target.username ||
+      target.password ||
+      target.hash ||
+      target.searchParams.getAll('provider').length !== 1 ||
+      target.searchParams.get('provider') !== 'authkit' ||
+      target.searchParams.get('state') !== state
     )
       throw denied();
     return { url, browser };
@@ -195,15 +227,21 @@ export class Attempts {
     if (code && !cancelled) {
       try {
         const identity = await this.provider.exchange(code, this.verifier(a.id), a.issued);
+        const checking = !!this.c.HERSPACE_STAGING_MEMBERS?.includes(identity.user);
         if (
+          (!checking ||
+            (!a.expected && !a.device && (a.purpose === 'reconnect' || a.purpose === 'start'))) &&
           (!a.expected || a.expected === this.subject(identity.user)) &&
-          (await this.provider.active(identity))
+          (await this.provider.active(identity, undefined, checking))
         )
           user = identity;
       } catch {
         user = undefined;
       }
     }
+    return this.finish(a, user, cancelled);
+  }
+  private finish(a: Attempt, user: VerifiedUser | undefined, cancelled: boolean) {
     const reply = token();
     const now = Date.now();
     const expires = Math.min(
@@ -236,6 +274,29 @@ export class Attempts {
       .prepare('DELETE FROM identity_attempts WHERE id=? AND client=? AND challenge=?')
       .run(data.attempt, client, challenge(data.verifier));
   }
+  async signOutCheck(client: Client, value: string, current?: Current) {
+    if (current || !this.c.HERSPACE_STAGING_MEMBERS) throw denied();
+    const key = this.mac('sign-out-check', value);
+    const row = this.db
+      .prepare(
+        `SELECT * FROM identity_attempts WHERE client=? AND deployment=?
+      AND result='checked' AND proof=? AND account IS NULL AND device IS NULL AND expires>?`,
+      )
+      .get(client, this.deployment, key, Date.now());
+    if (!row) throw denied();
+    const attempt = attempts.parse(row);
+    const user = identityFor(attempt);
+    if (
+      !this.c.HERSPACE_STAGING_MEMBERS.includes(user.user) ||
+      user.user === this.c.HERSPACE_RESTRICTED_MEMBER
+    )
+      throw denied();
+    await this.provider.revoke(user.session);
+    this.db
+      .prepare("DELETE FROM identity_attempts WHERE id=? AND result='checked' AND proof=?")
+      .run(attempt.id, key);
+    return { signedOut: true };
+  }
   complete(client: Client, data: z.infer<typeof pending> & { reply: string }, current?: Current) {
     const proof = token(),
       now = Date.now();
@@ -263,6 +324,31 @@ export class Attempts {
       const identity = identityFor(a);
       const expires = Math.min(now + 2 * minutes, identity.authenticated * 1000 + 5 * minutes);
       if (expires <= now) throw denied();
+      // A staging identity receives only a sign-out handle. It cannot enter a pairing or account flow.
+      if (
+        this.c.HERSPACE_RESTRICTED_MEMBER &&
+        identity.user !== this.c.HERSPACE_RESTRICTED_MEMBER
+      ) {
+        if (
+          current ||
+          !this.c.HERSPACE_STAGING_MEMBERS?.includes(identity.user) ||
+          (a.purpose !== 'start' && a.purpose !== 'reconnect') ||
+          a.device ||
+          a.expected
+        )
+          throw denied();
+        const until = Math.min(
+          now + 15 * minutes,
+          Date.parse(this.c.offer?.HERSPACE_PILOT_END ?? ''),
+        );
+        if (!(until > now)) throw denied();
+        this.db
+          .prepare(
+            "UPDATE identity_attempts SET result='checked',account=NULL,reply=NULL,proof=?,expires=? WHERE id=?",
+          )
+          .run(this.mac('sign-out-check', proof), until, a.id);
+        return { result: 'checked', signOut: proof, expires: until } as const;
+      }
       this.db
         .prepare(
           `UPDATE identity_attempts SET result='verified',reply=NULL,proof=?,expires=? WHERE id=?`,

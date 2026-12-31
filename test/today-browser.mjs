@@ -4,6 +4,57 @@ import { test } from 'node:test';
 import { daily } from './daily-harness.mjs';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 
+test('returning to a scrolled history keeps the selected row through an interrupted refresh', async (t) => {
+  const { a, click, page, button, close } = await daily(t, undefined, { width: 340, height: 490 });
+  const writer = a.client('web');
+  for (let i = 0; i < 6; i++) {
+    const saved = await writer.captured('logs', {
+      free_text: 'Entry for navigation ' + i,
+      occurredAt: new Date().toISOString(),
+    });
+    assert.equal(saved.status, 200);
+  }
+  await click('History');
+  const sheet = page.getByRole('dialog', { name: 'History' });
+  const list = sheet.locator('.rights-menu');
+  const row = list.getByRole('button', { name: /Entry for navigation 1/ });
+  const top = () => sheet.locator('.sheet-body').evaluate((node) => node.scrollTop);
+  await row.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const before = await top();
+  assert.ok(before > 0);
+  await row.click();
+  await button('Edit entry').waitFor();
+  const release = Promise.withResolvers();
+  await page.route(
+    '**/api/history?*',
+    async (route) => {
+      await release.promise;
+      await route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+    },
+    { times: 1 },
+  );
+  try {
+    await click('All entries');
+    await sheet.locator('.rights-menu[aria-busy="true"]').waitFor();
+    assert.equal(await row.evaluate((node) => document.activeElement === node), true);
+    assert.equal(await top(), before);
+    assert.equal(await list.getByRole('button').count(), 6);
+  } finally {
+    release.resolve();
+  }
+  await sheet.getByText(/Showing the last loaded entries/).waitFor();
+  assert.equal(await row.isVisible(), true);
+  const retry = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/history',
+  );
+  await click('Reload history');
+  assert.equal((await retry).status(), 200);
+  await sheet.locator('.rights-menu[aria-busy="false"]').waitFor();
+  assert.equal(await list.getByRole('button').count(), 6);
+  assert.equal(await button('Reload history').count(), 0);
+  await close();
+});
+
 test('empty Today, lost response, invalid receipt, intended second entry and a correction have independent durable counts', async (t) => {
   const { s, db, setup, page, click, button, close } = await daily(t);
   const timeline = () =>
@@ -31,7 +82,8 @@ test('empty Today, lost response, invalid receipt, intended second entry and a c
   );
   assert.equal(await page.locator('.ring-number,.ring-marker').count(), 0);
   count(0);
-  await auditScreen(page, 'light', 'undated Today', { fold: true });
+  await button('History').waitFor();
+  await auditScreen(page, 'light', 'undated Today', { fold: 'empty' });
   await page.locator('.cycle-ring').click();
   await page.getByLabel('First day').waitFor();
   await click('Close');

@@ -10,11 +10,41 @@ import { createLocalAccess } from '../src/access/service.ts';
 import { openDatabase, transaction } from '../src/storage/db.ts';
 import { repositories } from '../src/storage/repositories.ts';
 import { lastSchedule } from '../src/domain/schedule.ts';
-import { schedulePainCheck } from '../src/domain/scheduler.ts';
+import { recurring, schedulePainCheck } from '../src/domain/scheduler.ts';
 import { log } from './fixtures.ts';
-import { localTime } from '../src/domain/dates.ts';
+import { addDays, localTime } from '../src/domain/dates.ts';
 
-export async function heavySchedule(port, observed = () => {}) {
+function twoNotices(db, store) {
+  const start = new Date();
+  const timezone = Intl.supportedValuesOf('timeZone').find((zone) =>
+    localTime(start, zone).time.startsWith('13:'),
+  );
+  assert.ok(timezone);
+  const day = localTime(start, timezone).date;
+  const profile = store.profiles.update('owner', {
+    timezone,
+    last_period_start: addDays(day, -26),
+  });
+  db.prepare('INSERT INTO profile_setup VALUES(?,?,?)').run('owner', 'cycle', start.toISOString());
+  const rows = [
+    ...recurring(start, store, profile, new Date(+start + 7 * 86400000).toISOString()).values(),
+  ];
+  for (const [kind, seconds] of [
+    ['hydration', 24],
+    ['period_upcoming', 30],
+  ]) {
+    const planned = rows.find((row) => row.kind === kind);
+    assert.ok(planned);
+    store.reminders.create({
+      ...planned,
+      status: 'snoozed',
+      due_at: new Date(+start + seconds * 1000).toISOString(),
+    });
+  }
+  return timezone;
+}
+
+export async function heavySchedule(port, observed = () => {}, notices = false) {
   const directory = mkdtempSync(join(tmpdir(), 'herspace-schedule-'));
   let db;
   const sample = [];
@@ -27,7 +57,11 @@ export async function heavySchedule(port, observed = () => {}) {
       const store = repositories(db);
       transaction(db, () => {
         // Keep ordinary routine boundaries out of the eight cancellations measured by this run.
-        const timezone = [9, 17].includes(new Date().getUTCHours()) ? 'Asia/Tokyo' : 'UTC';
+        const timezone = notices
+          ? twoNotices(db, store)
+          : [9, 17].includes(new Date().getUTCHours())
+            ? 'Asia/Tokyo'
+            : 'UTC';
         store.profiles.update('owner', {
           quiet_hours_start: '00:00',
           quiet_hours_end: '00:00',
@@ -58,9 +92,24 @@ export async function heavySchedule(port, observed = () => {}) {
         .prepare('SELECT marker FROM device_occurrences WHERE ended_at IS NULL')
         .all()
         .map((r) => r.marker);
-      sample.push({ pending, expected: plan.items.slice(0, 60).map((i) => i.marker) });
+      sample.push({
+        pending,
+        earlyWithdrawal: db
+          .prepare(
+            `SELECT count(*) AS n FROM device_occurrences d JOIN schedule_occurrences s
+           ON s.profile_id=d.profile_id AND s.marker=d.marker
+           WHERE s.ending='due' AND d.ended_at<s.due_at`,
+          )
+          .get().n,
+        expected: plan.items.slice(0, 60).map((i) => i.marker),
+        snoozed: plan.items.filter((i) => i.status === 'snoozed' && pending.includes(i.marker))
+          .length,
+        near: plan.items
+          .filter((i) => pending.includes(i.marker) && Date.parse(i.dueAt) < Date.now() + 60_000)
+          .map((i) => i.kind),
+      });
       observed(pending.length, plan.items.length);
-      if (pending.length === 60 && sources.length) {
+      if (!notices && pending.length === 60 && sources.length) {
         transaction(db, () => {
           for (const id of sources.splice(0, 8)) {
             db.prepare('UPDATE daily_logs SET pain_level=2 WHERE id=?').run(id);

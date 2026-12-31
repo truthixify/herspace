@@ -8,16 +8,26 @@
 }
 .friend-head {
   padding: 5px calc(var(--gutter) - 8px) 9px var(--gutter);
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(44px, 1fr);
+  column-gap: 6px;
 }
 .friend-head h1 {
   font-size: 1.8125rem;
 }
 .friend-head .orb {
   font-size: 2.75rem;
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  grid-column: 2;
+  justify-self: center;
+}
+.friend-head .icon-btn {
+  grid-column: 3;
+  justify-self: end;
+}
+@media (max-width: 380px) {
+  :root[data-text-size='large'] .friend-head .orb {
+    font-size: 1.75rem;
+  }
 }
 .thread {
   overflow-y: auto;
@@ -27,7 +37,7 @@
   padding: 4px var(--gutter) 10px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   overflow-anchor: none;
 }
 .thread:focus-visible {
@@ -54,6 +64,8 @@
   font-size: 0.875rem;
 }
 .prompt {
+  min-height: 44px;
+  text-align: left;
   padding: 10px 13px;
   display: flex;
   align-items: center;
@@ -110,15 +122,39 @@
 .turn {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 12px;
 }
 .my-message {
   align-self: flex-end;
   background: var(--wash);
   border-radius: 16px 16px 4px 16px;
   padding: 11px 15px;
-  max-width: 92%;
+  max-width: 88%;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reply > p {
+  font-size: 1rem;
+  line-height: 1.58;
+  overflow-wrap: anywhere;
+}
+.reply-link,
+.sharing-review {
+  min-height: 44px;
+  margin: 0;
+}
+.sharing-review {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 14px;
+  font-size: 0.875rem;
+  font-weight: 550;
+  color: var(--accent-sage);
+  background: var(--glass);
+  border-radius: var(--radius-control);
+  text-align: left;
 }
 .my-message span {
   display: flex;
@@ -140,7 +176,8 @@
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: 8px;
+  align-items: center;
 }
 .sources > span {
   display: inline-flex;
@@ -148,14 +185,21 @@
   gap: 5px;
   background: var(--glass);
   color: var(--accent-sage);
-  border-radius: 999px;
-  font-size: 0.6875rem;
+  border-radius: var(--radius-control);
+  font-size: 0.8125rem;
   font-weight: 550;
   padding: 6px 11px;
   overflow-wrap: anywhere;
 }
 .replay {
   margin: 0;
+}
+.reply-care:not(:empty) {
+  margin-top: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding-inline: 12px;
 }
 .launch-care {
   display: flex;
@@ -168,13 +212,18 @@
   font-weight: 550;
   color: var(--ink);
   font-size: 0.875rem;
-  border-top: 1px solid var(--border);
 }
-.launch-care:first-of-type {
-  margin-top: 12px;
+.launch-care + .launch-care {
+  border-top: 1px solid var(--border);
 }
 .launch-care svg {
   color: var(--accent-sage);
+  flex: none;
+}
+.launch-care small {
+  color: var(--ink-secondary);
+  font-weight: 450;
+  white-space: nowrap;
 }
 .launch-care svg:last-child {
   margin-left: auto;
@@ -213,17 +262,21 @@
   margin-top: 10px;
 }
 .composer input[aria-label] {
+  width: 100%;
+  min-width: 0;
   margin: 0;
   padding-right: 58px;
   min-height: 52px;
   background: var(--surface);
+  border-radius: 26px;
+  padding-inline-start: 18px;
 }
 .composer .icon-btn {
   position: absolute;
   right: 4px;
   background: var(--action);
   color: var(--on-action);
-  border-radius: 10px;
+  border-radius: 50%;
 }
 .composer .icon-btn:disabled {
   background: var(--surface-2);
@@ -232,6 +285,21 @@
 }
 .composer .icon-btn:enabled:hover {
   background: var(--accent-sage);
+}
+:root[data-keyboard] .friend-screen {
+  min-height: 0;
+}
+:root[data-keyboard] .compose {
+  padding-bottom: 0;
+}
+:root[data-keyboard] .composer {
+  touch-action: pan-x pinch-zoom;
+  padding-bottom: 8px;
+}
+:root[data-keyboard]
+  .friend-screen:has(.composer input:focus)
+  :is(.silent-actions, .voice-panel:has(.start-hands)) {
+  display: none;
 }
 .voice-review {
   display: grid;
@@ -262,6 +330,8 @@
   flex-wrap: wrap;
 }
 .silent-actions .text-btn {
+  min-height: 44px;
+  padding-inline: 6px;
   font-size: 0.8125rem;
 }
 
@@ -279,7 +349,30 @@
   white-space: normal;
 }
 .voice-panel .voice-controls .record {
-  min-height: 56px;
+  min-height: 48px;
+}
+.voice-panel:has(.start-hands) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.voice-panel:has(.start-hands) .voice-controls {
+  flex: 1 1 148px;
+}
+.voice-panel:has(.start-hands) .record {
+  background: var(--glass);
+  color: var(--accent-sage);
+}
+.voice-panel:has(.start-hands) .record svg {
+  flex: none;
+}
+.start-hands {
+  flex-direction: column;
+  margin-inline: auto;
+}
+.start-hands .text-btn {
+  margin: 0;
 }
 .voice-panel .voice-controls button.secondary,
 .voice-panel .voice-controls button.primary {
@@ -355,7 +448,9 @@
 
 .source-link {
   align-items: center;
-  gap: 4px 14px;
+  gap: 2px 14px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--accent-sage-soft);
 }
 .source-link small {
   display: block;
@@ -379,31 +474,53 @@
 }
 
 .assistance {
-  display: block;
-  margin-top: 0.55rem;
-  color: var(--accent-sage);
-  font-size: 0.78rem;
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
   line-height: 1.45;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.assistance small {
-  font: inherit;
-}
-.assistance button {
+.assistance summary {
   display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
   min-height: 44px;
-  margin: 0;
+  list-style: none;
+}
+.assistance summary::-webkit-details-marker {
+  display: none;
+}
+.assistance[open] {
+  flex-basis: 100%;
+}
+.assistance > div {
+  padding: 12px;
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+}
+.assistance small {
+  display: block;
+  margin-top: 4px;
+  font: inherit;
+  font-weight: 400;
 }
 
 .turn-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-top: -9px;
+  gap: 0 18px;
+  margin-top: -8px;
+}
+.turn-actions:empty {
+  display: none;
 }
 .turn-actions .text-btn {
+  margin: 0;
+  min-height: 44px;
+  color: var(--ink-secondary);
   font-size: 0.8125rem;
 }
 .message-review p,
@@ -415,6 +532,7 @@
   resize: vertical;
 }
 .sources .text-btn {
+  min-height: 44px;
   max-width: 100%;
   text-align: left;
 }

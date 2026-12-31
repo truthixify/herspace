@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { extractText } from 'unpdf';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 import { daily } from './daily-harness.mjs';
 import { reviewAccount } from './review-harness.mjs';
@@ -15,6 +16,178 @@ async function choose(page) {
   await page.getByLabel('Decision for Hemoglobin').selectOption('exclude');
   await page.getByLabel('Decision for TSH').selectOption('confirm');
 }
+const prepare = 'Choose results for a visit brief';
+test('an overlapping numeric correction stays in the form until fixed and preserves exact precision', async (t) => {
+  const {
+    click,
+    page,
+    close,
+    prepared: vault,
+  } = await daily(t, undefined, { width: 375, height: 752 }, (x) => reviewAccount(t, x));
+  await click('Vault');
+  await openRecord(page);
+  await choose(page);
+  let sent = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/review')) sent++;
+  });
+  const value = page.getByLabel('Value', { exact: true });
+  await value.fill('21.619.2');
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /one number/ })
+    .waitFor();
+  await click('Save review');
+  assert.equal(await value.getAttribute('aria-invalid'), 'true');
+  assert.equal(sent, 0);
+  assert.equal((await vault.read()).revision, 1);
+  const exact = '0.01234567890123456789';
+  await value.fill(exact);
+  assert.equal(await value.getAttribute('aria-invalid'), 'false');
+  await click('Save review');
+  await page.getByText(/Review saved. 2 results included/).waitFor();
+  assert.equal(sent, 1);
+  assert.equal((await vault.read()).decisions[0].result.value, exact);
+  await value.fill('1,234');
+  await click('Save review');
+  await page.getByText(/Review saved. 2 results included/).waitFor();
+  assert.equal(sent, 2);
+  assert.equal((await vault.read()).decisions[0].result.value, '1,234');
+  assert.deepEqual(vault.outgoing(), []);
+  await close();
+});
+test('a saved review opens with only its current results available and none chosen for the brief', async (t) => {
+  const {
+    page,
+    click,
+    button,
+    db,
+    close,
+    prepared: vault,
+  } = await daily(t, undefined, { width: 375, height: 752 }, (x) => reviewAccount(t, x));
+  await click('Vault');
+  await openRecord(page);
+  await choose(page);
+  assert.equal(await button(prepare).count(), 0);
+  await click('Save review');
+  await page.getByText(/Review saved. 2 results included/).waitFor();
+  await button(prepare).waitFor();
+  await page.getByLabel('Decision for TSH').selectOption('exclude');
+  assert.equal(await button(prepare).count(), 0);
+  await click('Close');
+  await openRecord(page);
+  await click(prepare);
+  await page.getByText(/0 chosen/).waitFor();
+  assert.equal(await page.getByLabel('Show entries').inputValue(), 'source');
+  assert.equal(
+    await page.getByLabel('From', { exact: true }).inputValue(),
+    vault.record.recorded_date,
+  );
+  assert.equal(
+    await page.getByLabel('Through', { exact: true }).inputValue(),
+    vault.record.recorded_date,
+  );
+  const values = page.getByRole('dialog').locator('.visit-choices');
+  assert.equal(await values.getByRole('checkbox').count(), 2);
+  assert.doesNotMatch(await values.innerText(), /Hemoglobin|8\.28|19\.2|Confidential/);
+  await auditScreen(page, 'light', 'Choose reviewed results');
+  await values.getByRole('checkbox', { name: /Ferritin 21\.6/ }).check();
+  await page.getByText(/1 chosen/).waitFor();
+  const response = page.waitForResponse((r) => r.url().endsWith('/api/vault/visit-brief'));
+  await click('Preview one-page brief');
+  const preview = await response;
+  assert.equal(preview.status(), 200);
+  const copy = await preview.json();
+  const pdf = await extractText(Uint8Array.from(Buffer.from(copy.pdfBase64, 'base64')), {
+    mergePages: true,
+  });
+  assert.equal(pdf.totalPages, 1);
+  const text = await page.getByRole('region', { name: 'Accessible text' }).innerText();
+  for (const version of [text, copy.markdown, pdf.text]) {
+    assert.match(version, /Ferritin 21\.6 ng\/mL/);
+    assert.doesNotMatch(version, /TSH|1\.29|Hemoglobin|8\.28|19\.2|Confidential/);
+  }
+  await click('Keep privately in Vault');
+  await button('Download one-page PDF').waitFor();
+  const row = db.prepare('SELECT selection_json FROM brief_selections').get();
+  assert.deepEqual(JSON.parse(row.selection_json).selected, [
+    { kind: 'report', id: vault.record.id, revision: 2, version: 1, field: 0 },
+  ]);
+  assert.deepEqual(vault.outgoing(), []);
+  await close();
+});
+test('a changed review never substitutes results while someone chooses them for a brief', async (t) => {
+  const {
+    page,
+    click,
+    db,
+    prepared: vault,
+    close,
+  } = await daily(t, undefined, { width: 375, height: 752 }, async (x) => {
+    const vault = await reviewAccount(t, x);
+    assert.equal((await vault.save(1)).status, 200);
+    return vault;
+  });
+  await click('Vault');
+  await openRecord(page);
+  await click(prepare);
+  await page.getByText(/0 chosen/).waitFor();
+  await page.getByRole('checkbox', { name: /Ferritin 21\.6/ }).check();
+  assert.equal((await vault.save(2, {}, vault.a.client('ios'))).status, 200);
+  await page.getByText(/This review is no longer available/).waitFor();
+  assert.equal(await page.getByRole('checkbox', { name: /Ferritin/ }).count(), 0);
+  await click('Preview one-page brief');
+  await page.getByText(/Review the selections outside this list/).waitFor();
+  assert.equal(db.prepare('SELECT count(*) n FROM brief_previews').get().n, 0);
+  assert.deepEqual(vault.outgoing(), []);
+  await close();
+});
+test('replacing a review withdraws its open PDF preview and keeps the question draft', async (t) => {
+  const {
+    page,
+    click,
+    button,
+    db,
+    close,
+    prepared: vault,
+  } = await daily(t, undefined, { width: 390, height: 752 }, async (x) => {
+    const vault = await reviewAccount(t, x);
+    assert.equal((await vault.save(1)).status, 200);
+    return vault;
+  });
+  await click('Vault');
+  await openRecord(page);
+  await click(prepare);
+  await page.getByRole('checkbox', { name: /Ferritin 21\.6/ }).check();
+  await click('Write a question');
+  const question = 'What should I ask about this result?';
+  await page.getByLabel('Question 1', { exact: true }).fill(question);
+  await click('Preview one-page brief');
+  await click('View PDF');
+  await button('Enlarge PDF').waitFor();
+  assert.equal(
+    (
+      await vault.save(
+        2,
+        { decisions: [0, 1, 2].map((index) => ({ index, action: 'exclude' })) },
+        vault.a.client('ios'),
+      )
+    ).status,
+    200,
+  );
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /A reviewed result changed/ })
+    .waitFor();
+  assert.equal(await button('Keep privately in Vault').count(), 0);
+  assert.equal(await page.getByRole('region', { name: 'PDF preview' }).count(), 0);
+  assert.equal(await page.getByText(/21\.6/).count(), 0);
+  await click('Change selection');
+  assert.equal(await page.getByLabel('Question 1', { exact: true }).inputValue(), question);
+  assert.equal(db.prepare('SELECT count(*) n FROM brief_files').get().n, 0);
+  assert.deepEqual(vault.outgoing(), []);
+  await close();
+});
 test('a narrow review shows page, unit and flags, requires a deliberate sharing choice and retains correction and exclusion', async (t) => {
   const {
     click,

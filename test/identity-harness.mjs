@@ -10,12 +10,16 @@ import { request } from 'node:http';
 import { managedServer } from '../dist/release/access/server.js';
 export const secret = () => randomBytes(32).toString('base64url');
 const id = () => randomUUID().replaceAll('-', '');
-export function isolated(t) {
+export function isolated(t, { appleLoopback = false } = {}) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'herspace-auth-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const config = managedSettings({
-    HERSPACE_ACCESS_ORIGIN: 'https://access.herspace.invalid',
-    HERSPACE_LINK_ORIGIN: 'https://open.herspace.invalid',
+    HERSPACE_ACCESS_ORIGIN: appleLoopback
+      ? 'https://access.localhost'
+      : 'https://access.herspace.invalid',
+    HERSPACE_LINK_ORIGIN: appleLoopback
+      ? 'https://return.localhost'
+      : 'https://open.herspace.invalid',
     HERSPACE_APPLE_APP_PREFIX: 'A1BCDE1234',
     HERSPACE_ANDROID_CERTIFICATES: new Array(32).fill('FF').join(':'),
     HERSPACE_ACCESS_SECRET: secret(),
@@ -41,7 +45,10 @@ export function issuer(config) {
   const fields = {
     user: 'user_' + id(),
     session: 'session_' + id(),
+    sessionOrganization: config.WORKOS_ORG_ID,
+    membershipChecks: 0,
     active: true,
+    authenticationMethod: 'Password',
     verified: true,
     claims: {},
     exchanges: 0,
@@ -51,6 +58,14 @@ export function issuer(config) {
   api.authenticateWithCode = async (options) => {
     fields.exchanges++;
     fields.options = options;
+    if (fields.selection) throw { rawData: fields.selection };
+    return authentication();
+  };
+  api.authenticateWithOrganizationSelection = async (options) => {
+    fields.selectionOptions = options;
+    return authentication();
+  };
+  function authentication() {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       sub: fields.user,
@@ -68,29 +83,52 @@ export function issuer(config) {
       input + '.' + sign('RSA-SHA256', Buffer.from(input), privateKey).toString('base64url');
     return {
       accessToken: jwt,
+      authenticationMethod: fields.authenticationMethod,
       organizationId: config.WORKOS_ORG_ID,
       user: { id: fields.user, emailVerified: fields.verified },
     };
-  };
-  api.listSessions = async () => ({
+  }
+  const retained = new Map();
+  const current = () => ({
+    id: fields.session,
+    userId: fields.user,
+    organizationId: fields.sessionOrganization,
+    status: fields.active ? 'active' : 'revoked',
+    endedAt: null,
+    expiresAt: new Date(Date.now() + 3600_000),
+    ...fields.sessionOverrides,
+  });
+  fields.retainSession = () => retained.set(fields.session, current());
+  api.listSessions = async (user) => ({
     autoPagination: async () => [
-      {
-        id: fields.session,
-        userId: fields.user,
-        organizationId: config.WORKOS_ORG_ID,
-        status: fields.active ? 'active' : 'revoked',
-        endedAt: null,
-        expiresAt: new Date(Date.now() + 3600_000),
-      },
+      current(),
+      ...Array.from(retained.values()).filter((s) => s.userId === user && s.id !== fields.session),
     ],
   });
-  api.revokeSession = async () => {
-    fields.active = false;
+  api.listOrganizationMemberships = async (options) => {
+    fields.membershipChecks++;
+    fields.membershipQuery = options;
+    if (fields.membershipUnavailable) throw new Error('Membership service unavailable.');
+    return {
+      data: fields.memberships ?? [
+        { status: 'active', userId: fields.user, organizationId: config.WORKOS_ORG_ID },
+      ],
+    };
   };
-  return { provider: hostedIdentity(config, api), fields };
+  api.revokeSession = async ({ sessionId }) => {
+    retained.delete(sessionId);
+    if (sessionId === fields.session) fields.active = false;
+  };
+  const events = {
+    listEvents: async (request) => {
+      if (!fields.events) throw new Error('Session history unavailable.');
+      return fields.events(request);
+    },
+  };
+  return { provider: hostedIdentity(config, api, events), fields };
 }
-export async function harness(t, customize = () => ({})) {
-  const { config, root } = isolated(t);
+export async function harness(t, customize = () => ({}), options) {
+  const { config, root } = isolated(t, options);
   const { provider, fields } = issuer(config);
   Object.assign(config, customize(config, fields));
   const server = managedServer(config, provider);

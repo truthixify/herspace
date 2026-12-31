@@ -1,3 +1,4 @@
+import { LoadingText } from './LoadingText';
 import { useLog } from '../native/drafts';
 import { useState, type FormEvent } from 'react';
 import { PencilLine, Plus, Sprout } from 'lucide-react';
@@ -15,6 +16,20 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
   const { profile } = data;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const eligible = data.trackingStatus === 'cycle' || data.trackingStatus === 'wellbeing';
+  const [original] = useState({
+    status: data.trackingStatus,
+    hold: profile.cycle_hold,
+    episode: data.episode?.id,
+  });
+  const stale =
+    original.status !== data.trackingStatus ||
+    original.hold !== profile.cycle_hold ||
+    original.episode !== data.episode?.id;
+  const [goal, chooseGoal] = useState<'cycle' | 'wellbeing'>(
+    data.trackingStatus === 'wellbeing' ? 'wellbeing' : 'cycle',
+  );
+  const [resume, confirmResume] = useState(false);
   const [kind, setKind] = useState<'due_date' | 'lmp_date'>(
     profile.due_date ? 'due_date' : 'lmp_date',
   );
@@ -28,7 +43,9 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) ?? '');
-    const patch: Partial<Profile> = pregnancyDates
+    if (stale) return;
+    const enable = eligible && goal === 'cycle' && (!profile.cycle_hold || resume);
+    const patch: Partial<Profile> & { resume_estimates?: string } = pregnancyDates
       ? {
           mode: 'pregnancy',
           lmp_date: kind === 'lmp_date' ? value('date') : null,
@@ -37,8 +54,16 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
       : {
           ...(value('name').trim() ? { display_name: value('name') } : {}),
           timezone: value('timezone'),
-          average_cycle_length: Number(value('length')),
-          average_period_length: Number(value('period')),
+          ...(eligible && (goal !== original.status || (goal === 'cycle' && resume))
+            ? { tracking_preference: goal }
+            : {}),
+          ...(enable && profile.cycle_hold ? { resume_estimates: profile.cycle_hold } : {}),
+          ...(enable
+            ? {
+                average_cycle_length: Number(value('length')),
+                average_period_length: Number(value('period')),
+              }
+            : {}),
           quiet_hours_start: value('start'),
           quiet_hours_end: value('end'),
         };
@@ -67,7 +92,7 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
                   <label key={field}>
                     <input
                       type="radio"
-                      className="sr-only"
+
                       name="kind"
                       checked={kind === field}
                       onChange={() => setKind(field)}
@@ -109,33 +134,67 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
                 ))}
               </select>
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            {eligible && (
               <label>
-                Cycle length (days)
-                <input
-                  required
-                  name="length"
-                  type="number"
-                  min="21"
-                  max="45"
-                  defaultValue={profile.average_cycle_length}
-                />
+                Tracking preference
+                <select
+                  value={goal}
+                  onChange={(e) => {
+                    chooseGoal(e.target.value === 'cycle' ? 'cycle' : 'wellbeing');
+                    confirmResume(false);
+                  }}
+                >
+                  <option value="wellbeing">Everyday wellbeing</option>
+                  <option value="cycle">My cycle</option>
+                </select>
+                <small>
+                  {goal === 'wellbeing'
+                    ? 'Estimates and period reminders stay off. History stays saved.'
+                    : 'Your period dates guide estimates and reminders.'}
+                </small>
               </label>
-              <label>
-                Period length (days)
+            )}
+            {eligible && goal === 'cycle' && profile.cycle_hold && (
+              <label className="recent-check">
                 <input
-                  required
-                  name="period"
-                  type="number"
-                  min="1"
-                  max="14"
-                  defaultValue={profile.average_period_length}
+                  type="checkbox"
+                  checked={resume}
+                  onChange={(e) => confirmResume(e.target.checked)}
+                  required={original.status === 'wellbeing'}
                 />
+                Resume cycle estimates and any enabled period reminders
               </label>
-            </div>
-            <p className="muted">
-              Your logged period dates take priority when estimating cycle length.
-            </p>
+            )}
+            {eligible && goal === 'cycle' && (!profile.cycle_hold || resume) && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    Cycle length (days)
+                    <input
+                      required
+                      name="length"
+                      type="number"
+                      min="21"
+                      max="45"
+                      defaultValue={profile.average_cycle_length}
+                    />
+                  </label>
+                  <label>
+                    Period length (days)
+                    <input
+                      required
+                      name="period"
+                      type="number"
+                      min="1"
+                      max="14"
+                      defaultValue={profile.average_period_length}
+                    />
+                  </label>
+                </div>
+                <p className="muted">Logged period dates take priority.</p>
+              </>
+            )}
+            {stale && <p role="alert">Tracking changed. Reopen preferences to review.</p>}
             <fieldset>
               <legend>Quiet hours</legend>
               <div className="grid grid-cols-2 gap-3">
@@ -157,8 +216,14 @@ export function ProfileSettings({ data, refresh, close, pregnancyDates = false }
           </>
         )}
         {error && <p role="alert">{error}</p>}
-        <button className="primary" disabled={saving}>
-          {saving ? 'Saving…' : pregnancyDates ? 'Save pregnancy dates' : 'Save preferences'}
+        <button className="primary" disabled={saving || stale}>
+          {saving ? (
+            <LoadingText>Saving</LoadingText>
+          ) : pregnancyDates ? (
+            'Save pregnancy dates'
+          ) : (
+            'Save preferences'
+          )}
         </button>
       </form>
     </Sheet>

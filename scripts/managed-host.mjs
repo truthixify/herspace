@@ -1,6 +1,7 @@
 import { fork } from 'node:child_process';
 import { mkdirSync, chownSync, chmodSync, lstatSync } from 'node:fs';
 import { createServer, request } from 'node:http';
+import { z } from 'zod';
 
 const role = process.argv[2];
 const env = process.env;
@@ -11,13 +12,52 @@ if (
   new URL(origin).origin !== origin
 )
   throw new Error('Configure one trusted HTTPS host.');
-const end = env.HERSPACE_HOST_UNTIL ? Date.parse(env.HERSPACE_HOST_UNTIL) : undefined;
-if (end !== undefined && (!Number.isFinite(end) || end <= Date.now()))
-  throw new Error('This hosting period has ended.');
+if (role === 'access' && env.HERSPACE_IOS_AUTH_SESSION && !env.HERSPACE_HOST_UNTIL)
+  throw new Error('Apple authentication sessions require a time-limited host.');
+const readDeadline = (value) =>
+  z.iso.datetime().safeParse(value).success ? Date.parse(value) : NaN;
+const end =
+  env.HERSPACE_HOST_UNTIL === undefined ? undefined : readDeadline(env.HERSPACE_HOST_UNTIL);
+let deadlineAt = end;
+const expired = () => deadlineAt !== undefined && Date.now() >= deadlineAt;
+if (end !== undefined && !Number.isFinite(end)) throw new Error('Invalid hosting deadline.');
+// An expired host must stay stopped under a restart-on-failure policy.
+if (expired()) process.exit(0);
+if (role === 'access' && end !== undefined) {
+  if (
+    !env.HERSPACE_RESTRICTED_MEMBER ||
+    (env.HERSPACE_PILOT_CAPACITY !== undefined && !/^[01]$/.test(env.HERSPACE_PILOT_CAPACITY))
+  )
+    throw new Error('A time-limited host requires one approved member.');
+  if (
+    (env.HERSPACE_PILOT_CAPACITY !== undefined || env.HERSPACE_PILOT_END !== undefined) &&
+    !(readDeadline(env.HERSPACE_PILOT_END) < end)
+  )
+    throw new Error('The service term must end before the hosting deadline.');
+}
+let monthly = env.HERSPACE_SPRITE_MONTHLY_CENTS;
+if (env.HERSPACE_BOOT_LIMIT !== undefined || env.HERSPACE_MONTHLY_ALLOWANCE !== undefined) {
+  if (!end || !env.HERSPACE_BOOT_LIMIT || (role === 'access') !== !!env.HERSPACE_MONTHLY_ALLOWANCE)
+    throw new Error('Incomplete private hosting allowance.');
+  const now = new Date();
+  const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  deadlineAt = Math.min(end, nextMonth, Date.now() + 295000);
+  process.umask(0o077);
+  const { reserveStart, checkMonth } = await import('./managed-budget.mjs');
+  const path = role === 'access' ? '/data/hosting.sqlite' : '/home/node/hosting.sqlite';
+  if (!reserveStart(path, env.HERSPACE_BOOT_LIMIT, end)) process.exit(0);
+  if (role === 'access') {
+    const allowed = await checkMonth(env).catch(() => false);
+    if (!allowed || expired()) process.exit(0);
+    monthly = String(allowed);
+  }
+}
 const clients = new Map();
 const children = new Set();
 const permitted = (req) => {
   if (
+    closing ||
+    expired() ||
     req.headers.host !== new URL(origin).host ||
     req.headers['x-forwarded-proto'] !== 'https' ||
     !req.url?.startsWith('/') ||
@@ -65,10 +105,10 @@ function stop(result = 0) {
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => stop());
 if (end !== undefined)
   setInterval(() => {
-    if (Date.now() >= end) stop();
+    if (expired()) stop();
   }, 1000).unref();
-function start(file, variables) {
-  const child = fork(file, [], {
+function start(file, variables, args = []) {
+  const child = fork(file, args, {
     env: { NODE_ENV: 'production', PATH: env.PATH, ...variables },
     uid: 1000,
     gid: 1000,
@@ -96,7 +136,9 @@ if (role === 'links') {
         k.startsWith('WORKOS_') ||
         k.startsWith('SPRITES_') ||
         (k.startsWith('HERSPACE_') &&
-          ![...Object.keys(declarations), 'HERSPACE_HOST_UNTIL'].includes(k)),
+          ![...Object.keys(declarations), 'HERSPACE_HOST_UNTIL', 'HERSPACE_BOOT_LIMIT'].includes(
+            k,
+          )),
     )
   )
     throw new Error('The return service cannot hold account settings.');
@@ -129,7 +171,7 @@ if (role === 'links') {
       unavailable(res, 404);
     }
   });
-  host.listen(8080, '0.0.0.0');
+  if (!closing && !expired()) host.listen(8080, '0.0.0.0');
 } else {
   const dir = '/data/registry';
   process.umask(0o077);
@@ -139,7 +181,15 @@ if (role === 'links') {
   chmodSync(dir, 0o700);
   const common = {
     HERSPACE_ACCESS_DB_PATH: dir + '/access.sqlite',
-    ...selected(['HERSPACE_SPRITES_ORG', 'HERSPACE_OWNER_IMAGE', 'HERSPACE_SCHEDULER_PUBLIC_KEY']),
+    ...selected([
+      'HERSPACE_SPRITES_ORG',
+      'HERSPACE_OWNER_IMAGE',
+      'HERSPACE_OWNER_UPDATE',
+      'HERSPACE_SCHEDULER_PUBLIC_KEY',
+      'HERSPACE_INTAKE_FILE',
+      'HERSPACE_INTAKE_SHA256',
+      'HERSPACE_INTAKE_LOCALE',
+    ]),
   };
   const access = {
     ...declarations,
@@ -148,6 +198,7 @@ if (role === 'links') {
     ...selected([
       'HERSPACE_ACCESS_ORIGIN',
       'HERSPACE_OFFLINE_MINUTES',
+      'HERSPACE_DOWNLOAD_MANIFEST_SHA256',
       'HERSPACE_ACCESS_SECRET',
       'HERSPACE_AUTHORITY_PRIVATE_KEY',
       'SPRITES_ROUTE_TOKEN',
@@ -159,6 +210,9 @@ if (role === 'links') {
       'HERSPACE_PILOT_CAPACITY',
       'HERSPACE_PILOT_BUDGET_CENTS',
       'HERSPACE_RESTRICTED_MEMBER',
+      'HERSPACE_STAGING_MEMBERS',
+      'HERSPACE_HOST_UNTIL',
+      'HERSPACE_IOS_AUTH_SESSION',
       'WORKOS_API_KEY',
       'WORKOS_ORG_ID',
       'WORKOS_CLIENT_ID',
@@ -172,27 +226,50 @@ if (role === 'links') {
       'HERSPACE_IMAGE_AUTH',
       'HERSPACE_AUTHORITY_PUBLIC_KEY',
       'HERSPACE_SPRITE_MONTHLY_CENTS',
+      'HERSPACE_QUALIFICATION_REFERENCE',
     ]),
   };
+  if (monthly !== undefined) worker.HERSPACE_SPRITE_MONTHLY_CENTS = monthly;
+  const manifest = env.HERSPACE_PROCESSOR_MANIFEST;
+  if (manifest !== undefined && !/^\/data\/registry\/[a-zA-Z0-9_-]{1,64}\.json$/.test(manifest))
+    throw new Error('Use a private processor manifest inside the registry.');
+  const reader = env.SPRITES_INVENTORY_TOKEN;
   if (
-    access.HERSPACE_PILOT_CAPACITY &&
+    reader !== undefined &&
+    (!manifest ||
+      !/^\S+$/.test(reader) ||
+      Object.values(access).includes(reader) ||
+      Object.values(worker).includes(reader))
+  )
+    throw new Error('Use a separate read-only credential with a private processor manifest.');
+  if (
+    (access.HERSPACE_PILOT_CAPACITY || manifest) &&
     (!worker.SPRITES_PROVISION_TOKEN ||
       worker.SPRITES_PROVISION_TOKEN === access.SPRITES_ROUTE_TOKEN)
   )
     throw new Error('Use distinct private worker credentials.');
-  if (
-    end !== undefined &&
-    (!access.HERSPACE_RESTRICTED_MEMBER ||
-      Date.parse(access.HERSPACE_PILOT_END) > end ||
-      Number(access.HERSPACE_PILOT_CAPACITY) > 1)
-  )
-    throw new Error('A time-limited host requires one approved member.');
   const broker = start('dist/release/access/server.js', access);
   const deadline = setTimeout(() => stop(1), 30000);
   broker.once('message', (event) => {
     if (event !== 'ready' || closing) return;
     clearTimeout(deadline);
+    if (expired()) return stop();
     if (worker.SPRITES_PROVISION_TOKEN) start('dist/release/provisioner/worker.js', worker);
+    if (manifest) {
+      const inventory = {
+        HERSPACE_ACCESS_DB_PATH: common.HERSPACE_ACCESS_DB_PATH,
+        HERSPACE_SPRITES_ORG: common.HERSPACE_SPRITES_ORG,
+        HERSPACE_OWNER_IMAGE: common.HERSPACE_OWNER_IMAGE,
+        HERSPACE_OWNER_UPDATE: common.HERSPACE_OWNER_UPDATE,
+        HERSPACE_SCHEDULER_PUBLIC_KEY: common.HERSPACE_SCHEDULER_PUBLIC_KEY,
+        HERSPACE_AUTHORITY_PUBLIC_KEY: worker.HERSPACE_AUTHORITY_PUBLIC_KEY,
+        ...(reader === undefined
+          ? { SPRITES_PROVISION_TOKEN: worker.SPRITES_PROVISION_TOKEN }
+          : { SPRITES_INVENTORY_TOKEN: reader }),
+        HERSPACE_PROCESSOR_MANIFEST: manifest,
+      };
+      start('dist/release/provisioner/worker.js', inventory, ['--watch-connections']);
+    }
     host.listen(8080, '0.0.0.0');
   });
   broker.once('exit', () => clearTimeout(deadline));

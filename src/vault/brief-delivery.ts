@@ -47,39 +47,45 @@ function parts(db: DatabaseSync, key: string) {
         .all(key),
     );
 }
-export function frozen(db: DatabaseSync, record: MedicalRecord) {
-  const key = record.id;
+export function readBriefFile(db: DatabaseSync, record: MedicalRecord) {
+  if (record.record_kind !== 'visit_brief') throw stale();
   const source = db
     .prepare(
       `SELECT b.*,s.selection_json,s.previewed_at,s.digest FROM brief_files b LEFT JOIN brief_selections s
-    ON b.profile_id=s.profile_id AND b.source_id=s.source_id WHERE b.profile_id='owner' AND b.source_id=?`,
+    ON b.profile_id=s.profile_id AND b.source_id=s.source_id WHERE b.profile_id=? AND b.source_id=?`,
     )
-    .get(key);
-  if (
-    record.profile_id !== 'owner' ||
-    record.record_kind !== 'visit_brief' ||
-    source?.outdated ||
-    !(source?.pdf instanceof Uint8Array) ||
-    !record.filename.endsWith('.pdf')
-  )
-    throw stale();
-  const pdf = Buffer.from(source.pdf),
-    markdown = record.extracted_text;
-  if (source.digest) {
+    .get(record.profile_id, record.id);
+  if (!source) return null;
+  const pdf = source.pdf instanceof Uint8Array ? Buffer.from(source.pdf) : null;
+  if (source.digest !== null) {
+    if (!pdf) throw stale();
     const digest = createHash('sha256')
       .update(
         JSON.stringify([
-          'owner',
-          key,
+          record.profile_id,
+          record.id,
           source.previewed_at,
           JSON.parse(String(source.selection_json)),
-          markdown,
+          record.extracted_text,
         ]),
       )
       .update(pdf)
       .digest('hex');
     if (digest !== source.digest) throw stale();
   }
+  return {
+    pdf,
+    outdated: !!source.outdated,
+    destination: String(source.destination),
+    markdownId: source.markdown_id ? String(source.markdown_id) : null,
+  };
+}
+export function frozen(db: DatabaseSync, record: MedicalRecord) {
+  if (record.profile_id !== 'owner' || !record.filename.endsWith('.pdf')) throw stale();
+  const source = readBriefFile(db, record);
+  if (!source?.pdf?.length || source.outdated) throw stale();
+  const pdf = source.pdf,
+    markdown = record.extracted_text;
   const pair: Artifact[] = [
     { part: 'pdf', filename: record.filename, contentType: 'application/pdf', bytes: pdf },
     {
@@ -93,8 +99,8 @@ export function frozen(db: DatabaseSync, record: MedicalRecord) {
     pdf,
     markdown,
     pair,
-    prior: String(source.destination),
-    markdownId: source.markdown_id ? String(source.markdown_id) : null,
+    prior: source.destination,
+    markdownId: source.markdownId,
   };
 }
 export function offer(space: BoxSpace, key: string, pair: Artifact[]) {
@@ -132,7 +138,13 @@ export function deliveryStatus(db: DatabaseSync, record: MedicalRecord, space?: 
   return { proofs, offer: null, changed: false };
 }
 export type Delivery = ReturnType<typeof deliveryStatus>;
-export function claim(store: Store, space: BoxSpace, record: MedicalRecord, approval?: string) {
+export function claim(
+  store: Store,
+  space: BoxSpace,
+  record: MedicalRecord,
+  approval: string | undefined,
+  verifyOnly: boolean,
+) {
   const db = store.records.connection(),
     key = record.id;
   const files = frozen(db, record),
@@ -143,6 +155,25 @@ export function claim(store: Store, space: BoxSpace, record: MedicalRecord, appr
   if (approval !== '"' + proposed.approval + '"')
     throw new HTTPError(412, 'Check the account, folder and both files again before confirming.');
   transaction(db, () => {
+    if (verifyOnly) {
+      const receipts = parts(db, key);
+      if (
+        !['box', 'partial'].includes(files.prior) ||
+        receipts.length !== 2 ||
+        record.box_file_id === files.markdownId ||
+        receipts.some(
+          (row) =>
+            !row.verified_at ||
+            !row.version ||
+            !row.file_id ||
+            row.file_id !== (row.part === 'pdf' ? record.box_file_id : files.markdownId),
+        )
+      )
+        throw new HTTPError(
+          409,
+          'Both copies need a previous verified delivery before checking again.',
+        );
+    }
     const change = db
       .prepare(
         `UPDATE brief_files SET destination='sending' WHERE profile_id='owner' AND source_id=?
@@ -203,6 +234,7 @@ export function claim(store: Store, space: BoxSpace, record: MedicalRecord, appr
       ).run(fileId, key);
   }
   function sending(item: Artifact) {
+    if (verifyOnly) throw different();
     guard();
     const row = db
       .prepare(

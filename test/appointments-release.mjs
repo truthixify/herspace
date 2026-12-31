@@ -6,6 +6,7 @@ import { runSchedulerTick } from '../src/domain/scheduler.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { planner } from './appointments-harness.mjs';
 import { reviewAccount } from './review-harness.mjs';
@@ -17,6 +18,42 @@ function expect(result, status = 200) {
 }
 const visitDue = (state) =>
   state.reminderSchedule.items.filter((entry) => entry.kind === 'appointment_prep');
+
+test('a kept page with damaged bytes, text or approval cannot be returned as a verified copy', async (t) => {
+  const { a, pick, post, range } = await planner(t);
+  const choice = await pick(null, [], range, ['Which changes should I track?']);
+  const preview = expect(await post(choice));
+  const saved = expect(await post(choice, preview.previewId));
+  const id = saved.record.id;
+  const read = () => a.web.send('vault/records?id=' + id + '&includePdf=1');
+  const readText = () => a.web.send('vault/records?id=' + id);
+  assert.equal(expect(await read()).pdfBase64, preview.pdfBase64);
+  assert.deepEqual(expect(await readText()), { text: preview.markdown });
+  const db = new DatabaseSync(a.service.env.HERSPACE_DB_PATH);
+  t.after(() => db.close());
+  const source = db.prepare('SELECT digest FROM brief_selections WHERE source_id=?').get(id);
+  const bytes = Buffer.from(preview.pdfBase64, 'base64');
+  const damaged = Buffer.from(bytes);
+  damaged[damaged.length - 1] ^= 1;
+  for (const [statement, changed, original] of [
+    ['UPDATE brief_files SET pdf=? WHERE source_id=?', damaged, bytes],
+    [
+      'UPDATE medical_records SET extracted_text=? WHERE id=?',
+      preview.markdown + ' ',
+      preview.markdown,
+    ],
+    ['UPDATE brief_selections SET digest=? WHERE source_id=?', '', source.digest],
+  ]) {
+    const update = db.prepare(statement);
+    assert.equal(update.run(changed, id).changes, 1);
+    const refused = expect(await read(), 409);
+    assert.ok(!('pdfBase64' in refused) && !('text' in refused));
+    assert.ok(!('text' in expect(await readText(), 409)));
+    update.run(original, id);
+    assert.equal(expect(await read()).pdfBase64, preview.pdfBase64);
+    assert.deepEqual(expect(await readText()), { text: preview.markdown });
+  }
+});
 async function text(preview) {
   const result = await extractText(Uint8Array.from(Buffer.from(preview.pdfBase64, 'base64')), {
     mergePages: true,

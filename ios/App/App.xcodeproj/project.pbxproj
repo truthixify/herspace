@@ -7,13 +7,25 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A99D00000000000000000919 /* SpokenReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000918 /* SpokenReply.swift */; };
+		A99D00000000000000000920 /* SpokenReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000918 /* SpokenReply.swift */; };
+		A99D00000000000000000912 /* VoiceSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000911 /* VoiceSamples.swift */; };
+		A99D00000000000000000913 /* VoiceSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000911 /* VoiceSamples.swift */; };
+		A99D00000000000000000915 /* VoiceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000914 /* VoiceCapture.swift */; };
+		A99D00000000000000000917 /* VoiceSamplesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000916 /* VoiceSamplesTests.swift */; };
+		A99D00000000000000000902 /* HostedSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000901 /* HostedSignIn.swift */; };
+		A99D00000000000000000903 /* HostedSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000901 /* HostedSignIn.swift */; };
+		A99D00000000000000000905 /* RestrictedSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000904 /* RestrictedSignInTests.swift */; };
 		A99D00000000000000000302 /* ProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000301 /* ProtectedStore.swift */; };
 		A99D00000000000000000822 /* CopyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000821 /* CopyPicker.swift */; };
+		A99D00000000000000000712 /* PrivacyShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000711 /* PrivacyShield.swift */; };
 		A99D00000000000000000812 /* PrivateCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000811 /* PrivateCopy.swift */; };
 		A99D00000000000000000303 /* ProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000301 /* ProtectedStore.swift */; };
 		A99D00000000000000000823 /* CopyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000821 /* CopyPicker.swift */; };
+		A99D00000000000000000713 /* PrivacyShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000711 /* PrivacyShield.swift */; };
 		A99D00000000000000000813 /* PrivateCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000811 /* PrivateCopy.swift */; };
 		A99D00000000000000000305 /* ProtectedDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000304 /* ProtectedDraftTests.swift */; };
+		A99D00000000000000000735 /* PrivacyShieldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000734 /* PrivacyShieldTests.swift */; };
 		A99D00000000000000000835 /* PrivateCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000834 /* PrivateCopyTests.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
@@ -25,6 +37,8 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9575E845302683A8004C1ED7 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* App.swift */; };
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
+		DE030EED102B183BD5BE8804 /* OpeningScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE030EED102B183BD5BE8803 /* OpeningScreen.swift */; };
+		DE030EED102B183BD5BE8802 /* BundledUrgentHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE030EED102B183BD5BE8801 /* BundledUrgentHelp.swift */; };
 		A99D00000000000000000202 /* PrivacyGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000201 /* PrivacyGuard.swift */; };
 		A99D00000000000000000102 /* HerSpaceDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99D00000000000000000101 /* HerSpaceDevice.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
@@ -32,10 +46,18 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A99D00000000000000000918 /* SpokenReply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenReply.swift; sourceTree = "<group>"; };
+		A99D00000000000000000911 /* VoiceSamples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSamples.swift; sourceTree = "<group>"; };
+		A99D00000000000000000914 /* VoiceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCapture.swift; sourceTree = "<group>"; };
+		A99D00000000000000000916 /* VoiceSamplesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/VoiceSamplesTests.swift; sourceTree = "<group>"; };
+		A99D00000000000000000901 /* HostedSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedSignIn.swift; sourceTree = "<group>"; };
+		A99D00000000000000000904 /* RestrictedSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/RestrictedSignInTests.swift; sourceTree = "<group>"; };
 		A99D00000000000000000301 /* ProtectedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedStore.swift; sourceTree = "<group>"; };
 		A99D00000000000000000821 /* CopyPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyPicker.swift; sourceTree = "<group>"; };
+		A99D00000000000000000711 /* PrivacyShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyShield.swift; sourceTree = "<group>"; };
 		A99D00000000000000000811 /* PrivateCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateCopy.swift; sourceTree = "<group>"; };
 		A99D00000000000000000304 /* ProtectedDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/ProtectedDraftTests.swift; sourceTree = "<group>"; };
+		A99D00000000000000000734 /* PrivacyShieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/PrivacyShieldTests.swift; sourceTree = "<group>"; };
 		A99D00000000000000000834 /* PrivateCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDeviceTests/PrivateCopyTests.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -48,6 +70,8 @@
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9575E844302683A6004C1ED7 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
+		DE030EED102B183BD5BE8803 /* OpeningScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpeningScreen.swift; sourceTree = "<group>"; };
+		DE030EED102B183BD5BE8801 /* BundledUrgentHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundledUrgentHelp.swift; sourceTree = "<group>"; };
 		A99D00000000000000000201 /* PrivacyGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyGuard.swift; sourceTree = "<group>"; };
 		A99D00000000000000000101 /* HerSpaceDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerSpaceDevice.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
@@ -74,7 +98,10 @@
 				504EC3061FED79650016851F /* App */,
 				E05C00201BAD4081807A5B12 /* CompanionTests.swift */,
 				A99D00000000000000000304 /* ProtectedDraftTests.swift */,
+				A99D00000000000000000734 /* PrivacyShieldTests.swift */,
 				A99D00000000000000000834 /* PrivateCopyTests.swift */,
+				A99D00000000000000000916 /* VoiceSamplesTests.swift */,
+				A99D00000000000000000904 /* RestrictedSignInTests.swift */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -93,9 +120,16 @@
 			isa = PBXGroup;
 			children = (
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
+				DE030EED102B183BD5BE8803 /* OpeningScreen.swift */,
+				DE030EED102B183BD5BE8801 /* BundledUrgentHelp.swift */,
 				A99D00000000000000000201 /* PrivacyGuard.swift */,
+				A99D00000000000000000901 /* HostedSignIn.swift */,
 				A99D00000000000000000301 /* ProtectedStore.swift */,
 				A99D00000000000000000821 /* CopyPicker.swift */,
+				A99D00000000000000000911 /* VoiceSamples.swift */,
+				A99D00000000000000000914 /* VoiceCapture.swift */,
+				A99D00000000000000000918 /* SpokenReply.swift */,
+				A99D00000000000000000711 /* PrivacyShield.swift */,
 				A99D00000000000000000811 /* PrivateCopy.swift */,
 				A99D00000000000000000101 /* HerSpaceDevice.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
@@ -237,9 +271,16 @@
 				9575E845302683A8004C1ED7 /* App.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
+				DE030EED102B183BD5BE8804 /* OpeningScreen.swift in Sources */,
+				DE030EED102B183BD5BE8802 /* BundledUrgentHelp.swift in Sources */,
 				A99D00000000000000000202 /* PrivacyGuard.swift in Sources */,
+				A99D00000000000000000902 /* HostedSignIn.swift in Sources */,
 				A99D00000000000000000302 /* ProtectedStore.swift in Sources */,
 				A99D00000000000000000822 /* CopyPicker.swift in Sources */,
+				A99D00000000000000000912 /* VoiceSamples.swift in Sources */,
+				A99D00000000000000000915 /* VoiceCapture.swift in Sources */,
+				A99D00000000000000000919 /* SpokenReply.swift in Sources */,
+				A99D00000000000000000712 /* PrivacyShield.swift in Sources */,
 				A99D00000000000000000812 /* PrivateCopy.swift in Sources */,
 				A99D00000000000000000102 /* HerSpaceDevice.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
@@ -260,8 +301,15 @@
 			files = (
 				A99D00000000000000000303 /* ProtectedStore.swift in Sources */,
 				A99D00000000000000000823 /* CopyPicker.swift in Sources */,
+				A99D00000000000000000913 /* VoiceSamples.swift in Sources */,
+				A99D00000000000000000917 /* VoiceSamplesTests.swift in Sources */,
+				A99D00000000000000000920 /* SpokenReply.swift in Sources */,
+				A99D00000000000000000903 /* HostedSignIn.swift in Sources */,
+				A99D00000000000000000905 /* RestrictedSignInTests.swift in Sources */,
+				A99D00000000000000000713 /* PrivacyShield.swift in Sources */,
 				A99D00000000000000000813 /* PrivateCopy.swift in Sources */,
 				A99D00000000000000000305 /* ProtectedDraftTests.swift in Sources */,
+				A99D00000000000000000735 /* PrivacyShieldTests.swift in Sources */,
 				A99D00000000000000000835 /* PrivateCopyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

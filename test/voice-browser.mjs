@@ -3,6 +3,51 @@ import assert from 'node:assert/strict';
 import { capture, begin, stop } from './voice-harness.mjs';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 
+test('a stalled microphone releases the draft and a late stream is stopped without recording', async (t) => {
+  const { page, button, click, openMic, cleared, sent, calls, stored, close } = await capture(t);
+  await page.clock.install({ time: new Date() });
+  await openMic();
+  const input = page.getByLabel('Your message');
+  await input.fill('Keep my draft');
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const getUserMedia = devices.getUserMedia;
+    devices.getUserMedia = async () => {
+      devices.getUserMedia = getUserMedia;
+      await new Promise((resolve) => (window.finishPermission = resolve));
+      window.lateTrack = new MediaStreamTrackGenerator({ kind: 'audio' });
+      return new MediaStream([window.lateTrack]);
+    };
+  });
+  await click(begin);
+  await button('Waiting for mic…').waitFor();
+  assert.equal(await button('Waiting for mic…').locator('.loading-dots').count(), 1);
+  assert.equal(await page.getByRole('timer').count(), 0);
+  await page.clock.fastForward(30001);
+  await page.getByText(/Microphone didn’t start/).waitFor();
+  assert.equal(await input.inputValue(), 'Keep my draft');
+  assert.ok(await input.isEnabled());
+  await page.evaluate(() => window.finishPermission());
+  await page.waitForFunction(() => window.lateTrack?.readyState === 'ended');
+  assert.equal(
+    await page
+      .getByRole('main', { name: 'Homegirl' })
+      .getByRole('button', { name: 'Get urgent help' })
+      .count(),
+    0,
+  );
+  assert.equal(await button('Get urgent help').count(), 1);
+  await click('Get urgent help');
+  await page.getByRole('dialog', { name: 'Get urgent help' }).getByRole('alert').waitFor();
+  await click('Close');
+  await cleared();
+  assert.equal(sent(), 0);
+  assert.equal(stored(), 0);
+  assert.equal(calls().length, 0);
+  await button(begin).waitFor();
+  await close();
+});
+
 test('review, trim and explicitly send the chosen WAV section with a keyboard', async (t) => {
   const {
     click,
@@ -126,6 +171,8 @@ test('route changes, app interruption, pending permission, device revocation and
   });
   await click(begin);
   await button('Waiting for mic…').waitFor();
+  assert.equal(await button('Waiting for mic…').locator('.loading-dots').count(), 1);
+  assert.equal(await page.getByRole('timer').count(), 0);
   await click('Cancel');
   await page.evaluate(() => window.allowMicrophone());
   await page.waitForFunction(() => window.delayedTrack?.readyState === 'ended');
@@ -169,6 +216,21 @@ test('route changes, app interruption, pending permission, device revocation and
     .first()
     .waitFor();
   await cleared();
+  assert.equal(await button(begin).count(), 0);
+  assert.equal(await button('Quick check-in').count(), 1);
+  await click('Today');
+  assert.equal(await button('Talk to Homegirl').count(), 0);
+  await click('Message Homegirl');
+  const message = page.getByLabel('Your message', { exact: true });
+  await message.fill('What helped last time?');
+  await click('Review voice sharing');
+  const choices = page.getByRole('dialog', { name: 'Use voice?' });
+  await choices.getByText('What Deepgram receives').waitFor();
+  await choices.getByRole('button', { name: 'Reauthorize sharing' }).waitFor();
+  await click('Close');
+  assert.equal(await message.inputValue(), 'What helped last time?');
+  await message.fill('');
+  assert.equal(sent(), 0);
   assert.equal(await button(begin).count(), 0);
   await permit();
   await button(begin).waitFor();
@@ -268,8 +330,10 @@ test('denial, unavailable format, recorder failure, empty sound, size ceiling an
   assert.equal(await input.inputValue(), 'Draft to keep');
   assert.equal(
     await page.locator('main').getByRole('button', { name: 'Get urgent help' }).count(),
-    1,
+    0,
   );
+  assert.equal(await page.getByRole('button', { name: 'Get urgent help' }).count(), 1);
+  assert.ok(await page.getByRole('button', { name: 'Get urgent help' }).isEnabled());
   await auditScreen(page, 'light', 'Unassessed audio');
   await close();
 });

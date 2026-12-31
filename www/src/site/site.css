@@ -923,8 +923,10 @@
     align-items: flex-start;
   }
   .site-bottom nav {
-    flex-wrap: wrap;
-    gap: 10px 24px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, auto));
+    overflow-wrap: anywhere;
+    gap: 0 clamp(10px, 5vw, 24px);
   }
 }
 @media (max-width: 359px) {
@@ -953,4 +955,17 @@
     font-size: 11px;
     padding: 0 3px;
   }
+}
+
+.site-wrap .site-bottom nav {
+  flex-wrap: wrap;
+}
+.site-wrap #access,
+.site-wrap #help {
+  scroll-margin-block-start: 32px;
+}
+.site-wrap a.support-address {
+  display: inline;
+  overflow-wrap: anywhere;
+  font-size: inherit;
 }

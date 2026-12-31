@@ -1,5 +1,10 @@
 import { expect, it, vi } from 'vitest';
-import { Delivery, requests, type DeliveryBridge } from '../www/src/native/delivery.js';
+import {
+  Delivery,
+  requests,
+  nextScheduleCheck,
+  type DeliveryBridge,
+} from '../www/src/native/delivery.js';
 import type { FutureReminder, ReminderSchedule } from '../src/domain/reminder-plan.js';
 import { recorderFormat, recordingType } from '../src/domain/audio-format.js';
 
@@ -48,8 +53,10 @@ function device() {
       }
     }),
     pulse: vi.fn(async (_kind: string) => {}),
-    clearDelivered: vi.fn(async () => {
-      delivered.length = 0;
+    delivered: vi.fn(async () => [...delivered]),
+    clearDelivered: vi.fn(async (ids?: number[]) => {
+      for (let i = delivered.length - 1; i >= 0; i--)
+        if (!ids || ids.includes(delivered[i]!)) delivered.splice(i, 1);
     }),
   } satisfies DeliveryBridge;
   const clock = () => time;
@@ -325,4 +332,333 @@ it('replaces the full plan when more than 256 cancellations separate two snapsho
   await d.restart().sync('owner', next, true);
   expect(d.pending.size).toBe(1);
   expect(d.api.remove).toHaveBeenCalledWith(prior);
+});
+
+it('withdraws only period requests offline, preserves other reminders and checks a stale OS cancellation', async () => {
+  const { app, pending, api, restart, delivered } = device();
+  const period = {
+    ...item('expected', 120),
+    kind: 'period_upcoming' as const,
+    marker: '83420bbf-75ea-46e4-acac-45401435afbf',
+  };
+  const water = {
+    ...item('water', 150),
+    kind: 'hydration' as const,
+    marker: 'db22a0fb-50e2-45d3-a2bd-def46d0475f3',
+  };
+  const plan = snapshot(40, [period, water]);
+  await app.sync('owner', plan, true);
+  expect(pending.size).toBe(2);
+  const reopened = restart();
+  api.remove.mockImplementationOnce(async () => {});
+  await expect(reopened.silenceOffline([period.marker])).rejects.toThrow(/Earlier reminders/);
+  await reopened.silenceOffline([period.marker]);
+  expect([...pending.values()].map((v) => v.stamp)).toEqual([water.marker]);
+  const paused = await reopened.sync('owner', plan, true, false, false, true);
+  expect(paused?.confirmed).toBe(true);
+  expect(paused?.registered).toEqual([water.marker]);
+  expect([...pending.values()].map((v) => v.stamp)).toEqual([water.marker]);
+  await reopened.sync('owner', snapshot(41, [water]), true);
+  expect(await reopened.sync('owner', plan, true)).toBeUndefined();
+  expect([...pending.values()].map((v) => v.stamp)).toEqual([water.marker]);
+  delivered.push(1);
+  await reopened.silenceOffline();
+  expect(pending.size).toBe(0);
+  expect(delivered).toEqual([]);
+});
+
+it('a changed date withdraws just the delivered and pending period alerts, preserving care and hydration', async () => {
+  const { app, pending, advance, delivered, restart } = device();
+  const plan = snapshot(3, [
+    { ...item('period', 2), kind: 'period_upcoming', marker: crypto.randomUUID() },
+    { ...item('care', 3), kind: 'relief_checkin', marker: crypto.randomUUID() },
+    { ...item('timer', 8), kind: 'care_timer', marker: crypto.randomUUID() },
+    { ...item('period2', 9), kind: 'period_upcoming', marker: crypto.randomUUID() },
+    { ...item('water', 10), kind: 'hydration', marker: crypto.randomUUID() },
+  ]);
+  const ids: number[] = [];
+  const index = {
+    read: () => ids,
+    save: async (next: number[]) => {
+      ids.splice(0, ids.length, ...next);
+    },
+  };
+  await app.sync('owner', plan, true, false, false, false, index);
+  const [period, care, timer, later, water] = [...pending.keys()];
+  expect(ids).toEqual([period, later]);
+  advance(4);
+  expect(delivered).toEqual([period, care]);
+  await restart().silenceChanged('dates', plan, index);
+  expect(delivered).toEqual([care]);
+  expect([...pending.keys()]).toEqual([timer, water]);
+});
+
+it('withdraws delivered period notices after a restart without removing delivered or pending hydration', async () => {
+  const { app, pending, api, advance, restart, delivered } = device();
+  const prep = {
+    ...item('cycle', 10),
+    kind: 'period_upcoming' as const,
+    marker: crypto.randomUUID(),
+  };
+  const water = { ...item('water', 15), kind: 'hydration' as const, marker: crypto.randomUUID() };
+  const later = {
+    ...water,
+    ...item('later', 30),
+    kind: 'hydration' as const,
+    marker: crypto.randomUUID(),
+  };
+  const plan = snapshot(10, [prep, water, later]);
+  const ids: number[] = [];
+  const ledger = {
+    read: () => ids,
+    save: async (next: number[]) => {
+      ids.splice(0, ids.length, ...next);
+    },
+  };
+  await app.sync('owner', plan, true, false, false, false, ledger);
+  const [periodId, waterId, pendingId] = [...pending.keys()];
+  expect(ids).toEqual([periodId]);
+  advance(16);
+  expect(delivered).toEqual([periodId, waterId]);
+  const reopened = restart();
+  api.clearDelivered.mockImplementationOnce(async () => {});
+  await expect(reopened.silenceOffline([prep.marker], ids)).rejects.toThrow(/Earlier reminders/);
+  await reopened.silenceOffline([prep.marker], ids);
+  expect(delivered).toEqual([waterId]);
+  expect([...pending.keys()]).toEqual([pendingId]);
+  expect(api.clearDelivered).toHaveBeenLastCalledWith([periodId]);
+});
+
+it('keeps a valid visible notice until a hold, even if its cancellation has fallen out of the snapshot', async () => {
+  const { app, pending, api, advance, restart, delivered } = device();
+  const period = {
+    ...item('owner:period_upcoming:date', 1),
+    kind: 'period_upcoming' as const,
+    marker: crypto.randomUUID(),
+  };
+  let saved: number[] = [];
+  const ledger = {
+    read: () => saved,
+    save: async (ids: number[]) => {
+      saved = ids;
+    },
+  };
+  await app.sync('owner', snapshot(20, [period]), true, false, false, false, ledger);
+  const [id] = [...pending.keys()];
+  advance(2);
+  const after = snapshot(
+    22,
+    [],
+    'UTC',
+    Array.from({ length: 256 }, (_, n) => 'old-' + n),
+  );
+  await restart().sync('owner', after, true, false, false, false, ledger);
+  expect(delivered).toEqual([id]);
+  expect(saved).toEqual([id]);
+  api.clearDelivered.mockImplementationOnce(async () => {});
+  await expect(restart().sync('owner', after, true, false, false, true, ledger)).rejects.toThrow(
+    /Earlier reminders/,
+  );
+  expect(saved).toEqual([id]);
+  const checked = await restart().sync('owner', after, true, false, false, true, ledger);
+  expect(checked?.confirmed).toBe(true);
+  expect(delivered).toEqual([]);
+  expect(saved).toEqual([]);
+});
+
+it('recovers period IDs from the service cancellation list after an upgrade with no local index', async () => {
+  const { app, pending, advance, restart, delivered } = device();
+  const period = {
+    ...item('owner:period_upcoming:date', 1),
+    kind: 'period_upcoming' as const,
+    marker: crypto.randomUUID(),
+  };
+  const water = { ...item('owner:hydration:later', 1), kind: 'hydration' as const };
+  await app.sync('owner', snapshot(10, [period, water]), true);
+  const other = [...pending].find(([, n]) => n.stamp !== period.marker)![0];
+  advance(2);
+  await restart().sync(
+    'owner',
+    snapshot(11, [], 'UTC', [period.id, water.id]),
+    true,
+    false,
+    false,
+    true,
+  );
+  expect(delivered).toEqual([other]);
+});
+
+it('never cancels a still-eligible OS delivery at its due instant and never enqueues it again', async () => {
+  const { app, pending, restart, api } = device();
+  const due = { ...item('now', 1), marker: crypto.randomUUID(), kind: 'period_upcoming' as const };
+  const later = { ...item('water', 7), marker: crypto.randomUUID(), kind: 'hydration' as const };
+  await app.sync('owner', snapshot(1, [due, later]), true);
+  const [id, second] = [...pending.keys()];
+  const elapsed = new Delivery(api, () => at + 60010);
+  const refreshed = {
+    ...snapshot(2, [later], 'UTC', [due.id]),
+    inFlight: [
+      { marker: due.marker, kind: due.kind, expiresAt: new Date(at + 300000).toISOString() },
+    ],
+  };
+  const first = await elapsed.sync('owner', snapshot(1, [due, later]), true);
+  expect(first?.confirmed).toBe(true);
+  expect(first?.awaitingDueSnapshot).toBe(true);
+  const justEarly = {
+    ...snapshot(1, [due, later]),
+    generatedAt: new Date(at + 59600).toISOString(),
+  };
+  expect(nextScheduleCheck(justEarly, at + 60010)).toBe(at + 60410);
+  expect([...pending.keys()]).toEqual([id, second]);
+  const status = await elapsed.sync('owner', refreshed, true);
+  expect(status?.confirmed).toBe(true);
+  expect(status?.awaitingDueSnapshot).toBe(false);
+  expect(status?.registered).toEqual([later.marker]);
+  expect([...pending.keys()]).toEqual([id, second]);
+  expect(api.remove).not.toHaveBeenCalled();
+  await restart().sync('owner', refreshed, true, false, false, true);
+  expect([...pending.keys()]).toEqual([second]);
+  await elapsed.sync('owner', refreshed, true);
+  expect([...pending.keys()]).toEqual([second]);
+  expect(api.add).toHaveBeenCalledTimes(1);
+});
+
+it('still reports immediate withdrawal during a clock mismatch and retires a stored-only request', async () => {
+  const { app, pending, api, deny } = device();
+  const due = { ...item('scheduled', 1), marker: crypto.randomUUID() };
+  await app.sync('owner', snapshot(1, [due]), true);
+  const [id] = pending.keys();
+  const elapsed = new Delivery(api, () => at + 60010);
+  const stored = { id: id!, stamp: due.marker, registered: false };
+  api.pending.mockResolvedValueOnce([stored]);
+  deny();
+  const state = await elapsed.sync('owner', snapshot(1, [due]), true);
+  expect(state?.awaitingDueSnapshot).toBe(false);
+  expect(state?.permission).toBe('denied');
+  expect(pending.size).toBe(0);
+});
+
+it('an expired or unconfirmed in-flight marker cannot keep an obsolete request', async () => {
+  const { app, pending, api } = device();
+  const held = { ...item('held', 1), marker: crypto.randomUUID() };
+  const revoked = { ...item('revoked', 1), marker: crypto.randomUUID() };
+  await app.sync('owner', snapshot(1, [held, revoked]), true);
+  const next = new Delivery(api, () => at + 120000);
+  await next.sync(
+    'owner',
+    {
+      ...snapshot(2, []),
+      inFlight: [
+        { marker: held.marker, kind: held.kind, expiresAt: new Date(at + 120000).toISOString() },
+      ],
+    },
+    true,
+  );
+  expect(pending.size).toBe(0);
+});
+
+it('does not count a visible Android storage record as one of sixty pending slots', async () => {
+  const { pending, api, app, delivered } = device();
+  const sequence = Array.from({ length: 61 }, (_, n) => ({
+    ...item('daily-' + n, n + 1),
+    marker: crypto.randomUUID(),
+  }));
+  const plan = snapshot(1, sequence);
+  await app.sync('owner', plan, true);
+  const first = [...pending.keys()][0]!;
+  const later = new Delivery(api, () => at + 61000);
+  const beforeDisplay = await later.sync('owner', plan, true);
+  expect(beforeDisplay?.count).toBe(59);
+  expect(beforeDisplay?.limited).toBe(true);
+  expect(pending.size).toBe(60);
+  delivered.push(first);
+  const after = await later.sync('owner', plan, true);
+  expect(after).toMatchObject({ confirmed: true, limited: false, count: 60 });
+  expect(after?.registered).toEqual(sequence.slice(1).map((r) => r.marker));
+  expect(delivered).toEqual([first]);
+  expect(api.remove).not.toHaveBeenCalled();
+  expect(api.add).toHaveBeenCalledTimes(2);
+  expect(api.add.mock.calls[1]![0]).toHaveLength(1);
+});
+
+function deviceLedger() {
+  let periods: number[] = [];
+  let local: { id: number; marker: string }[] = [];
+  return {
+    read: () => periods,
+    registrations: () => local,
+    save: async (ids: number[], next: typeof local = []) => {
+      periods = ids;
+      local = next;
+    },
+  };
+}
+
+it('keeps a period cancellation key between leaving pending and arriving on screen', async () => {
+  const { app, pending, restart, advance, delivered } = device();
+  const ledger = deviceLedger();
+  const prep = {
+    ...item('prep', 1),
+    marker: crypto.randomUUID(),
+    kind: 'period_upcoming' as const,
+  };
+  await app.sync('me', snapshot(1, [prep]), true, false, false, false, ledger);
+  const [id] = pending.keys();
+  advance(1);
+  delivered.splice(0);
+  const finishing = {
+    ...snapshot(2, []),
+    inFlight: [
+      { marker: prep.marker, kind: prep.kind, expiresAt: new Date(at + 300000).toISOString() },
+    ],
+  };
+  await restart().sync('me', finishing, true, false, false, false, ledger);
+  expect(ledger.read()).toEqual([id]);
+  delivered.push(id!, 4321);
+  await restart().silenceOffline([], ledger.read());
+  expect(delivered).toEqual([4321]);
+});
+
+it('withdraws only retired local notices after another device acts, a snooze or expiry', async () => {
+  const { app, pending, restart, advance, delivered, api } = device();
+  const ledger = deviceLedger();
+  const first = { ...item('earlier', 1), marker: crypto.randomUUID() };
+  const second = { ...item('second', 2), marker: crypto.randomUUID() };
+  const third = { ...item('third', 3), marker: crypto.randomUUID() };
+  const plan = { ...snapshot(1, [first, second, third]), inFlight: [] };
+  await app.sync('me', plan, true, false, false, false, ledger);
+  const [a, b, c] = [...pending.keys()];
+  advance(3);
+  delivered.push(7890);
+  const next = {
+    ...snapshot(2, []),
+    inFlight: [second, third].map(({ marker, kind }) => ({
+      marker,
+      kind,
+      expiresAt: new Date(at + 300000).toISOString(),
+    })),
+  };
+  api.clearDelivered.mockImplementationOnce(async () => {});
+  await expect(restart().sync('me', next, true, false, false, false, ledger)).rejects.toThrow(
+    /Earlier reminders/,
+  );
+  expect(ledger.registrations().map((entry) => entry.id)).toContain(a);
+  await restart().sync('me', next, true, false, false, false, ledger);
+  expect(delivered).toEqual([b, c, 7890]);
+  const later = {
+    ...item('second', 17, 3),
+    marker: crypto.randomUUID(),
+    status: 'snoozed' as const,
+  };
+  const moved = { ...snapshot(3, [later]), inFlight: next.inFlight.slice(1) };
+  expect(nextScheduleCheck(moved, at + 180000)).toBe(at + 300000);
+  expect(nextScheduleCheck(moved, at + 300000)).toBe(Date.parse(later.dueAt));
+  await restart().sync('me', moved, true, false, false, false, ledger);
+  expect(delivered).toEqual([c, 7890]);
+  expect(pending.get(b!)?.stamp).toBe(later.marker);
+  advance(2);
+  await restart().sync('me', moved, true, false, false, false, ledger);
+  expect(delivered).toEqual([7890]);
+  expect(ledger.registrations()).toEqual([{ id: b, marker: later.marker }]);
+  expect(pending.size).toBe(1);
 });

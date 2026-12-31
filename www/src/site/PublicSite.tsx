@@ -16,6 +16,13 @@ import { useTheme } from '../hooks/useTheme';
 import { useCalmMotion } from '../motion';
 import { HeroPhoneShowcase } from './HeroPhoneShowcase';
 import { DownloadPage } from './Download';
+import {
+  AccessTerms,
+  AvailabilityLabel,
+  AvailabilityProvider,
+  SupportContact,
+  useAvailability,
+} from './Availability';
 import architecture from '../../../docs/images/herspace-architecture.svg';
 import './site.css';
 
@@ -34,6 +41,7 @@ function Brand() {
   );
 }
 function Header() {
+  const status = useAvailability();
   const { dark, setDark } = useTheme();
   const [expanded, toggle] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -81,7 +89,7 @@ function Header() {
           {dark ? <Sun size={19} /> : <Moon size={19} />}
         </button>
         <a href="/app" className="site-open">
-          Open app <ArrowUpRight size={16} />
+          {status?.signIn ? 'Sign in' : 'Open app'} <ArrowUpRight size={16} />
         </a>
       </div>
     </header>
@@ -124,9 +132,11 @@ function Home() {
           </div>
           <small>
             <LockKeyhole size={14} />{' '}
-            {__HERSPACE_DEV__
-              ? 'Local preview · Use fictional details only'
-              : 'Personal enrollment is closed'}
+            {__HERSPACE_DEV__ ? (
+              'Local preview · Use fictional details only'
+            ) : (
+              <AvailabilityLabel />
+            )}
           </small>
         </motion.div>
         <HeroPhoneShowcase />
@@ -230,7 +240,7 @@ function Recipients() {
 function Limits() {
   return (
     <section className="site-line">
-      <h2>When you need help</h2>
+      <h2 id="help">When you need help</h2>
       <div>
         <p>
           HerSpace helps you track and prepare for a visit. It cannot diagnose, prescribe or monitor
@@ -247,6 +257,7 @@ function Limits() {
           For a technical problem, share only the error reference with support. Keep names, records,
           screenshots and sign-in details private.
         </p>
+        {!__HERSPACE_DEV__ && <SupportContact />}
       </div>
     </section>
   );
@@ -325,7 +336,7 @@ function Privacy() {
         <p>
           {__HERSPACE_DEV__
             ? 'This local preview is for fictional data. Personal enrollment is closed. No real providers are connected here.'
-            : 'The public site does not read your health records. Personal enrollment is closed.'}
+            : 'The public site does not read your health records. Review how HerSpace uses your information before you sign in.'}
         </p>
       </header>
       <section className="site-line">
@@ -346,6 +357,7 @@ function Privacy() {
           )}
         </div>
       </section>
+      {!__HERSPACE_DEV__ && <AccessTerms />}
       <section className="site-line">
         <h2>A personal account</h2>
         <div>
@@ -404,39 +416,49 @@ export default function PublicSite() {
   const Page = current?.Page;
   useEffect(() => {
     document.title = 'HerSpace · ' + (current?.title ?? 'Page unavailable');
+    if (location.hash === '#help' || location.hash === '#access')
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [current]);
   return (
-    <div className="site-wrap">
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-      <Header />
-      <main id="main">
-        {Page ? (
-          <Page />
-        ) : (
-          <header className="page-intro">
-            <h1>This page isn’t here.</h1>
-            <a href="/" className="site-link">
-              Go to HerSpace <ArrowRight size={18} />
-            </a>
-          </header>
-        )}
-      </main>
-      <footer className="site-bottom">
-        <Brand />
-        <nav aria-label="Footer">
-          {links.map(([path, label]) => (
-            <a key={path} href={path}>
-              {label}
-            </a>
-          ))}
-        </nav>
-        <small>
-          <Leaf size={15} />{' '}
-          {__HERSPACE_DEV__ ? 'Fictional examples only' : 'Illustrations show examples'}
-        </small>
-      </footer>
-    </div>
+    <AvailabilityProvider>
+      <div className="site-wrap">
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+        <Header />
+        <main id="main">
+          {Page ? (
+            <Page />
+          ) : (
+            <header className="page-intro">
+              <h1>This page isn’t here.</h1>
+              <a href="/" className="site-link">
+                Go to HerSpace <ArrowRight size={18} />
+              </a>
+            </header>
+          )}
+        </main>
+        <footer className="site-bottom">
+          <Brand />
+          <nav aria-label="Footer">
+            {links.map(([path, label]) => (
+              <a key={path} href={path}>
+                {label}
+              </a>
+            ))}
+            {!__HERSPACE_DEV__ && (
+              <>
+                <a href="/privacy#access">Terms</a>
+                <a href="/privacy#help">Help</a>
+              </>
+            )}
+          </nav>
+          <small>
+            <Leaf size={15} />{' '}
+            {__HERSPACE_DEV__ ? 'Fictional examples only' : 'Illustrations show examples'}
+          </small>
+        </footer>
+      </div>
+    </AvailabilityProvider>
   );
 }

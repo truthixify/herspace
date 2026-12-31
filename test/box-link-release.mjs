@@ -132,3 +132,23 @@ test('cancelled, revoked, untrusted and uncertain Box handoffs leave no active r
   assert.equal(effects.connections[0].sprite_count, 0);
   assert.equal(effects.calls.filter((r) => r.endsWith('/callback')).length, 1);
 });
+
+test('a Fly-prefixed Box identity stays bound to the same numeric account across consent and inventory', async (t) => {
+  const s = await privateServices(t);
+  const a = await s.account();
+  await withPartners(s, a, []);
+  const { effects } = await boxBroker(t, s);
+  effects.account = 'box_7310151';
+  const { status, body } = await finish(s, a.web);
+  assert.equal(status, 200);
+  assert.equal(body.account, '7310151');
+  assert.equal(effects.connections[0].sprite_count, 0);
+  assert.equal(
+    (await a.web.send('box/connect', { body: { confirmation: body.confirmation } })).status,
+    200,
+  );
+  assert.equal(effects.connections[0].sprite_count, 1);
+  effects.connections[0].provider_account_id = 'box_7310152';
+  assert.equal((await a.web.send('box/disconnect', { body: {} })).status, 409);
+  assert.equal(effects.connections[0].sprite_count, 1);
+});

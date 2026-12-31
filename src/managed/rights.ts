@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { transaction } from '../storage/db.js';
-import { setCookie } from '../access/sessions.js';
+import { scopeReceipt } from '../connectors/assignment.js';
+import { digest, setCookie } from '../access/sessions.js';
 import { HTTPError, jsonBody } from '../server/http.js';
 import type { Allocation } from '../provisioning/ledger.js';
 import type { Client } from './attempts.js';
@@ -9,36 +10,24 @@ import { choiceBytes } from './choice.js';
 import { sha } from '../personal/delegation.js';
 import type { DeviceSessions } from './devices.js';
 import { deviceCookie, enrolled, unavailable, type DeviceAccess } from './authorization.js';
-import { dispatch, smallResult, type PersonalRoutes } from './routing.js';
+import {
+  dispatch,
+  smallResult,
+  syncRemovalReceipts,
+  verifyDestination,
+  type PersonalRoutes,
+} from './routing.js';
 
-const reply = z.strictObject({
-  id: z.uuid(),
-  createdAt: z.iso.datetime(),
-  activeBy: z.iso.datetime(),
-  backupsBy: z.iso.datetime(),
-  activeAt: z.iso.datetime().nullable(),
-  active: z.enum(['retained', 'blocked', 'pending', 'removed']),
-  activeOverdue: z.boolean(),
-  memory: z.enum([
-    'not-shared',
-    'awaiting-approval',
-    'pending',
-    'processing',
-    'blocked',
-    'verified-removed',
-  ]),
-  backups: z.enum(['not-requested', 'suppressed', 'expiry-unverified', 'verified-expired']),
-  box: z.literal('owner-controlled'),
-  downloads: z.literal('owner-controlled'),
-  otherProviders: z.literal('check-retention'),
-  devices: z.enum(['not-requested', 'clear-on-contact']),
-});
+import { removalReceipt as reply, canRetire } from '../access/removal-receipt.js';
+
 const pending = z.object({
   environment: z.uuid(),
   operation: z.uuid(),
   created: z.int(),
   cleanup: z.int(),
   result: z.string().nullable(),
+  blocked: z.int().nullish(),
+  verified: z.int().nullish(),
 });
 type Closure = z.infer<typeof pending>;
 const unknown = () => new HTTPError(404, 'Removal receipt unavailable.');
@@ -50,6 +39,14 @@ function progress(row: Closure) {
   if (previous)
     return {
       ...previous,
+      service: row.verified
+        ? 'retired'
+        : row.blocked
+          ? 'blocked'
+          : canRetire(previous, row.operation, row.created)
+            ? 'pending'
+            : 'waiting',
+      serviceAt: row.verified ? iso(row.verified) : null,
       activeOverdue: (previous.activeAt ? Date.parse(previous.activeAt) : now) >= row.created + day,
       backups:
         previous.backups !== 'verified-expired' && now >= row.created + 30 * day
@@ -63,6 +60,8 @@ function progress(row: Closure) {
     backupsBy: iso(row.created + 30 * day),
     activeAt: null,
     activeOverdue: now >= row.created + day,
+    service: 'waiting',
+    serviceAt: null,
     active: 'blocked',
     memory: 'unconfirmed',
     backups: now >= row.created + 30 * day ? 'expiry-unverified' : 'unconfirmed',
@@ -78,31 +77,55 @@ export class ManagedRights {
     private accounts: DeviceAccess,
     private sessions: DeviceSessions,
     private routes: PersonalRoutes,
-  ) {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS managed_closures(
-     environment TEXT PRIMARY KEY REFERENCES allocations(environment),operation TEXT UNIQUE NOT NULL,
-     created INTEGER NOT NULL,cleanup INTEGER NOT NULL,result TEXT,check_at INTEGER,attempts INTEGER NOT NULL DEFAULT 0
-   ) STRICT;`);
-  }
+  ) {}
   private get db() {
     return this.accounts.ledger.db;
   }
   private receipt(environment: string) {
     const row = this.db
-      .prepare('SELECT * FROM managed_closures WHERE environment=?')
+      .prepare(
+        'SELECT c.*,s.blocked,s.verified FROM managed_closures c LEFT JOIN service_retirements s USING(environment,operation) WHERE environment=?',
+      )
       .get(environment);
     return row ? pending.parse(row) : undefined;
+  }
+  private cleanupConnection(row: Allocation) {
+    const item = this.db
+      .prepare('SELECT receipt FROM processor_inventory WHERE job=?')
+      .get(row.job);
+    if (!item) return;
+    const parsed = scopeReceipt.safeParse(JSON.parse(String(item.receipt)));
+    if (!parsed.success) return;
+    const { assignment, until, observed } = parsed.data;
+    const roles = assignment.roles.filter((r) => r.role === 'pinecone');
+    if (
+      roles.length !== 1 ||
+      assignment.job !== row.job ||
+      assignment.environment !== row.environment ||
+      assignment.owner !== row.owner ||
+      assignment.sprite !== row.sprite ||
+      until > row.end ||
+      until <= Date.now() + 1000 ||
+      observed > Date.now() + 5000
+    )
+      return;
+    return { ...parsed.data, assignment: { ...assignment, roles } };
   }
   private async control(row: Allocation, data: object) {
     const c = this.accounts.routes;
     if (!c) throw unavailable();
+    const authorized = 'cleanup' in data && data.cleanup === true;
+    if (authorized && row.status === 'ready')
+      await verifyDestination(c, row, AbortSignal.timeout(30000), this.db);
+    const connection =
+      authorized && row.status === 'closing' ? this.cleanupConnection(row) : undefined;
     const res = await dispatch(
       c,
       row,
       {
         method: 'POST',
         path: '/internal/rights',
-        body: Buffer.from(JSON.stringify(data)),
+        body: Buffer.from(JSON.stringify({ ...data, connection })),
         headers: { 'content-type': 'application/json' },
       },
       'control',
@@ -116,9 +139,12 @@ export class ManagedRights {
     }
     const result = reply.safeParse(await smallResult(res));
     if (!result.success) throw unavailable();
+    await syncRemovalReceipts(c, row, this.db, AbortSignal.timeout(30000));
     return result.data;
   }
   private async run(row: Allocation, job: Closure, retry = false, cleanup = false) {
+    if (job.result && canRetire(reply.parse(JSON.parse(job.result)), job.operation, job.created))
+      return progress(job);
     if (
       !this.db
         .prepare(
@@ -148,9 +174,13 @@ export class ManagedRights {
         throw unavailable();
       if (this.db.isOpen)
         this.db
-          .prepare('UPDATE managed_closures SET result=?,check_at=NULL WHERE environment=?')
-          .run(JSON.stringify(result), row.environment);
-      return result;
+          .prepare('UPDATE managed_closures SET result=?,check_at=? WHERE environment=?')
+          .run(
+            JSON.stringify(result),
+            result.active === 'blocked' ? Date.now() : null,
+            row.environment,
+          );
+      return progress({ ...job, result: JSON.stringify(result) });
     } catch {
       if (this.db.isOpen)
         this.db
@@ -163,7 +193,7 @@ export class ManagedRights {
     const due = this.db
       .prepare(
         `SELECT a.subject,j.* FROM managed_closures j JOIN allocations a USING(environment)
-      WHERE a.status='closing' AND j.result IS NULL AND j.check_at<=? ORDER BY check_at LIMIT 4`,
+      WHERE a.status='closing' AND (j.result IS NULL OR json_extract(j.result,'$.active')='blocked') AND j.check_at<=? ORDER BY check_at LIMIT 4`,
       )
       .all(Date.now());
     for (const job of due) {
@@ -183,6 +213,12 @@ export class ManagedRights {
     const env = grant.device.environment;
     const revoked = transaction(this.db, () => {
       grant.check();
+      if (
+        this.db
+          .prepare('SELECT 1 FROM managed_removals WHERE environment=? AND (id=? OR operation=?)')
+          .get(env, operationId, digest(operationId))
+      )
+        throw new HTTPError(409, 'Choose a new request ID before closing.');
       const now = Date.now();
       if (
         !this.db
@@ -197,6 +233,19 @@ export class ManagedRights {
           'INSERT INTO managed_closures(environment,operation,cleanup,created,check_at)VALUES(?,?,?,?,?)',
         )
         .run(env, operationId, Number(cleanup), now, now);
+      const inventory = this.db
+        .prepare('SELECT receipt FROM processor_inventory WHERE job=?')
+        .get(grant.allocation.job);
+      const previous = inventory && scopeReceipt.safeParse(JSON.parse(String(inventory.receipt)));
+      if (previous?.success) {
+        const route = previous.data.assignment.roles.find((r) => r.role === 'box');
+        if (route)
+          this.db
+            .prepare(
+              `INSERT INTO box_links VALUES(?,?,'',?,'disconnecting',?,?) ON CONFLICT(job) DO NOTHING`,
+            )
+            .run(grant.allocation.job, route.connection, route.version, JSON.stringify(route), now);
+      }
       this.db
         .prepare('DELETE FROM identity_attempts WHERE account=? OR expected=?')
         .run(grant.current.subject, grant.current.subject);
@@ -257,7 +306,29 @@ export class ManagedRights {
     if (!row || !['ready', 'closing', 'closed'].includes(row.status)) throw unknown();
     const closure = this.receipt(row.environment);
     if (closure?.operation === operation)
-      return retry ? this.run(row, closure, true, cleanup) : progress(closure);
+      return retry && row.status === 'closing'
+        ? this.run(row, closure, true, cleanup)
+        : progress(closure);
+    if (row.status === 'closed' || (!retry && row.status === 'closing')) {
+      const stored = this.db
+        .prepare(
+          `SELECT result FROM managed_removals WHERE environment=? AND (id=? OR operation=?)
+        ORDER BY id=? DESC LIMIT 1`,
+        )
+        .get(row.environment, operation, digest(operation), operation);
+      if (!stored) throw unknown();
+      const state = reply.parse(JSON.parse(String(stored.result)));
+      return {
+        ...state,
+        activeOverdue:
+          state.active !== 'retained' &&
+          (state.activeAt ? Date.parse(state.activeAt) : Date.now()) >= Date.parse(state.activeBy),
+        backups:
+          state.backups === 'suppressed' && Date.now() >= Date.parse(state.backupsBy)
+            ? 'expiry-unverified'
+            : state.backups,
+      };
+    }
     const result = await this.control(
       row,
       retry

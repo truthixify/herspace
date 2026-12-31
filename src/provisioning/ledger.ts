@@ -1,3 +1,4 @@
+import type { IntakeCheck } from '../qualification/intake.js';
 import type { WakeObservation } from './fly.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -74,6 +75,11 @@ const allocation = z.object({
   active_at: z.int().nullable(),
 });
 export type Allocation = z.infer<typeof allocation>;
+export function readAssignment(db: DatabaseSync, reference: string) {
+  return allocation.parse(
+    db.prepare('SELECT * FROM allocations WHERE reference=?').get(z.uuid().parse(reference)),
+  );
+}
 export function publicStatus(row: Allocation) {
   const status =
     row.status === 'reserved' || row.status === 'provisioning'
@@ -108,6 +114,7 @@ export class AllocationLedger {
   constructor(
     readonly db: DatabaseSync,
     private offer?: Offer,
+    private approval?: IntakeCheck,
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS allocations(
  subject TEXT PRIMARY KEY,owner TEXT UNIQUE NOT NULL, environment TEXT UNIQUE NOT NULL,reference TEXT UNIQUE NOT NULL,
@@ -117,12 +124,42 @@ export class AllocationLedger {
  lease TEXT,lease_until INTEGER NOT NULL DEFAULT 0,retries INTEGER NOT NULL DEFAULT 0,next_check INTEGER NOT NULL DEFAULT 0,
  reason TEXT,checked INTEGER,partial INTEGER,estimated_cents INTEGER,observed_at TEXT,active_at INTEGER
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS enrollment_reviews(
+   job TEXT PRIMARY KEY REFERENCES allocations(job),decision TEXT NOT NULL,locale TEXT NOT NULL,accepted INTEGER NOT NULL
+ ) STRICT;
  CREATE INDEX IF NOT EXISTS allocation_claim ON allocations(status,next_check,lease_until);
  CREATE TABLE IF NOT EXISTS allocation_usage(
  job TEXT NOT NULL REFERENCES allocations(job), period TEXT NOT NULL, checked INTEGER NOT NULL,
  partial INTEGER NOT NULL,estimated_cents INTEGER, usage_json TEXT NOT NULL CHECK(json_valid(usage_json)),
  PRIMARY KEY(job,period)
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS runtime_estimates(
+   job TEXT NOT NULL REFERENCES allocations(job),month TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>=0),PRIMARY KEY(job,month)
+ ) STRICT;
+ INSERT OR IGNORE INTO runtime_estimates SELECT job,substr(period,1,7),max(estimated_cents) FROM allocation_usage
+   WHERE estimated_cents IS NOT NULL AND json_extract(usage_json,'$.estimatedMonth') IS NULL GROUP BY job,substr(period,1,7);
+ CREATE TABLE IF NOT EXISTS service_charges(
+   job TEXT NOT NULL REFERENCES allocations(job),month TEXT NOT NULL,provider TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>=0),
+   evidence TEXT NOT NULL UNIQUE,recorded INTEGER NOT NULL,PRIMARY KEY(job,month,provider,evidence)
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS service_holds(
+   incident TEXT PRIMARY KEY,job TEXT NOT NULL REFERENCES allocations(job),reason TEXT NOT NULL,
+   opened INTEGER NOT NULL,recovered INTEGER
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS service_signals(
+   job TEXT PRIMARY KEY REFERENCES allocations(job),revision INTEGER NOT NULL,paused INTEGER NOT NULL,
+   acknowledged INTEGER,check_after INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS wake_recovery(job TEXT PRIMARY KEY REFERENCES allocations(job),until INTEGER NOT NULL) STRICT;
+ CREATE UNIQUE INDEX IF NOT EXISTS one_service_hold ON service_holds(job) WHERE recovered IS NULL;
+ CREATE VIEW IF NOT EXISTS reserved_cost AS
+   WITH amounts AS (
+    SELECT job,month,cents AS estimate,0 AS runtime,0 AS other FROM runtime_estimates
+    UNION ALL
+    SELECT job,month,NULL,CASE WHEN provider='fly-runtime' THEN cents ELSE 0 END,CASE WHEN provider='fly-runtime' THEN 0 ELSE cents END FROM service_charges
+   ), monthly AS (
+    SELECT job,month,MAX(COALESCE(MAX(estimate),0),SUM(runtime))+SUM(other) AS cents FROM amounts GROUP BY job,month
+   ) SELECT job,SUM(cents) AS measured FROM monthly GROUP BY job;
  CREATE TABLE IF NOT EXISTS processor_inventory(
  job TEXT PRIMARY KEY REFERENCES allocations(job),sequence INTEGER NOT NULL, observed INTEGER NOT NULL,
  receipt TEXT NOT NULL CHECK(json_valid(receipt))
@@ -137,11 +174,32 @@ export class AllocationLedger {
  CREATE TABLE IF NOT EXISTS box_accounts(
  job TEXT PRIMARY KEY REFERENCES allocations(job),account_digest TEXT UNIQUE NOT NULL
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS box_observations(
+ job TEXT PRIMARY KEY REFERENCES allocations(job),connection_digest TEXT NOT NULL REFERENCES reserved_connections(digest),
+ inserted INTEGER,updated INTEGER NOT NULL
+ ) STRICT;
  CREATE TABLE IF NOT EXISTS box_links(
  job TEXT PRIMARY KEY REFERENCES allocations(job), connection TEXT UNIQUE NOT NULL,
  terms TEXT NOT NULL, version INTEGER NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('activating','active','disconnecting','off')),
  route TEXT CHECK(json_valid(route)), changed INTEGER NOT NULL
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS managed_protections(
+    environment TEXT PRIMARY KEY REFERENCES allocations(environment),generation TEXT UNIQUE NOT NULL,revision INTEGER NOT NULL
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS managed_removals(
+    environment TEXT NOT NULL REFERENCES allocations(environment), id TEXT NOT NULL,operation TEXT NOT NULL,
+    version INTEGER NOT NULL,result TEXT NOT NULL CHECK(json_valid(result)),PRIMARY KEY(environment,id), UNIQUE(environment,operation)
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS managed_closures(
+   environment TEXT PRIMARY KEY REFERENCES allocations(environment),operation TEXT UNIQUE NOT NULL,
+   created INTEGER NOT NULL,cleanup INTEGER NOT NULL,result TEXT,check_at INTEGER,attempts INTEGER NOT NULL DEFAULT 0
+ ) STRICT;
+ CREATE TABLE IF NOT EXISTS service_retirements(
+   environment TEXT PRIMARY KEY REFERENCES managed_closures(environment),
+   operation TEXT UNIQUE NOT NULL REFERENCES managed_closures(operation),
+   lease TEXT,check_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,
+   issued INTEGER,verified INTEGER,blocked INTEGER
  ) STRICT;
  CREATE TABLE IF NOT EXISTS wake_schedules(
    job TEXT PRIMARY KEY REFERENCES allocations(job),remote_id TEXT,enabled INTEGER NOT NULL,
@@ -177,6 +235,12 @@ export class AllocationLedger {
         JSON.stringify(observation),
       );
     if (!saved.changes) throw unavailable();
+    if (!observation.enabled) {
+      this.db.prepare('DELETE FROM wake_recovery WHERE job=?').run(row.job);
+      this.db
+        .prepare('UPDATE wake_schedules SET check_after=0 WHERE job=? AND enabled=0')
+        .run(row.job);
+    }
   }
   inactiveSchedule() {
     return transaction(this.db, () => {
@@ -184,10 +248,11 @@ export class AllocationLedger {
       const record = this.db
         .prepare(
           `SELECT a.*,w.remote_id FROM allocations a JOIN wake_schedules w USING(job)
-       WHERE (a.status IN('closing','closed','suspended') OR a.end<=?) AND w.enabled=1 AND w.check_after<=?
+       WHERE (a.status IN('closing','closed') OR (a.status='suspended' AND a.reason IS NOT 'resuming') OR a.end<=?) AND (w.enabled=1 OR EXISTS (SELECT 1 FROM wake_recovery r WHERE r.job=a.job)) AND w.check_after<=?
+       AND NOT EXISTS(SELECT 1 FROM wake_recovery r WHERE r.job=a.job AND r.until>?)
        AND a.lease_until<=? ORDER BY w.check_after,a.updated LIMIT 1`,
         )
-        .get(now, now, now);
+        .get(now, now, now, now);
       if (!record) return;
       const row = allocation.parse(record);
       this.db
@@ -200,15 +265,71 @@ export class AllocationLedger {
     const row = this.db.prepare('SELECT * FROM allocations WHERE subject=?').get(subject);
     return row ? allocation.parse(row) : undefined;
   }
+  byReference(reference: string) {
+    const result = this.db
+      .prepare('SELECT * FROM allocations WHERE reference=?')
+      .get(z.uuid().parse(reference));
+    if (!result) throw unavailable();
+    return allocation.parse(result);
+  }
+  exposure(row: Allocation) {
+    return Number(
+      this.db.prepare('SELECT measured FROM reserved_cost WHERE job=?').get(row.job)?.measured ?? 0,
+    );
+  }
+  holdAtProviderLimit(row: Allocation) {
+    return transaction(this.db, () => {
+      const current = this.byReference(row.reference);
+      if (
+        !row.sprite ||
+        row.job !== current.job ||
+        row.sprite !== current.sprite ||
+        row.updated !== current.updated
+      )
+        throw unavailable();
+      return this.hold(current, 'provider_limit', randomUUID());
+    });
+  }
+  hold(
+    row: Allocation,
+    reason: 'budget_reached' | 'incident' | 'provider_limit',
+    incident: string,
+  ) {
+    if (!this.db.isTransaction) throw unavailable();
+    const now = Date.now();
+    const changed = this.db
+      .prepare(
+        `UPDATE allocations SET status='suspended',reason=?,updated=?
+      WHERE job=? AND status='ready' AND active_at IS NOT NULL AND lease IS NULL RETURNING *`,
+      )
+      .get(reason, now, row.job);
+    if (!changed) throw unavailable();
+    this.db
+      .prepare('INSERT INTO service_holds(incident,job,reason,opened) VALUES(?,?,?,?)')
+      .run(z.uuid().parse(incident), row.job, reason, now);
+    this.signal(row, true);
+    this.db.prepare('UPDATE wake_schedules SET check_after=0 WHERE job=?').run(row.job);
+    return allocation.parse(changed);
+  }
+  signal(row: Allocation, paused: boolean) {
+    if (!this.db.isTransaction) throw unavailable();
+    this.db
+      .prepare(
+        `INSERT INTO service_signals(job,revision,paused,check_after)VALUES(?,1,?,0)
+       ON CONFLICT(job) DO UPDATE SET revision=revision+1,paused=excluded.paused,acknowledged=NULL,check_after=0,attempts=0`,
+      )
+      .run(row.job, Number(paused));
+  }
   availability() {
-    const o = this.offer;
-    if (!o) return null;
+    const now = Date.now();
+    return this.offer && this.approval?.(now, this.offer) ? this.capacity(this.offer, now) : null;
+  }
+  private capacity(o: Offer, now: number) {
     const row = this.db
       .prepare(
-        'SELECT COUNT(*) AS count,coalesce(sum(reserved),0) AS used FROM allocations WHERE reserved>0',
+        'SELECT COUNT(*) AS count,coalesce(sum(max(reserved,coalesce(measured,0))),0) AS used FROM allocations LEFT JOIN reserved_cost USING(job) WHERE reserved>0',
       )
       .get()!;
-    const now = Date.now();
     const open =
       Date.parse(o.HERSPACE_PILOT_START) <= now && now < Date.parse(o.HERSPACE_PILOT_END);
     const remaining = Math.min(
@@ -232,11 +353,13 @@ export class AllocationLedger {
     return transaction(this.db, () => {
       const prior = this.lookup(subject);
       if (prior && prior.status !== 'unavailable') return prior;
-      const current = this.availability();
-      if (!current || !this.offer || !current.open || current.revision !== revision)
+      const now = Date.now();
+      const clearance = this.approval?.(now, this.offer);
+      if (!this.offer || !clearance) throw new HTTPError(409, 'New enrollment is closed.');
+      const current = this.capacity(this.offer, now);
+      if (!current.open || current.revision !== revision)
         throw new HTTPError(409, 'Check the current service dates and terms before starting.');
-      const now = Date.now(),
-        budget = current.places > 0 ? this.offer.HERSPACE_OWNER_RESERVE_CENTS : 0;
+      const budget = current.places > 0 ? this.offer.HERSPACE_OWNER_RESERVE_CENTS : 0;
       if (!prior) {
         const environment = randomUUID();
         this.db
@@ -265,7 +388,13 @@ export class AllocationLedger {
       WHERE subject=? AND status='unavailable' AND reserved=0 AND creation='new'`,
           )
           .run(revision, budget, now, Date.parse(current.from), Date.parse(current.until), subject);
-      return this.lookup(subject)!;
+      const reserved = this.lookup(subject)!;
+      if (reserved.status === 'reserved') {
+        this.db
+          .prepare('INSERT INTO enrollment_reviews(job,decision,locale,accepted) VALUES(?,?,?,?)')
+          .run(reserved.job, clearance.reference, clearance.locale, now);
+      }
+      return reserved;
     });
   }
   claim(image: string, organization: string, keyId: string) {
@@ -276,20 +405,41 @@ export class AllocationLedger {
           `UPDATE allocations SET status='suspended',reason='period_ended',updated=? WHERE end<=? AND status IN ('reserved','provisioning','retryable','ready') AND lease_until<=?`,
         )
         .run(now, now, now);
+      const clearance = this.approval?.(now, this.offer);
+      if (!clearance) return;
       const row = this.db
         .prepare(
           `UPDATE allocations SET lease=?,lease_until=?,status='provisioning',updated=?,
    image=COALESCE(image,?),organization=COALESCE(organization,?),key_id=COALESCE(key_id,?)
    WHERE job=(SELECT job FROM allocations WHERE status IN ('reserved','provisioning','retryable') AND reserved>0
+    AND job IN (SELECT job FROM enrollment_reviews WHERE decision=? AND locale=?)
     AND start<=? AND end>? AND lease_until<=? AND next_check<=? ORDER BY next_check,created,job LIMIT 1) RETURNING *`,
         )
-        .get(randomUUID(), now + leaseLength, now, image, organization, keyId, now, now, now, now);
+        .get(
+          randomUUID(),
+          now + leaseLength,
+          now,
+          image,
+          organization,
+          keyId,
+          clearance.reference,
+          clearance.locale,
+          now,
+          now,
+          now,
+          now,
+        );
       return row ? allocation.parse(row) : undefined;
     });
   }
   assertHeld(row: Allocation) {
     const now = Date.now();
+    const clearance = this.approval?.(now, this.offer);
     if (
+      !clearance ||
+      !this.db
+        .prepare('SELECT 1 FROM enrollment_reviews WHERE job=? AND decision=? AND locale=?')
+        .get(row.job, clearance.reference, clearance.locale) ||
       !row.lease ||
       !this.db
         .prepare(
@@ -312,6 +462,7 @@ export class AllocationLedger {
     return allocation.parse(changed);
   }
   issuing(row: Allocation) {
+    this.assertHeld(row);
     if (row.creation !== 'new' || row.sprite) throw unavailable();
     return this.update(row, "creation='uncertain'");
   }
@@ -340,10 +491,20 @@ export class AllocationLedger {
       cents: number | null;
       last: string | null;
       data: object;
+      reached?: boolean;
+      estimateMonth?: string;
     },
   ) {
     return transaction(this.db, () => {
       const now = Date.now();
+      const estimatedMonth = usage.estimateMonth ?? usage.period.slice(0, 7);
+      if (usage.cents !== null)
+        this.db
+          .prepare(
+            `INSERT INTO runtime_estimates(job,month,cents)VALUES(?,?,?)
+        ON CONFLICT(job,month)DO UPDATE SET cents=max(cents,excluded.cents)`,
+          )
+          .run(row.job, estimatedMonth, usage.cents);
       this.db
         .prepare(
           `INSERT INTO allocation_usage(job,period,checked,partial,estimated_cents,usage_json) VALUES(?,?,?,?,?,?)
@@ -355,7 +516,7 @@ export class AllocationLedger {
           now,
           Number(usage.partial),
           usage.cents,
-          JSON.stringify(usage.data),
+          JSON.stringify({ ...usage.data, estimatedMonth }),
         );
       if (row.status !== 'provisioning' || !row.lease) {
         const record = this.db
@@ -372,7 +533,13 @@ export class AllocationLedger {
             row.status,
           );
         if (!record) throw unavailable();
-        return allocation.parse(record);
+        const latest = allocation.parse(record);
+        if (latest.status === 'ready') {
+          if (this.exposure(latest) >= latest.reserved)
+            return this.hold(latest, 'budget_reached', randomUUID());
+          if (usage.reached) return this.hold(latest, 'provider_limit', randomUUID());
+        }
+        return latest;
       }
       return this.update(
         row,
@@ -385,6 +552,7 @@ export class AllocationLedger {
     });
   }
   ready(row: Allocation) {
+    this.assertHeld(row);
     if (!row.sprite || !row.url || !row.checked || row.partial !== 0) throw unavailable();
     return this.update(
       row,

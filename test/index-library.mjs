@@ -62,7 +62,16 @@ export function indexResponse(path, setup, url, options) {
   }
   if (end === 'query' || end === 'search') {
     if (setup.searchFailure) return Response.json({}, { status: setup.searchFailure });
-    const found = setup.matches ?? group;
+    const found =
+      setup.matches ??
+      (vectors && body.id
+        ? group
+            .filter(
+              (row) =>
+                row.id === body.id && row.fields.proof === body.filter?.proof?.$eq && !setup.hidden,
+            )
+            .map((row) => ({ ...row, fields: { ...row.fields, ...setup.patch } }))
+        : group);
     const matches = found.map(({ id, fields, score = 0.9 }) =>
       vectors ? { id, score, metadata: fields } : { ...fields, _id: id, _score: score },
     );

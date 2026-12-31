@@ -12,11 +12,13 @@ const one = (query: URLSearchParams, name: string) =>
   query.getAll(name).length === 1 ? query.get(name) : undefined;
 export function associations(c: Settings, path: string, res: ServerResponse) {
   if (path === '/.well-known/apple-app-site-association' && c.HERSPACE_APPLE_APP_PREFIX) {
+    const appID = c.HERSPACE_APPLE_APP_PREFIX + '.' + application;
     return sendJson(res, {
+      webcredentials: { apps: [appID] },
       applinks: {
         details: [
           {
-            appIDs: [c.HERSPACE_APPLE_APP_PREFIX + '.' + application],
+            appIDs: [appID],
             components: [{ '/': '/identity/return' }],
           },
         ],
@@ -38,7 +40,7 @@ export function associations(c: Settings, path: string, res: ServerResponse) {
   if (path === '/identity/return') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(
-      '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to HerSpace</title><main><h1>Open HerSpace on this device</h1><p>If the app didn’t open, check that your device allows links to open in HerSpace. Start again in the app. Keep this page private.</p></main></html>',
+      '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HerSpace</title><main><h1>HerSpace couldn’t finish this request</h1><p>Close this window and try again. Keep this link private.</p></main></html>',
     );
     return;
   }
@@ -82,19 +84,24 @@ export async function identityRoute(
       });
       res.end();
     };
+    const allowAppleSession =
+      c.HERSPACE_IOS_AUTH_SESSION === 'restricted' && !!c.HERSPACE_RESTRICTED_MEMBER;
     if (key === 'GET /api/identity/open') {
       const input = opaque.safeParse(one(q, 'ticket'));
-      if (!input.success || q.size !== 1) throw invalid();
-      const { url: destination, browser } = attempts.launch(input.data);
+      const appleSession = allowAppleSession && one(q, 'session') === 'apple';
+      if (!input.success || q.size !== (appleSession ? 2 : 1)) throw invalid();
+      const { url: destination, browser } = attempts.launch(input.data, appleSession);
       return redirect(destination, browser, 600);
     }
     const state = opaque.safeParse(one(q, 'state'));
-    const secret = opaque.safeParse(cookie(req, browserCookie));
+    const browser = cookie(req, browserCookie);
+    const appleSession = allowAppleSession && browser?.startsWith('apple.');
     const code = one(q, 'code'),
       error = one(q, 'error');
     if (
       !state.success ||
-      !secret.success ||
+      !browser ||
+      !opaque.safeParse(appleSession ? browser.slice('apple.'.length) : browser).success ||
       Boolean(code) === Boolean(error) ||
       q.getAll('code').length > 1 ||
       q.getAll('error').length > 1 ||
@@ -103,15 +110,17 @@ export async function identityRoute(
       throw invalid();
     const result = await attempts.callback(
       state.data,
-      secret.data,
+      browser,
       code ?? undefined,
       error === 'access_denied',
     );
+    if (!canSignIn(c, result.client) || (appleSession && result.client !== 'ios')) throw invalid();
     const target =
       result.client === 'web'
         ? c.HERSPACE_ACCESS_ORIGIN + '/app/return'
-        : c.HERSPACE_LINK_ORIGIN + '/identity/return';
-    if (!canSignIn(c, result.client)) throw invalid();
+        : appleSession
+          ? 'xyz.herspace.app.auth:/identity/return'
+          : c.HERSPACE_LINK_ORIGIN + '/identity/return';
     return redirect(target + '#' + result.reply, '', 0);
   }
   if (q.size || !canSignIn(c, client)) throw invalid();
@@ -120,6 +129,11 @@ export async function identityRoute(
   }
   if (key === 'POST /api/identity/complete') {
     return sendJson(res, attempts.complete(client, complete.parse(await jsonBody(req)), current));
+  }
+  if (key === 'POST /api/identity/sign-out-check') {
+    const body = await jsonBody(req);
+    if (!body || typeof body !== 'object' || !('value' in body)) throw invalid();
+    return sendJson(res, await attempts.signOutCheck(client, opaque.parse(body.value), current));
   }
   if (key === 'POST /api/identity/cancel') {
     attempts.cancel(client, pending.parse(await jsonBody(req)));

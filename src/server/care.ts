@@ -5,6 +5,7 @@ import { contextFor } from '../agent/context.js';
 import { enqueueMemory, committedMemory } from '../agent/jobs.js';
 import { alertUrgent } from '../agent/orchestrator.js';
 import { evaluateClinicalSafety } from '../domain/safety-rules.js';
+import { deviceScreen } from '../domain/check-in.js';
 import { clockView, progress, readTimer } from '../storage/care.js';
 import { sourceMatches } from '../storage/episodes.js';
 import { openNotice, requireReading } from '../storage/notices.js';
@@ -20,6 +21,7 @@ const request = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('start'),
     activity_id: id,
+    excludeCyclePhase: z.literal(true).optional(),
     pain_before: pain.nullable().default(null),
   }),
   z.strictObject({
@@ -34,6 +36,7 @@ const request = z.discriminatedUnion('action', [
     pain_after: pain.nullable().default(null),
     helped: schemas.relief_sessions.shape.helped.default(null),
     notes: z.string().max(4000).optional(),
+    ...deviceScreen.shape,
   }),
 ]);
 export async function reliefSession(
@@ -53,7 +56,10 @@ export async function reliefSession(
   const prior = data.action === 'complete' ? store.sessions.get(data.id) : undefined;
   const safety = evaluateClinicalSafety({
     mode: profile.mode,
-    currentOrRecentPregnancy: current.currentOrRecentPregnancy,
+    currentOrRecentPregnancy:
+      current.currentOrRecentPregnancy ||
+      (data.action === 'complete' && data.currentOrRecentPregnancy),
+    minimumLevel: data.action === 'complete' ? data.minimumLevel : undefined,
     painLevel:
       data.action === 'start'
         ? data.pain_before
@@ -83,7 +89,11 @@ export async function reliefSession(
           return { id: value.id, value, existing: true };
         }
         const activity = current.care.find((a) => a.id === data.activity_id);
-        if (!activity)
+        if (
+          !activity ||
+          (data.excludeCyclePhase &&
+            (!activity.pregnancySafe || activity.trimestersAllowed.length !== 3))
+        )
           throw new HTTPError(400, 'This activity is unavailable in your current mode.');
         const value = store.sessions.create({
           id: randomUUID(),
@@ -92,7 +102,9 @@ export async function reliefSession(
           activity_title: activity.title,
           phase_or_trimester: current.pregnancy
             ? 'Trimester ' + current.pregnancy.trimester
-            : (current.cycle?.phase ?? current.status),
+            : data.excludeCyclePhase
+              ? current.status
+              : (current.cycle?.phase ?? current.status),
           started_at: at,
           completed_at: null,
           pain_before: data.pain_before,

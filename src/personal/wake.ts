@@ -16,15 +16,11 @@ export function wakePolicy(env: NodeJS.ProcessEnv, binding: Binding, keys: Autho
   if (!env.HERSPACE_WAKE_ALLOCATION && !env.HERSPACE_WAKE_RESERVE_CENTS) return;
   const job = z.uuid().parse(env.HERSPACE_WAKE_ALLOCATION);
   const reserve = z.coerce.number().int().positive().parse(env.HERSPACE_WAKE_RESERVE_CENTS);
+  const assignmentFor = (authority: string, cents: number) =>
+    fingerprint(job, binding.owner, binding.environment, authority, cents, cadenceMinutes);
   return {
-    assignment: fingerprint(
-      job,
-      binding.owner,
-      binding.environment,
-      keys.fingerprint,
-      reserve,
-      cadenceMinutes,
-    ),
+    assignment: assignmentFor(keys.fingerprint, reserve),
+    assignmentFor,
     reserve,
   };
 }
@@ -64,7 +60,11 @@ export function scheduledPreparation(
       !matches(db, policy) ||
       Date.now() >= observed + budget ||
       db.prepare('PRAGMA user_version').get()?.user_version !== ownerSchema ||
-      db.prepare('SELECT 1 FROM closed_owner').get()
+      db
+        .prepare(
+          'SELECT 1 FROM closed_owner UNION ALL SELECT 1 FROM rights.service_pause WHERE paused=1',
+        )
+        .get()
     )
       throw new Error('Wake unavailable.');
   };

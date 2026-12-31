@@ -226,3 +226,146 @@ it('rejects unscoped movement and platform changes before touching storage or re
   expect(queue.read().book.offline).toBeUndefined();
   expect(JSON.parse(saved!).items[0]).toMatchObject(item);
 });
+
+it('stores only opaque period notification markers for disconnected cancellations, never titles, dates or unrelated requests', () => {
+  const marker = randomUUID();
+  const item = {
+    id: randomUUID(),
+    revision: 1,
+    kind: 'period_upcoming' as const,
+    dueAt: at(1000),
+    status: 'scheduled' as const,
+    display: 'Private title',
+    marker,
+  };
+  const plan = {
+    revision: 1,
+    generatedAt: at(0),
+    through: at(120000),
+    timeZone: 'UTC',
+    items: [item, { ...item, id: randomUUID(), kind: 'hydration' as const, marker: randomUUID() }],
+    cancelledIds: [],
+  };
+  const cycle = {
+    episodeId: null,
+    trackingStatus: 'cycle' as const,
+    currentOrRecentPregnancy: true,
+  };
+  const entry = recordWindow(pair, policy, guard, { ...cycle, reminderSchedule: plan }, now);
+  expect(entry?.periodMarkers).toEqual([marker]);
+  const inFlight = [item, plan.items[1]!].map(({ kind, marker }) => ({
+    kind,
+    marker,
+    expiresAt: at(4400),
+  }));
+  const afterDue = recordWindow(
+    pair,
+    policy,
+    guard,
+    { ...cycle, reminderSchedule: { ...plan, items: [], inFlight } },
+    now,
+  );
+  expect(afterDue?.periodMarkers).toEqual([marker]);
+  for (const key of [item.id, item.dueAt, item.display, plan.items[1]!.marker])
+    expect(JSON.stringify(entry)).not.toContain(key);
+  expect(permission.safeParse({ ...entry, periodMarkers: ['sensitive text'] }).success).toBe(false);
+  expect(movementAllowed(cycle)).toBe(false);
+  expect(movementAllowed({ ...cycle, trackingStatus: 'wellbeing' })).toBe(false);
+});
+
+it('keeps past-year and uncertain screening separate in the protected window and rejects contradictory status', () => {
+  const cycle = { ...context, episodeId: null, trackingStatus: 'cycle' as const };
+  for (const pregnancyContext of ['recent', 'uncertain'] as const) {
+    const next = { ...cycle, pregnancyContext };
+    const offline = recordWindow(pair, policy, guard, next, now);
+    expect(offline?.pregnancyContext).toBe(pregnancyContext);
+    expect(movementAllowed(next)).toBe(false);
+    expect(permitted({ ...pair, offline }, pair, guard, now, next)).toBe(true);
+    expect(
+      permitted({ ...pair, offline }, pair, guard, now, {
+        ...next,
+        pregnancyContext: pregnancyContext === 'recent' ? 'uncertain' : 'recent',
+      }),
+    ).toBe(false);
+    expect(permission.safeParse({ ...offline, pregnancyContext: 'current' }).success).toBe(false);
+    expect(permission.safeParse({ ...offline, currentOrRecentPregnancy: false }).success).toBe(
+      false,
+    );
+    expect(permission.safeParse({ ...offline, ...context }).success).toBe(false);
+  }
+});
+
+it('narrows a previous window in place without restarting its clock or changing a pending draft', async () => {
+  let saved: string | undefined;
+  const file = new DraftFile({
+    drafts: async () => ({ value: saved }),
+    saveDrafts: async ({ value }) => {
+      saved = value;
+    },
+  });
+  const queue = await file.open(pair, pair.platform);
+  await queue.configure(offline);
+  await queue.append({
+    clientEventId: randomUUID(),
+    episodeId: context.episodeId,
+    origin: pair.platform,
+    payload: { fetal_kicks: 1 },
+    occurredAt: at(0),
+    timeZone: 'UTC',
+  });
+  const items = queue.read().book.items;
+  await file.restrict({ ...pair, scope: randomUUID(), limit: 0 });
+  await file.restrict({ ...pair, deviceId: randomUUID(), limit: 0 });
+  expect(queue.read().book.offline).toEqual(offline);
+  await file.restrict({ ...pair, limit: 1 });
+  const shorter = queue.read().book.offline!;
+  expect(shorter.access).toEqual({ checkedAt: at(0), until: at(60000), minutes: 1 });
+  expect(shorter.elapsedMs).toBe(offline.elapsedMs);
+  expect(shorter.savedAt).toBe(offline.savedAt);
+  queue.close();
+  await file.restrict({ ...pair, limit: 30 });
+  const resumed = await file.open(pair, pair.platform);
+  expect(resumed.read().book.offline).toEqual(shorter);
+  await file.restrict({ ...pair, limit: 0 });
+  expect(resumed.read().book.offline).toBeUndefined();
+  expect(resumed.read().book.items).toEqual(items);
+  const cold = await file.open(pair, pair.platform);
+  expect(cold.read().book.offline).toBeUndefined();
+  expect(cold.read().book.items).toEqual(items);
+});
+
+it('keeps only scoped OS numbers through restart without enabling offline access or changing drafts', async () => {
+  let saved: string | undefined;
+  const file = new DraftFile({
+    drafts: async () => ({ value: saved }),
+    saveDrafts: async ({ value }) => {
+      saved = value;
+    },
+  });
+  const queue = await file.open(pair, pair.platform);
+  const alerts = queue.periodAlerts(pair.deviceId);
+  await alerts.save([42, 57]);
+  expect(saved).toBeDefined();
+  expect(queue.read().book.offline).toBeUndefined();
+  expect(queue.read().book.items).toEqual([]);
+  await expect(alerts.save([-1])).rejects.toThrow();
+  await expect(alerts.save([2147483648])).rejects.toThrow();
+  expect(alerts.read()).toEqual([42, 57]);
+  const resumed = await file.open(pair, pair.platform);
+  expect(resumed.periodAlerts(randomUUID()).read()).toEqual([]);
+  expect(resumed.periodAlerts(pair.deviceId).read()).toEqual([42, 57]);
+  await expect(alerts.save([])).rejects.toThrow();
+  await expect(file.open({ ...pair, scope: randomUUID() }, pair.platform)).rejects.toThrow();
+  const last = await file.open(pair, pair.platform);
+  const marker = randomUUID();
+  await last.periodAlerts(pair.deviceId).save([], [{ id: 11, marker }]);
+  const reopened = await file.open(pair, pair.platform);
+  const current = reopened.periodAlerts(pair.deviceId);
+  expect(current.read()).toEqual([]);
+  expect(current.registrations()).toEqual([{ id: 11, marker }]);
+  expect(reopened.periodAlerts(randomUUID()).registrations()).toEqual([]);
+  await expect(current.save([], [{ id: 11, marker: 'private text' }])).rejects.toThrow();
+  expect(current.registrations()).toEqual([{ id: 11, marker }]);
+  await current.save([]);
+  expect(saved).toBeUndefined();
+});

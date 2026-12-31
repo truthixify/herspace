@@ -7,6 +7,7 @@ import {
 import { phone, nativeDevice } from '../native/runtime';
 import { delivery } from '../native/phoneEffects';
 import { supportedClip, type Clip } from './clip';
+import { NativeCapture, type InputLevel } from './nativeCapture';
 
 export const interrupted = 'Recording interrupted and discarded.';
 const unsupported = 'No supported recording format is available. Type a message instead.';
@@ -23,13 +24,15 @@ export async function microphoneAvailable(before = false) {
   return !!ready?.allowed && foreground();
 }
 
+export type SignalMeter = AnalyserNode | InputLevel;
 type Observer = {
-  listening: (meter?: AnalyserNode) => void;
+  listening: (meter?: SignalMeter) => void;
   elapsed: (seconds: number) => void;
   stopped: (clip?: Clip, error?: string) => void;
 };
 
 export class Recording {
+  private native?: NativeCapture;
   private stream?: MediaStream;
   private recorder?: MediaRecorder;
   private source?: MediaStreamAudioSourceNode;
@@ -67,6 +70,8 @@ export class Recording {
 
   discard() {
     this.closed = true;
+    this.native?.discard();
+    this.native = undefined;
     const recorder = this.recorder;
     this.recorder = undefined;
     if (recorder) {
@@ -90,8 +95,44 @@ export class Recording {
     this.observer.stopped(clip, error);
   }
 
+  private listen(meter?: SignalMeter) {
+    clearTimeout(this.deadline);
+    this.started = performance.now();
+    this.timer = window.setInterval(() => {
+      if (this.started === undefined || this.closed || this.ending) return;
+      if (!foreground()) return this.done(undefined, interrupted);
+      this.observer.elapsed(Math.floor((performance.now() - this.started) / 1000));
+    }, 250);
+    this.deadline = window.setTimeout(() => this.stop(true), captureLimitMs);
+    this.observer.listening(meter);
+    delivery.cue('start');
+  }
+
   async start(ctx?: AudioContext) {
     if (!foreground()) return this.done(undefined, interrupted);
+    // A permission request can stay pending even after the user has returned to typing.
+    this.deadline = window.setTimeout(
+      () => this.done(undefined, 'Microphone didn’t start. Try again or type your message.'),
+      30000,
+    );
+    if (phone.installed) {
+      const ready = await nativeDevice.voiceReady({ before: true }).catch(() => null);
+      if (this.closed) return;
+      if (!foreground() || !ready?.allowed) return this.done(undefined, unavailable);
+      if (ready.capture) {
+        const input = (this.native = new NativeCapture(nativeDevice, foreground));
+        try {
+          await input.start(
+            (listener) => nativeDevice.addListener('recordingUpdate', listener),
+            () => this.stop(true),
+          );
+          if (!this.closed) this.listen(input.meter);
+        } catch {
+          this.done(undefined, unavailable);
+        }
+        return;
+      }
+    }
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
       return this.done(
         undefined,
@@ -102,8 +143,6 @@ export class Recording {
         MediaRecorder.isTypeSupported(type),
       );
       if (!mimeType) return this.done(undefined, unsupported);
-      if (phone.installed && !(await microphoneAvailable(true)))
-        return this.done(undefined, unavailable);
       if (this.closed) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       if (this.closed) {
@@ -159,15 +198,7 @@ export class Recording {
         this.done({ file, ms: this.duration, limit: this.limit });
       };
       recorder.start(500);
-      this.started = performance.now();
-      this.timer = window.setInterval(() => {
-        if (this.started === undefined || this.closed || this.ending) return;
-        if (!foreground()) return this.done(undefined, interrupted);
-        this.observer.elapsed(Math.floor((performance.now() - this.started) / 1000));
-      }, 250);
-      this.deadline = window.setTimeout(() => this.stop(true), captureLimitMs);
-      this.observer.listening(this.meter);
-      delivery.cue('start');
+      this.listen(this.meter);
     } catch {
       this.done(undefined, unavailable);
     }
@@ -175,7 +206,7 @@ export class Recording {
   stop(limit = false) {
     if (this.closed || this.ending) return;
     if (this.started === undefined) return this.done();
-    if (!foreground() || this.recorder?.state !== 'recording')
+    if (!foreground() || (!this.native && this.recorder?.state !== 'recording'))
       return this.done(undefined, interrupted);
     this.duration = limit
       ? captureLimitMs
@@ -186,7 +217,15 @@ export class Recording {
       4000,
     );
     try {
-      this.recorder.stop();
+      if (this.native) {
+        void this.native
+          .stop()
+          .then((clip) => {
+            if (!foreground()) return this.done(undefined, interrupted);
+            this.done({ ...clip, limit: this.limit || clip.limit });
+          })
+          .catch(() => this.done(undefined, interrupted));
+      } else this.recorder!.stop();
       this.release();
       delivery.cue('stop');
     } catch {

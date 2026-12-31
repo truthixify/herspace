@@ -60,7 +60,7 @@ export async function checkRecords(browser, directory) {
         await click('Save review');
         await visible('Review saved. 2 results included.');
         await click('Close');
-        await click('Friend');
+        await click('Homegirl');
         await page.getByLabel('Your message').fill('What do the labs show?');
         await click('Send message');
         await page.locator('.reply .sources').waitFor();
@@ -114,7 +114,7 @@ export async function checkRecords(browser, directory) {
         await click('Save review');
         await visible('Review saved. 1 result included.');
         await click('Close');
-        await click('Friend');
+        await click('Homegirl');
         await page.getByText(/A source for this reply changed/).waitFor();
         assert.equal(await page.locator('.reply .sources').count(), 0);
         console.log(

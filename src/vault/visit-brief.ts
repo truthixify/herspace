@@ -37,11 +37,7 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
   const pregnancy = tracking.pregnancy;
   const kicks = logs.flatMap((l) => (l.fetal_kicks === null ? [] : [l.fetal_kicks]));
   const mode =
-    profile.mode === 'pregnancy'
-      ? 'Pregnancy'
-      : tracking.status === 'quiet' || tracking.status === 'recovery'
-        ? 'Tracking'
-        : 'Cycle';
+    profile.mode === 'pregnancy' ? 'Pregnancy' : !tracking.cycleEnabled ? 'Tracking' : 'Cycle';
   const summary =
     profile.mode === 'pregnancy'
       ? [
@@ -59,7 +55,13 @@ function briefSections(store: Store, profile: Profile, today: string): Section[]
       : mode === 'Tracking'
         ? [
             'Cycle estimates are off.',
-            tracking.status === 'quiet' ? 'Updates paused.' : 'Recovery support selected.',
+            tracking.status === 'quiet'
+              ? 'Updates paused.'
+              : tracking.status === 'recovery'
+                ? 'Recovery support selected.'
+                : tracking.status === 'wellbeing'
+                  ? 'Everyday wellbeing.'
+                  : 'Period reminders paused.',
           ]
         : [
             cycle

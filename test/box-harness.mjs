@@ -58,7 +58,7 @@ export function library(route) {
 export async function boxAccount(t, access) {
   const s = access?.s ?? (await privateServices(t)),
     a = access?.a ?? (await s.account());
-  const p = await withPartners(s, a);
+  const p = access?.partner ?? (await withPartners(s, a));
   assert.equal((await qualify(s, [p.settings])).issues, 0);
   const consent = (await p.decisions()).find((c) => c.purpose === 'box');
   const route = p.roles.find((r) => r.role === 'box');

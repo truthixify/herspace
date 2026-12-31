@@ -13,6 +13,7 @@ import { basename, join } from 'node:path';
 import {
   appId,
   bundle,
+  walk,
   candidates,
   command,
   describe,
@@ -30,6 +31,10 @@ const teamId = /^[A-Z0-9]{10}$/;
 
 function extract(input, key, format = 'raw') {
   return command('plutil', ['-extract', key, format, '-o', '-', '-'], { input }).toString().trim();
+}
+
+function plistObject(input) {
+  return JSON.parse(command('plutil', ['-convert', 'json', '-o', '-', '-'], { input }));
 }
 
 export function validateDistribution({ team, uuid, expires, entitlements, restricted }) {
@@ -55,7 +60,7 @@ function profile(file) {
     uuid: extract(data, 'UUID'),
     team: extract(data, 'TeamIdentifier.0'),
     expires: extract(data, 'ExpirationDate'),
-    entitlements: JSON.parse(extract(data, 'Entitlements', 'json')),
+    entitlements: plistObject(extract(data, 'Entitlements', 'xml1')),
     restricted: /<key>(ProvisionedDevices|ProvisionsAllDevices)<\/key>/.test(xml),
   };
   validateDistribution(details);
@@ -119,15 +124,64 @@ export function checkApplicationContents(app) {
   );
 }
 
-export function verifyIOSApp(app, release, signer, scratch) {
-  checkApplicationContents(app);
-  command('codesign', ['--verify', '--strict', '--deep', app]);
-  const info = readFileSync(join(app, 'Info.plist'));
+export function signedEntitlements(app) {
+  const raw = command('codesign', ['--display', '--entitlements', '-', '--xml', app]);
+  return plistObject(raw);
+}
+
+export function validateSignInReturn(device, grants, hasSession, restricted = false) {
   requireCheck(
-    extract(info, 'DTPlatformName') === 'iphoneos' &&
-      extract(info, 'CFBundleIdentifier') === appId &&
-      extract(info, 'CFBundleDisplayName') === 'HerSpace' &&
+    hasSession === restricted,
+    restricted
+      ? 'The restricted Apple sign-in session is missing from this build.'
+      : 'The restricted sign-in build cannot be distributed. Rebuild with verified app links.',
+  );
+  if (!device.origin && !device.linkOrigin && !restricted) return;
+  requireCheck(
+    device.origin && device.linkOrigin && device.origin !== device.linkOrigin,
+    'Configure the access service and a distinct sign-in return domain.',
+  );
+  if (restricted) {
+    requireCheck(grants['get-task-allow'] === true, 'Restricted sign-in requires local signing.');
+    return;
+  }
+  const host = new URL(device.linkOrigin).host;
+  const domains = grants['com.apple.developer.associated-domains'];
+  requireCheck(
+    Array.isArray(domains) &&
+      domains.includes('applinks:' + host) &&
+      domains.includes('webcredentials:' + host),
+    'The iOS app is missing its verified return domain.',
+  );
+}
+
+function inspectApp(app, restricted = false) {
+  checkApplicationContents(app);
+  const info = readFileSync(join(app, 'Info.plist'));
+  const platform = extract(info, 'DTPlatformName');
+  if (platform === 'iphonesimulator' && !restricted) return;
+  requireCheck(
+    platform === 'iphoneos' && extract(info, 'CFBundleIdentifier') === appId,
+    'Expected the personal iOS device build.',
+  );
+  command('codesign', ['--verify', '--strict', '--deep', app]);
+  const grants = signedEntitlements(app);
+  const device = JSON.parse(readFileSync(join(app, 'capacitor.config.json'), 'utf8')).plugins
+    .HerSpaceDevice;
+  const executable = readFileSync(join(app, extract(info, 'CFBundleExecutable')));
+  validateSignInReturn(device, grants, executable.includes('xyz.herspace.app.auth'), restricted);
+  return { info, grants };
+}
+
+export function verifyIOSApp(app, release, signer, scratch) {
+  const inspected = inspectApp(app);
+  requireCheck(inspected, 'Expected a signed iOS device build.');
+  const { info, grants } = inspected;
+  requireCheck(
+    extract(info, 'CFBundleDisplayName') === 'HerSpace' &&
       extract(info, 'CFBundleURLTypes.0.CFBundleURLSchemes.0') === 'herspace' &&
+      extract(info, 'UIDeviceFamily.0') === '1' &&
+      extract(info, 'UIDeviceFamily.1') === '2' &&
       extract(info, 'CFBundleVersion') === String(release.build) &&
       extract(info, 'CFBundleShortVersionString') === release.version,
     'Expected a matching iOS device build.',
@@ -140,14 +194,10 @@ export function verifyIOSApp(app, release, signer, scratch) {
     'The embedded distribution profile changed.',
   );
   const prefix = join(scratch, 'cert');
-  command('codesign', ['--display', '--extract-certificates', prefix, app]);
+  command('codesign', ['--display', '--extract-certificates=' + prefix, app]);
   requireCheck(
     digest(readFileSync(prefix + '0')) === signer.signerSha256,
     'The iOS app signer differs from the profile.',
-  );
-  const raw = command('codesign', ['--display', '--entitlements', '-', app]);
-  const grants = JSON.parse(
-    command('plutil', ['-convert', 'json', '-o', '-', '-'], { input: raw }),
   );
   requireCheck(
     grants['application-identifier'] === signer.team + '.' + appId &&
@@ -157,14 +207,10 @@ export function verifyIOSApp(app, release, signer, scratch) {
       grants['beta-reports-active'] === true,
     'The iOS signed entitlements do not match the intended TestFlight channel.',
   );
-  const links = JSON.parse(readFileSync(join(app, 'capacitor.config.json'), 'utf8')).plugins
-    .HerSpaceDevice.linkOrigin;
-  if (links)
-    requireCheck(
-      grants['com.apple.developer.associated-domains']?.includes('applinks:' + new URL(links).host),
-      'The iOS app is missing its verified return domain.',
-    );
-  return bundle((name) => readFileSync(join(app, name)));
+  return bundle(
+    (name) => readFileSync(join(app, name)),
+    walk(join(app, 'public')).map((name) => 'public/' + name),
+  );
 }
 
 export function verifyIOS(ipa, release, signer = signing()) {
@@ -176,7 +222,12 @@ export function verifyIOS(ipa, release, signer = signing()) {
     requireCheck(names.length === 1, 'Expected a single iOS application.');
     const bundleSha256 = verifyIOSApp(join(payload, names[0]), release, signer, scratch);
     return {
-      ios: { ...describe(ipa), signerSha256: signer.signerSha256, signatureVerified: true },
+      ios: {
+        ...describe(ipa),
+        team: signer.team,
+        signerSha256: signer.signerSha256,
+        signatureVerified: true,
+      },
       bundleSha256,
     };
   } finally {
@@ -249,7 +300,11 @@ function buildIOS() {
   console.log('Verified device archive ' + archive);
   console.log(ipa + ' · ' + verified.ios.bytes + ' bytes · SHA-256 ' + verified.ios.sha256);
 }
-if (import.meta.main)
-  await run(
-    process.argv[2] === '--check-app' ? () => checkApplicationContents(process.argv[3]) : buildIOS,
-  );
+if (import.meta.main) {
+  const [mode, app] = process.argv.slice(2);
+  await run(() => {
+    if (!mode) return buildIOS();
+    requireCheck(['--check-app', '--check-restricted-app'].includes(mode), 'Unknown iOS check.');
+    inspectApp(app, mode === '--check-restricted-app');
+  });
+}

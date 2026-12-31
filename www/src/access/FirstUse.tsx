@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import type { OwnerSession } from '../../../src/managed/capabilities';
 import { periodSafety } from '../../../src/domain/period';
 import { Urgent } from '../components/Urgent';
@@ -25,6 +26,7 @@ export function FirstUse({
   const [period, changePeriod] = useState('');
   const [dateKind, setDateKind] = useState('dueDate');
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [selectedZone, setSelectedZone] = useState(zone);
   const zones = useMemo(
     () => Array.from(new Set([zone, 'UTC', ...Intl.supportedValuesOf('timeZone')])),
     [zone],
@@ -111,36 +113,12 @@ export function FirstUse({
     );
   return (
     <>
-      <span className="eyebrow">
-        {__HERSPACE_DEV__ ? 'Paired · Local preview' : 'Your private space'}
-      </span>
+      {__HERSPACE_DEV__ && <span className="eyebrow">Paired · Local preview</span>}
       <h1>
         What would you like to <i>track?</i>
       </h1>
-      <p>
-        Skip these choices to check in right away. We’ll use this device’s time zone. Leave
-        uncertain dates blank.
-      </p>
       <form className="form-stack" onSubmit={submit} autoComplete="off">
         <fieldset className="form-stack" disabled={busy}>
-          <label>
-            Preferred name (optional)
-            <input
-              name="name"
-              maxLength={64}
-              placeholder={__HERSPACE_DEV__ ? 'A fictional name' : 'Your preferred name'}
-            />
-          </label>
-          <label>
-            Time zone
-            <select name="zone" defaultValue={zone}>
-              {zones.map((z) => (
-                <option key={z} value={z}>
-                  {z.replaceAll('_', ' ')}
-                </option>
-              ))}
-            </select>
-          </label>
           <label>
             Tracking goal (optional)
             <select name="goal" value={goal} onChange={(e) => choose(e.target.value)}>
@@ -150,6 +128,15 @@ export function FirstUse({
               <option value="pregnancy">Pregnancy</option>
             </select>
           </label>
+          <small className="goal-hint">
+            {goal === 'pregnancy'
+              ? 'Follow each week. Period estimates stay off.'
+              : goal === 'cycle'
+                ? 'Log periods and see when the next one may start.'
+                : goal === 'wellbeing'
+                  ? 'Track how you feel without a cycle calendar.'
+                  : 'Both calendars stay off. Choose later on Today.'}
+          </small>
           {goal === 'cycle' && (
             <>
               <label>
@@ -173,7 +160,7 @@ export function FirstUse({
                       if (assessment.level === 'urgent') warn(assessment.bannerBody);
                     }}
                   >
-                    <option value="">Select the reported flow</option>
+                    <option value="">Choose flow</option>
                     <option value="spotting">Spotting</option>
                     <option value="light">Light</option>
                     <option value="medium">Medium</option>
@@ -200,16 +187,43 @@ export function FirstUse({
               <small>Pregnancy reminders stay off until you choose them.</small>
             </>
           )}
-          <label className="agreement">
+          <label>
+            Preferred name (optional)
+            <input
+              name="name"
+              maxLength={64}
+              placeholder={__HERSPACE_DEV__ ? 'A fictional name' : undefined}
+            />
+          </label>
+          <details className="setup-zone">
+            <summary>Time zone · {selectedZone.replaceAll('_', ' ')}</summary>
+            <label>
+              Time zone
+              <select
+                name="zone"
+                value={selectedZone}
+                onChange={(e) => setSelectedZone(e.target.value)}
+              >
+                {zones.map((z) => (
+                  <option key={z} value={z}>
+                    {z.replaceAll('_', ' ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </details>
+          <label className="agreement setup-privacy">
             <input
               type="checkbox"
               checked={declineSharing}
               onChange={(event) => setDeclineSharing(event.currentTarget.checked)}
             />
             <span>
-              Decline all optional sharing
+              Skip sharing requests
               <small>
-                All seven uses start off. You can review each one in Account &amp; privacy.
+                {declineSharing
+                  ? 'Decline all optional sharing. You can change this in your account.'
+                  : 'Sharing is off. You can review each option on Today.'}
               </small>
             </span>
           </label>
@@ -218,13 +232,19 @@ export function FirstUse({
               {error}
             </p>
           )}
-          {busy && <p role="status">Saving your choices…</p>}
-          <button className="primary">
-            Continue to Today <ArrowRight size={16} />
-          </button>
-          <button className="secondary" type="button" onClick={() => save({ timeZone: zone })}>
-            Skip for now
-          </button>
+          <div className="setup-actions">
+            <button className="primary">
+              {busy ? <LoadingText>Saving</LoadingText> : 'Continue to Today'}{' '}
+              <ArrowRight size={16} />
+            </button>
+            <button
+              className="text-btn"
+              type="button"
+              onClick={() => save({ timeZone: selectedZone })}
+            >
+              Skip for now
+            </button>
+          </div>
           <button
             type="button"
             className="text-btn"

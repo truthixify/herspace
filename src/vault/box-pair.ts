@@ -1,3 +1,4 @@
+import { noteVerifiedCopy } from '../qualification/activity.js';
 import { createHash } from 'node:crypto';
 import type { BoxVaultClient } from '../connectors/box.js';
 import { HTTPError } from '../server/http.js';
@@ -18,6 +19,7 @@ export async function savePair(
   approval: string | undefined,
   authorize: () => void,
   changed: () => void,
+  verifyOnly: boolean,
 ) {
   authorize();
   const db = store.records.connection();
@@ -26,7 +28,7 @@ export async function savePair(
     throw new HTTPError(404, 'Brief unavailable.');
   if (!box.space) throw new HTTPError(403, 'Choose a private Box folder.');
   const space = box.space;
-  const job = claim(store, space, record, approval);
+  const job = claim(store, space, record, approval, verifyOnly);
   const {
     where,
     files: { pair, pdf, markdown },
@@ -96,13 +98,15 @@ export async function savePair(
     await space.confirm('briefs', where, file);
     check();
     job.found(item, file.id, file.file_version.id);
+    noteVerifiedCopy(db, id, item.part, file.id, file.file_version.id);
   }
   try {
     await checkReports();
     const matches = await inspect();
+    const missing = pair.filter((item) => !matches.has(item));
+    if (verifyOnly && missing.length) throw different();
     for (const [item, existing] of matches) await readBack(item, existing);
-    for (const item of pair) {
-      if (matches.has(item)) continue;
+    for (const item of missing) {
       // Reconcile both names again after every asynchronous transfer, before sending the next file.
       const current = await inspect();
       const existing = current.get(item);

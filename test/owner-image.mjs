@@ -12,6 +12,7 @@ const env = {
   HERSPACE_WAKE_RESERVE_CENTS: '250',
   HERSPACE_OWNER_ID: owner,
   HERSPACE_ENVIRONMENT_ID: environment,
+  HERSPACE_QUALIFICATION_ENVIRONMENT: environment,
   HERSPACE_SURFACE: 'personal',
   HERSPACE_DEMO_MODE: 'false',
   HERSPACE_CONNECTOR_MODE: 'live',
@@ -75,7 +76,36 @@ const printable = {
   ),
 };
 const printProof = signRequest(privateKey, printable, principal);
+const run = randomUUID();
+const marker = (action) => {
+  const method = action ? 'POST' : 'GET',
+    path = '/internal/qualification';
+  const body = action ? JSON.stringify({ run, action }) : undefined;
+  const headers = {
+    'idempotency-key': run,
+    ...(action ? { 'content-type': 'application/json' } : {}),
+  };
+  const delegated = signRequest(
+    privateKey,
+    { owner, environment, path, method, body: Buffer.from(body ?? ''), headers },
+    'control',
+  );
+  return { method, body, headers: { ...headers, 'x-herspace-delegation': delegated } };
+};
+const build = createHash('sha256')
+  .update(readFileSync('dist/release/owner/owner.js'))
+  .digest('hex');
+const update = process.env.HERSPACE_UPDATE_IMAGE_ID;
+if (update !== undefined) {
+  if (!/^sha256:[a-f0-9]{64}$/.test(update))
+    throw new Error('Select a local application update image by ID.');
+  env.HERSPACE_OWNER_UPDATE = environment + '@sha256:' + build;
+}
+const binding = signRequest(privateKey, { ...target, path: '/internal/binding' }, 'control');
 const args = {
+  check: [marker('begin'), marker(), marker('clear')],
+  build,
+  binding,
   preview: {
     body: printable.body.toString('base64'),
     headers: { ...printable.headers, 'x-herspace-delegation': printProof },
@@ -104,7 +134,7 @@ const res = spawnSync(
     '--tmpfs',
     '/data:mode=0700,uid=1000,gid=1000',
     ...Object.keys(env).flatMap((k) => ['-e', k]),
-    readFileSync('dist/release/owner-image.id', 'utf8').trim(),
+    update ?? readFileSync('dist/release/owner-image.id', 'utf8').trim(),
     'node',
     '--input-type=module',
   ],
@@ -112,8 +142,14 @@ const res = spawnSync(
 );
 console.log(res.stdout);
 if (res.status !== 0) {
+  console.error('Owner image check failed', res.error?.code ?? res.signal ?? res.status);
   console.error(
-    res.stderr
+    args.check
+      .reduce(
+        (safe, item) => safe.replaceAll(item.headers['x-herspace-delegation'], '[redacted]'),
+        res.stderr,
+      )
+      .replaceAll(binding, '[redacted]')
       .replaceAll(printProof, '[redacted]')
       .replaceAll(signed, '[redacted]')
       .replaceAll(proof, '[redacted]')

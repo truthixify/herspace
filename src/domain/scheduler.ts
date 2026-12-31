@@ -217,8 +217,7 @@ export function candidates(now: Date, store: Store, profile: Profile, through: s
 }
 
 function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): Candidate[] {
-  const { date, time } = localTime(now, profile.timezone);
-  const timestamp = now.toISOString();
+  const { date } = localTime(now, profile.timezone);
   const tracking = trackingFor(store, profile, date);
   if (!tracking.remindersEnabled || openNotice(store.profiles.connection(), profile.id)) return [];
 
@@ -250,6 +249,7 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
     const safety = evaluateClinicalSafety({
       mode: profile.mode,
       currentOrRecentPregnancy: tracking.currentOrRecentPregnancy,
+      pregnancyContext: log.pregnancy_context,
       painLevel: log.pain_level,
       symptoms: log.symptoms_json,
       text: observationText(log),
@@ -260,7 +260,20 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
     )
       schedulePainCheck(store, profile.id, log.id, log.created_at);
   }
-  if (isQuiet(profile, time)) return [];
+  return dueCandidates(now, store, profile, tracking, true);
+}
+
+export function dueCandidates(
+  now: Date,
+  store: Store,
+  profile: Profile,
+  tracking: ReturnType<typeof trackingFor>,
+  prune = false,
+): Candidate[] {
+  const db = store.profiles.connection();
+  const { time } = localTime(now, profile.timezone);
+  const timestamp = now.toISOString();
+  if (!tracking.remindersEnabled || isQuiet(profile, time) || openNotice(db, profile.id)) return [];
   const due: Candidate[] = [];
   const permission = fingerprint(
     'private-reminders',
@@ -320,12 +333,13 @@ function planDay(now: Date, store: Store, profile: Profile, db: DatabaseSync): C
             evaluateClinicalSafety({
               mode: profile.mode,
               currentOrRecentPregnancy: tracking.currentOrRecentPregnancy,
+              pregnancyContext: log.pregnancy_context,
               painLevel: log.pain_level,
               symptoms: log.symptoms_json,
               text: observationText(log),
             }).level === 'urgent'))
       ) {
-        if (stored) store.reminders.delete(reminder.id);
+        if (prune && stored) store.reminders.delete(reminder.id);
         continue;
       }
       revision = Number(source.revision);

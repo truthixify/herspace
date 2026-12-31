@@ -5,12 +5,12 @@ import { privateServices } from './route-harness.mjs';
 import { browserService } from './browser-harness.mjs';
 import { installAccessibilityChecks, auditScreen } from '../scripts/check-accessibility.mjs';
 
-async function launch(t, denied = false) {
+async function launch(t, denied = false, goal = 'pregnancy') {
   const s = await browserService(t, await privateServices(t));
   const a = await s.account();
   const setup = await a.web.captured(
     'profile/setup',
-    { goal: 'pregnancy', declineSharing: true },
+    { goal, declineSharing: true },
     randomUUID(),
     'PUT',
   );
@@ -120,7 +120,7 @@ test('loaded release gives urgent help before a failed save even with no network
   assert.equal(await warning.isVisible(), true);
   assert.deepEqual((await a.web.send('history?kind=log')).body.items, []);
   await button('Close').click();
-  for (const name of ['Care', 'Friend', 'Vault', 'Today']) {
+  for (const name of ['Care', 'Homegirl', 'Vault', 'Today']) {
     await button(name).click();
     await alert.waitFor();
     assert.equal(
@@ -174,6 +174,7 @@ test('a second client warning takes priority in an open sheet and a late lower a
   await alert.waitFor({ state: 'hidden' });
   await button('Quick check-in').click();
   await select('Vision changes');
+  await select('Severe headache');
   const pause = Promise.withResolvers();
   const waiting = Promise.withResolvers();
   s.effects.intercept = async (response, url) => {
@@ -209,6 +210,91 @@ test('a second client warning takes priority in an open sheet and a late lower a
   await button('Done').click();
   await alert.waitFor();
   assert.match(await alert.innerText(), /maternity unit immediately/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('offline pregnancy warning in a cycle check-in leaves the unsubmitted draft and timeline intact', async (t) => {
+  const { a, context, button, check, warning, page, errors } = await launch(t, false, 'cycle');
+  const notes = 'My pregnancy test was positive and I’m spotting.';
+  await button('Quick check-in').click();
+  await check.getByRole('textbox', { name: 'Notes', exact: true }).fill(notes);
+  assert.equal(await check.getByText('Reduced fetal movement', { exact: true }).count(), 0);
+  await context.setOffline(true);
+  const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/logs'));
+  await button('Save check-in').click();
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /maternity unit immediately/);
+  const attempted = (await failed).postDataJSON();
+  assert.equal(attempted.minimumLevel, 'urgent');
+  assert.equal(attempted.pregnancy_context, undefined);
+  assert.equal(Object.hasOwn(attempted, 'episodeId'), false);
+  assert.equal(attempted.currentOrRecentPregnancy, false);
+  assert.equal(attempted.free_text, notes);
+  await check.getByText(/Check-in unsaved/).waitFor();
+  await button('Close').click();
+  await button('Resume check-in').click();
+  assert.equal(
+    await check.getByRole('textbox', { name: 'Notes', exact: true }).inputValue(),
+    notes,
+  );
+  assert.equal(await check.getByText('Reduced fetal movement', { exact: true }).count(), 0);
+  const { body } = await a.web.send('state');
+  assert.equal(body.trackingStatus, 'cycle');
+  assert.equal(body.episodeId, null);
+  assert.equal(body.todayLog, null);
+  assert.deepEqual(errors, []);
+});
+
+test('a resumed cycle retains maternal text screening on a failed offline save without fetal prompts', async (t) => {
+  const { a, button, page, context, check, warning, errors, episodeId } = await launch(t);
+  const phone = a.client('android');
+  const change = async (action) => {
+    const { episode } = (await phone.send('state')).body;
+    assert.equal(episode.id, episodeId);
+    const r = await phone.send('pregnancies/' + episodeId, {
+      method: 'PATCH',
+      headers: { 'If-Match': '"' + episode.revision + '"' },
+      body: { action },
+    });
+    assert.equal(r.status, 200);
+    return r.body;
+  };
+  await change('end');
+  const resumed = await change('cycle');
+  assert.equal(
+    (await phone.captured('periods', { start_date: resumed.date, flow_intensity: 'medium' }))
+      .status,
+    200,
+  );
+  await page.locator('.ring-number').filter({ hasText: '1' }).waitFor();
+  await button('Quick check-in').click();
+  await check.getByText('Vision changes', { exact: true }).waitFor();
+  assert.equal(await check.getByLabel('Reduced fetal movement').count(), 0);
+  assert.equal(await check.getByLabel('Fluid leakage').count(), 0);
+  await context.setOffline(true);
+  const notes = 'My vision suddenly went dark';
+  await check.getByRole('textbox', { name: 'Notes', exact: true }).fill(notes);
+  const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/logs'));
+  await button('Save check-in').click();
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /maternity unit immediately/);
+  const original = (await failed).postDataJSON();
+  assert.equal(original.minimumLevel, 'urgent');
+  assert.equal(original.free_text, notes);
+  assert.equal(original.episodeId, undefined);
+  await check.getByText(/Check-in unsaved/).waitFor();
+  await button('Close').click();
+  await button('Resume check-in').click();
+  assert.equal(
+    await check.getByRole('textbox', { name: 'Notes', exact: true }).inputValue(),
+    notes,
+  );
+  const { body } = await phone.send('state');
+  assert.equal(body.trackingStatus, 'cycle');
+  assert.equal(body.pregnancyContext, 'recent');
+  assert.equal(body.profile.last_period_start, resumed.date);
+  assert.equal(body.todayLog, null);
   assert.deepEqual(errors, []);
   await context.close();
 });

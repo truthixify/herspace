@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { uploadBytes, downloadBytes as maxDownload, sectionBytes } from '../vault/documents.js';
 import { GatewayError, requireSuccess, type SpritesConnectorClient } from './gateway.js';
+import { boxUploadPath } from './assignment.js';
 import { sampleRecordPdf } from '../vault/pdf.js';
 
 export const maxBoxUpload = uploadBytes;
@@ -171,6 +172,10 @@ export class BoxVaultClient {
       const declared = response.headers.get('content-length');
       if (Number(declared) > maxDownload)
         throw new FileLimitError('Box downloads cannot exceed 64 MiB.');
+      // Fetch decodes the stream, but Content-Length still measures the encoded response.
+      const encoding = response.headers.get('content-encoding')?.trim().toLowerCase() ?? 'identity';
+      const compressed = ['gzip', 'deflate', 'br'].includes(encoding);
+      if (!compressed && encoding !== 'identity') throw interrupted();
       const contentRange = response.headers.get('content-range');
       if (response.status === 206) {
         if (!range || contentRange !== 'bytes ' + start + '-' + end + '/' + cap)
@@ -181,8 +186,8 @@ export class BoxVaultClient {
       if (
         declared !== null &&
         (!/^\d+$/.test(declared) ||
-          Number(declared) > limit ||
-          (part && Number(declared) !== limit))
+          !Number(declared) ||
+          (!compressed && (Number(declared) > limit || (part && Number(declared) !== limit))))
       )
         throw interrupted();
       const chunks: Uint8Array[] = [];
@@ -195,7 +200,11 @@ export class BoxVaultClient {
         if (size > limit) throw interrupted();
         chunks.push(value);
       }
-      if (!size || (part && size !== limit) || (declared !== null && size !== Number(declared)))
+      if (
+        !size ||
+        (part && size !== limit) ||
+        (!compressed && declared !== null && size !== Number(declared))
+      )
         throw interrupted();
       return Buffer.concat(chunks, size);
     } catch (error) {
@@ -231,7 +240,7 @@ export class BoxVaultClient {
       await this.gateway.request({
         provider: 'box',
         method: 'POST',
-        path: '/api/2.0/files/content',
+        path: boxUploadPath,
         beforeSend,
         body,
         headers: { 'content-type': encoded.headers.get('content-type')! },

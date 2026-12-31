@@ -30,9 +30,9 @@ const scenes = [
       : 'An example of the cycle ring and daily check-in.',
   },
   {
-    name: 'Friend',
+    name: 'Homegirl',
     icon: AudioLines,
-    label: 'An example of looking back at past notes about cramps.',
+    label: 'Ask Homegirl what helped with past cramps.',
   },
   {
     name: 'Care',
@@ -122,9 +122,9 @@ function Friend() {
   return (
     <>
       <div className="scene-greeting">
-        A little
+        Ask
         <br />
-        <i>conversation.</i>
+        <i>Homegirl.</i>
       </div>
       <div className="scene-audio">
         {Array.from({ length: 33 }, (_, i) => (

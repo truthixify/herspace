@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { phone } from '../native/runtime';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
@@ -62,16 +63,16 @@ export function IdentityForm({ reconnect, enter, back, sample }: Props) {
     if (!identity || status) return;
     report('');
     ref('');
-    progress('Checking this device…');
+    progress('Opening the test session');
     try {
       const current = await api<PairedDevice & { authenticated: boolean }>('session');
-      progress('Verifying this test identity…');
+      progress('Verifying this test identity');
       const headers = await proofFor(identity);
       if (current.authenticated) {
         await api<Setup>('account/status', undefined, 'GET', headers);
         return enter(current);
       }
-      progress(reconnect ? 'Finding your space…' : 'Preparing your space…');
+      progress(reconnect ? 'Finding your space' : 'Preparing your space');
       let result = await api<Setup>('account/start', { reconnect }, 'POST', headers);
       ref(result.reference);
       for (const delay of [500, 1000, 2000]) {
@@ -102,7 +103,7 @@ export function IdentityForm({ reconnect, enter, back, sample }: Props) {
         setRetry(true);
         return;
       }
-      progress('Pairing this device…');
+      progress('Pairing this device');
       const paired = await api<PairedDevice>(
         'devices/pair',
         { pairingToken: result.pairingToken, name: name.trim() },
@@ -161,7 +162,11 @@ export function IdentityForm({ reconnect, enter, back, sample }: Props) {
               {reference && <small>Support reference {reference}</small>}
             </div>
           )}
-          {status && <p role="status">{status}</p>}
+          {status && (
+            <p role="status">
+              <LoadingText>{status}</LoadingText>
+            </p>
+          )}
           {!closed && (
             <button className="primary" disabled={!identity || !name.trim()}>
               {retry ? (

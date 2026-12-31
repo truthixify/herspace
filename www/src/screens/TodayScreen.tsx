@@ -1,19 +1,28 @@
+import { LoadingText } from '../components/LoadingText';
 import { processing } from '../logReceipt';
 import { periodSafety } from '../../../src/domain/period';
+import { safetyFloor } from '../../../src/domain/check-in';
 import { localTime } from '../../../src/domain/dates';
+import { Tracking, TrackingChange } from '../components/Tracking';
+import { ProfileSettings } from '../components/ProfileSettings';
 import { EstimateBasis } from '../components/TimelineDetails';
 import type { HistoryItem } from '../../../src/server/history';
+import type { BriefEntry } from '../components/VisitSources';
 import { History } from '../components/History';
 import { timeLabel } from '../access/Account';
 import { useWrite } from '../hooks/useWrite';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { PendingTracking } from '../native/drafts';
 import {
   ArrowRight,
+  Bell,
   Check,
   ChevronRight,
+  ChevronDown,
   Clock3,
   Droplets,
   Mic,
+  MessageCircle,
   Plus,
   Timer,
   CalendarDays,
@@ -26,11 +35,14 @@ import { Sheet } from '../components/Sheet';
 import { Sprig } from '../components/Botanical';
 
 interface Props {
+  choices?: ReactNode;
+  phoneSettings?: () => void;
   source?: HistoryItem | null | 'calendar';
   patterns: boolean;
   inbox?: () => void;
   pinned?: string;
   data: State;
+  applyTracking: (next: State) => void;
   connected: boolean;
   warn: (s: Safety) => void;
   warning?: string;
@@ -41,14 +53,18 @@ interface Props {
   talk: () => void;
   care: (activity?: Activity) => void;
   vault: () => void;
+  prepare?: (entry: BriefEntry) => void;
   appointment: (id: string) => void;
 }
 export function TodayScreen({
+  choices,
+  phoneSettings,
   source,
   patterns,
   pinned,
   inbox,
   data,
+  applyTracking,
   connected,
   warn,
   warning,
@@ -56,22 +72,74 @@ export function TodayScreen({
   talk,
   care,
   vault,
+  prepare,
   appointment,
   alert,
   checkIn,
   draft,
 }: Props) {
   const write = useWrite(data);
+  const pendingTracking = useContext(PendingTracking);
+  const datesChanged = pendingTracking === 'dates' && data.trackingStatus === 'cycle';
   const [periodDay, selectPeriod] = useState<string>();
   const localDate = localTime(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone).date;
-  const [dialog, setDialog] = useState<'dates' | 'history' | undefined>(
-    patterns || source !== undefined ? 'history' : undefined,
-  );
+  const [dialog, setDialog] = useState<
+    'dates' | 'history' | 'tracking' | 'profile' | 'editDates' | 'period' | undefined
+  >(patterns || source !== undefined ? 'history' : undefined);
   const [initialSource, resetSource] = useState(source ?? undefined);
   const [initialPatterns, selectPatterns] = useState(patterns);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { profile, cycle, pregnancy } = data;
+  const { profile, cycle, pregnancy, trackingStatus: status } = data;
+  const canManage = !data.demo && !alert && !pendingTracking;
+  const pausedCycle = status === 'cycle' && !data.cycleEnabled;
+  const trackingLabel = {
+    cycle: 'My cycle',
+    wellbeing: 'My tracking',
+    active: 'Pregnancy',
+    undated: 'Pregnancy',
+    'beyond-range': 'Review dates',
+    paused: 'Tracking paused',
+    quiet: 'My space',
+    recovery: 'Recovery',
+  }[status];
+  function openRing() {
+    if (datesChanged || pendingTracking === 'refresh') return void refresh();
+    selectPeriod(undefined);
+    if (!data.trackingPrompt)
+      setDialog(canManage && data.cycleEnabled && !cycle ? 'period' : 'dates');
+    else if (!canManage) vault();
+    else if (status === 'undated') setDialog('editDates');
+    else setDialog('tracking');
+  }
+  const canTalk =
+    (__HERSPACE_DEV__ && data.demo) ||
+    data.consents.some((choice) => choice.purpose === 'voice' && choice.enabled);
+  const [connection, showConnection] = useState<'offline' | 'retrying' | undefined>(
+    navigator.onLine ? undefined : 'offline',
+  );
+  useEffect(() => {
+    let timer: number | undefined;
+    function updateConnection() {
+      window.clearTimeout(timer);
+      if (!navigator.onLine) {
+        showConnection('offline');
+      } else if (connected) {
+        showConnection(undefined);
+      } else {
+        showConnection((last) => (last === 'offline' ? 'retrying' : last));
+        timer = window.setTimeout(() => showConnection('retrying'), 1800);
+      }
+    }
+    updateConnection();
+    window.addEventListener('online', updateConnection);
+    window.addEventListener('offline', updateConnection);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', updateConnection);
+      window.removeEventListener('offline', updateConnection);
+    };
+  }, [connected]);
   const reminder = data.reminders[0];
   const memory = data.consents.find((choice) => choice.purpose === 'memory')?.latestJob;
   const progress =
@@ -119,23 +187,24 @@ export function TodayScreen({
   }
   function assessPeriod(element: HTMLFormElement) {
     const form = new FormData(element);
-    warn(
-      periodSafety(
-        String(form.get('flow') ?? ''),
-        String(form.get('periodNotes') ?? ''),
-        data.currentOrRecentPregnancy,
-      ),
+    const safety = periodSafety(
+      String(form.get('flow') ?? ''),
+      String(form.get('periodNotes') ?? ''),
+      data.currentOrRecentPregnancy,
     );
+    warn(safety);
+    return safety;
   }
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    assessPeriod(event.currentTarget);
+    const safety = assessPeriod(event.currentTarget);
     const form = new FormData(event.currentTarget);
     void submit('periods', {
       start_date: form.get('date'),
       end_date: form.get('end') || null,
       flow_intensity: form.get('flow'),
       notes: form.get('periodNotes'),
+      ...safetyFloor(safety, data.currentOrRecentPregnancy),
     });
   }
   const close = () => {
@@ -144,32 +213,83 @@ export function TodayScreen({
     setError('');
     selectPeriod(undefined);
   };
+  const prioritizeCare = !!ongoing || (log?.pain_level ?? 0) > 0;
+  const careCard = !alert && activity && (
+    <section className="today-care">
+      <div className="section-head">
+        <h2>Care for today</h2>
+        <button type="button" className="text-btn" onClick={() => care()}>
+          See all <ArrowRight size={16} />
+        </button>
+      </div>
+      <button className="care-feature" onClick={() => care(activity)}>
+        <span className="care-art">
+          <Sprig />
+        </span>
+        <span>
+          <span className="care-title">{activity.title}</span>
+          <span className="care-meta">
+            <Timer size={15} />
+            {ongoing ? 'Continue · ' : ''}
+            {activity.durationMinutes} min · {activity.category}
+          </span>
+        </span>
+        <ChevronRight size={20} />
+      </button>
+    </section>
+  );
   const ReminderIcon = reminder?.kind === 'hydration' ? Droplets : Leaf;
   return (
     <div className="today">
-      <div className="welcome">
-        <p className="eyebrow">{date}</p>
+      <div className={phoneSettings ? 'welcome with-reminders' : 'welcome'}>
+        <p className="eyebrow">
+          {canManage && profile.display_name ? (
+            <span>
+              {greeting}, {profile.display_name}.
+            </span>
+          ) : (
+            date
+          )}
+        </p>
         <h1>
-          {greeting}
-          {!profile.display_name || (__HERSPACE_DEV__ && profile.display_name === 'Friend') ? (
-            '.'
+          {canManage ? (
+            <button
+              className="tracking-title"
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => setDialog('tracking')}
+            >
+              {trackingLabel} <ChevronDown size={20} />
+            </button>
           ) : (
             <>
-              , <em>{profile.display_name}.</em>
+              {greeting}
+              {!profile.display_name || (__HERSPACE_DEV__ && profile.display_name === 'Friend') ? (
+                '.'
+              ) : (
+                <>
+                  , <em>{profile.display_name}.</em>
+                </>
+              )}
             </>
           )}
         </h1>
+        {phoneSettings && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Phone reminders and haptics"
+            aria-haspopup="dialog"
+            onClick={phoneSettings}
+          >
+            <Bell size={20} />
+          </button>
+        )}
       </div>
+      {!alert && choices}
       {alert ?? (
         <div className="ring-stage">
-          <CycleRing
-            data={data}
-            open={() => {
-              selectPeriod(undefined);
-              if (data.trackingPrompt) vault();
-              else setDialog('dates');
-            }}
-          />
+          <CycleRing data={data} open={openRing} />
         </div>
       )}
       <div className="action-pair">
@@ -178,10 +298,11 @@ export function TodayScreen({
           {draft ? 'Resume check-in' : 'Quick check-in'}
         </button>
         <button type="button" className="secondary" onClick={talk}>
-          <Mic size={18} />
-          Talk to HerSpace
+          {canTalk ? <Mic size={18} /> : <MessageCircle size={18} />}
+          {canTalk ? 'Talk to Homegirl' : 'Message Homegirl'}
         </button>
       </div>
+      {prioritizeCare && careCard}
       {!data.demo && (
         <div className="today-progress">
           <div className="today-status" role="status">
@@ -194,7 +315,14 @@ export function TodayScreen({
             {progress && <small>{progress}</small>}
             {observed && <small className="today-observations">{observed}</small>}
             <small>
-              {!connected ? 'Reconnecting · ' : ''}Last sync {timeLabel(data.syncedAt)}
+              {connection === 'offline' ? (
+                'Offline · '
+              ) : connection === 'retrying' && !connected ? (
+                <>
+                  <LoadingText>Reconnecting</LoadingText>{' '}
+                </>
+              ) : null}
+              Last sync {timeLabel(data.syncedAt)}
             </small>
           </div>
           <div className="today-links">
@@ -240,10 +368,17 @@ export function TodayScreen({
           warn={warn}
           refresh={refresh}
           vault={vault}
+          prepare={prepare}
         />
       )}
-      {draft && <p role="status">Check-in unsaved. Resume before leaving this page.</p>}
+      {draft && <p role="status">Your draft is ready to resume.</p>}
       {!alert &&
+        (reminder ||
+          cycle ||
+          pregnancy ||
+          datesChanged ||
+          data.trackingStatus === 'beyond-range' ||
+          (data.trackingStatus === 'cycle' && !data.cycleEnabled)) &&
         (reminder ? (
           <article className="nudge" aria-label="Current reminder">
             <ReminderIcon size={23} className="nudge-symbol" />
@@ -288,157 +423,170 @@ export function TodayScreen({
           </article>
         ) : (
           <button
-            className="nudge text-left"
-            onClick={() => (data.trackingPrompt ? vault() : setDialog('dates'))}
+            className="nudge tracking-link text-left"
+            onClick={() => {
+              if (canManage && data.cycleEnabled) {
+                selectPeriod(undefined);
+                setDialog('period');
+              } else if (canManage && pregnancy) setDialog('tracking');
+              else openRing();
+            }}
           >
             <CalendarDays className="nudge-symbol" size={23} />
             <span>
-              {pregnancy?.milestone?.comfort ??
-                (pregnancy
-                  ? 'Estimated due date · ' + shortDate(pregnancy.estimatedDueDate, true)
-                  : null) ??
-                data.trackingPrompt ??
-                cycle?.guidance ??
-                (data.setup?.goal === 'wellbeing'
-                  ? 'Add dates if you’d like cycle estimates.'
-                  : 'Add dates to see cycle estimates.')}
+              {canManage && data.cycleEnabled
+                ? 'Log a period'
+                : canManage && pregnancy
+                  ? 'Pregnancy details · Due ' + shortDate(pregnancy.estimatedDueDate, true)
+                  : canManage && pausedCycle
+                    ? 'Review tracking options'
+                    : (pregnancy?.milestone?.comfort ??
+                      data.trackingPrompt ??
+                      cycle?.guidance ??
+                      'View details')}
             </span>
             <ChevronRight size={18} />
           </button>
         ))}
       {!dialog && error && <p role="alert">{error}</p>}
-      {!alert && activity && (
-        <section className="today-care">
-          <div className="section-head">
-            <h2>Care for today</h2>
-            <button type="button" className="text-btn" onClick={() => care()}>
-              See all <ArrowRight size={16} />
-            </button>
-          </div>
-          <button className="care-feature" onClick={() => care(activity)}>
-            <span className="care-art">
-              <Sprig />
-            </span>
-            <span>
-              <span className="care-title">{activity.title}</span>
-              <span className="care-meta">
-                <Timer size={15} />
-                {ongoing ? 'Continue · ' : ''}
-                {activity.durationMinutes} min · {activity.category}
-              </span>
-            </span>
-            <ChevronRight size={20} />
-          </button>
-        </section>
-      )}
+      {!prioritizeCare && careCard}
 
-      {dialog === 'dates' && !data.trackingPrompt && (
-        <Sheet title={pregnancy ? 'This week' : 'Your cycle'} onClose={close}>
-          {pregnancy ? (
-            <div className="form-stack">
-              <h3>
-                Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
-              </h3>
-              {pregnancy.milestone ? (
-                <>
-                  <p>{pregnancy.milestone.bodyChanges}</p>
-                  <p>{pregnancy.milestone.comfort}</p>
-                </>
-              ) : (
-                <p>
-                  Based on{' '}
-                  {data.episode?.due_date
-                    ? 'the due date you entered'
-                    : 'your reported last period'}
-                  . You can update your dates at any time.
-                </p>
-              )}
-              <p>Estimated due date · {shortDate(pregnancy.estimatedDueDate, true)}</p>
-              <button
-                className="primary"
-                onClick={() => {
-                  close();
-                  vault();
-                }}
-              >
-                Pregnancy details
+      {dialog === 'tracking' && (
+        <Sheet title="Manage tracking" onClose={close}>
+          <div className="form-stack tracking-menu">
+            <Tracking data={data} refresh={refresh} apply={applyTracking} onSaved={close} />
+            {canManage && (status === 'cycle' || status === 'wellbeing') && (
+              <button className="secondary" onClick={() => setDialog('profile')}>
+                {pausedCycle ? 'Review cycle settings' : 'Cycle & wellbeing settings'}
               </button>
-            </div>
-          ) : (
-            <form
-              className="form-stack"
-              onInvalidCapture={(event) => assessPeriod(event.currentTarget)}
-              onSubmit={save}
-            >
-              {cycle && (
-                <>
-                  <p>{cycle.guidance}</p>
-                  <dl className="facts">
-                    <div>
-                      <dt>Average length</dt>
-                      <dd>{cycle.cycleLength} days</dd>
-                    </div>
-                    <div>
-                      <dt>Next period estimate</dt>
-                      <dd>{shortDate(cycle.nextPeriodDate, true)}</dd>
-                    </div>
-                    <div>
-                      <dt>Estimated fertile window</dt>
-                      <dd>
-                        {shortDate(cycle.fertileWindow.start)} –{' '}
-                        {shortDate(cycle.fertileWindow.end)}
-                      </dd>
-                    </div>
-                  </dl>
-                  <EstimateBasis cycle={cycle} />
-                </>
-              )}
-              <h3>Log a period</h3>
-              <label>
-                First day
-                <input
-                  name="date"
-                  type="date"
-                  required
-                  defaultValue={periodDay ?? localDate}
-                  max={localDate}
-                />
-              </label>
-              <label>
-                Last day, if it’s ended
-                <input name="end" type="date" max={localDate} />
-              </label>
-              <label>
-                Flow
-                <select
-                  name="flow"
-                  aria-label="Flow"
-                  defaultValue=""
-                  required
-                  onChange={(event) => {
-                    if (event.currentTarget.form) assessPeriod(event.currentTarget.form);
-                  }}
-                >
-                  <option value="">Choose flow</option>
-                  {['spotting', 'light', 'medium', 'heavy'].map((f) => (
-                    <option key={f} value={f}>
-                      {f[0]!.toUpperCase() + f.slice(1)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Period notes
-                <textarea name="periodNotes" maxLength={4000} rows={2} />
-              </label>
-              {error && <p role="alert">{error}</p>}
-              <button className="primary" disabled={busy}>
-                {busy ? 'Saving…' : 'Save period'}
-              </button>
-            </form>
-          )}
+            )}
+          </div>
         </Sheet>
       )}
+      {dialog === 'profile' && <ProfileSettings data={data} refresh={refresh} close={close} />}
+      {dialog === 'editDates' && (
+        <TrackingChange
+          action="dates"
+          data={data}
+          refresh={refresh}
+          apply={applyTracking}
+          close={close}
+        />
+      )}
+      {(dialog === 'dates' || (dialog === 'period' && data.cycleEnabled)) &&
+        !data.trackingPrompt && (
+          <Sheet
+            title={pregnancy ? 'This week' : dialog === 'period' ? 'Log a period' : 'Your cycle'}
+            onClose={close}
+          >
+            {pregnancy ? (
+              <div className="form-stack">
+                <h3>
+                  Week {pregnancy.gestationalWeeks} · Day {pregnancy.remainderDays}
+                </h3>
+                {pregnancy.milestone ? (
+                  <>
+                    <p>{pregnancy.milestone.bodyChanges}</p>
+                    <p>{pregnancy.milestone.comfort}</p>
+                  </>
+                ) : (
+                  <p>
+                    Based on{' '}
+                    {data.episode?.due_date
+                      ? 'the due date you entered'
+                      : 'your reported last period'}
+                    .
+                  </p>
+                )}
+                <p>Estimated due date · {shortDate(pregnancy.estimatedDueDate, true)}</p>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    if (canManage) setDialog('tracking');
+                    else {
+                      close();
+                      vault();
+                    }
+                  }}
+                >
+                  Pregnancy details
+                </button>
+              </div>
+            ) : (
+              <form
+                className="form-stack"
+                onInvalidCapture={(event) => assessPeriod(event.currentTarget)}
+                onSubmit={save}
+              >
+                {cycle && dialog !== 'period' && (
+                  <>
+                    <p>{cycle.guidance}</p>
+                    <dl className="facts">
+                      <div>
+                        <dt>Average length</dt>
+                        <dd>{cycle.cycleLength} days</dd>
+                      </div>
+                      <div>
+                        <dt>Next period estimate</dt>
+                        <dd>{shortDate(cycle.nextPeriodDate, true)}</dd>
+                      </div>
+                      <div>
+                        <dt>Estimated fertile window</dt>
+                        <dd>
+                          {shortDate(cycle.fertileWindow.start)} –{' '}
+                          {shortDate(cycle.fertileWindow.end)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <EstimateBasis cycle={cycle} />
+                  </>
+                )}
+                {dialog !== 'period' && <h3>Log a period</h3>}
+                <label>
+                  First day
+                  <input
+                    name="date"
+                    type="date"
+                    required
+                    defaultValue={periodDay ?? localDate}
+                    max={localDate}
+                  />
+                </label>
+                <label>
+                  Last day, if it’s ended
+                  <input name="end" type="date" max={localDate} />
+                </label>
+                <label>
+                  Flow
+                  <select
+                    name="flow"
+                    aria-label="Flow"
+                    defaultValue=""
+                    required
+                    onChange={(event) => {
+                      if (event.currentTarget.form) assessPeriod(event.currentTarget.form);
+                    }}
+                  >
+                    <option value="">Choose flow</option>
+                    {['spotting', 'light', 'medium', 'heavy'].map((f) => (
+                      <option key={f} value={f}>
+                        {f[0]!.toUpperCase() + f.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Period notes
+                  <textarea name="periodNotes" maxLength={4000} rows={2} />
+                </label>
+                {error && <p role="alert">{error}</p>}
+                <button className="primary" disabled={busy}>
+                  {busy ? <LoadingText>Saving</LoadingText> : 'Save period'}
+                </button>
+              </form>
+            )}
+          </Sheet>
+        )}
     </div>
   );
 }

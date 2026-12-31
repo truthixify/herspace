@@ -38,7 +38,28 @@ export function encodeSelection(
     channels.some((data) => last > data.length)
   )
     throw new Error('Choose a shorter start and end within this recording.');
-  const bytes = 2 * (last - first);
+  const buffer = monoWave(last - first, rate);
+  const writer = new DataView(buffer);
+  const [left, right] = channels;
+  for (let index = first; index < last; index++) {
+    const value = right ? (left![index]! + right[index]!) / 2 : left![index]!;
+    const scaled = Math.round(Math.max(-1, Math.min(1, value)) * (value < 0 ? 32768 : 32767));
+    writer.setInt16(44 + (index - first) * 2, scaled, true);
+  }
+  return buffer;
+}
+
+export function monoWave(frames: number, rate: number) {
+  if (
+    !Number.isSafeInteger(frames) ||
+    frames < 1 ||
+    !Number.isInteger(rate) ||
+    rate < 8000 ||
+    rate > 48000 ||
+    frames > (rate * captureLimitMs) / 1000
+  )
+    throw new Error('Invalid recording length.');
+  const bytes = 2 * frames;
   if (bytes + 44 >= audioLimit)
     throw new Error('This clip is too large. Choose a shorter message.');
   const buffer = new ArrayBuffer(44 + bytes);
@@ -59,11 +80,5 @@ export function encodeSelection(
   writer.setUint16(34, 16, true);
   put(36, 'data');
   writer.setUint32(40, bytes, true);
-  const [left, right] = channels;
-  for (let index = first; index < last; index++) {
-    const value = right ? (left![index]! + right[index]!) / 2 : left![index]!;
-    const scaled = Math.round(Math.max(-1, Math.min(1, value)) * (value < 0 ? 32768 : 32767));
-    writer.setInt16(44 + (index - first) * 2, scaled, true);
-  }
   return buffer;
 }

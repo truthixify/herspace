@@ -1,3 +1,4 @@
+import { completeLogReceipt } from './logReceipt';
 import { guidanceKeys, type Guidance } from '../../src/domain/safety-rules';
 import { phone } from './native/runtime';
 import { createContext, useContext } from 'react';
@@ -16,6 +17,7 @@ export type State = ReturnType<typeof dashboard> & {
   mode: 'preview' | 'live';
   demo: boolean;
   reminderSchedule: ReminderSchedule;
+  calendarStamp?: string;
   consents: ReturnType<ConsentLedger['list']>;
   syncedAt: string;
   setup: ReturnType<typeof setupFor>;
@@ -53,7 +55,13 @@ export class ApiFailure extends Error {
     super(message);
   }
 }
-export type PairedDevice = { deviceId: string; scope: string; expiresAt: string };
+export type PairedDevice = {
+  deviceId: string;
+  scope: string;
+  expiresAt: string;
+  renewUntil?: string;
+  serviceUntil?: string;
+};
 export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
   const lifetime = new AbortController();
   let supportReference: string | undefined;
@@ -137,7 +145,19 @@ export function clientFor(owner?: PairedDevice, onLoss?: () => void) {
   }
   async function json<T>(...args: Parameters<typeof raw>): Promise<T> {
     const response = await raw(...args);
-    return response.json();
+    const result: T = await response.json();
+    const [path, body, method, , signal] = args;
+    if (owner && path === 'logs' && body && (method === 'POST' || method === undefined))
+      return completeLogReceipt(result, body, async (history) => {
+        try {
+          const record = await raw(history, undefined, 'GET', {}, signal);
+          return await record.json();
+        } catch (error) {
+          if (error instanceof ApiFailure && error.status === 404) return undefined;
+          throw error;
+        }
+      });
+    return result;
   }
   return Object.assign(json, {
     raw,
@@ -160,6 +180,8 @@ export function interruptedRequest(error: unknown) {
   );
 }
 export function errorMessage(error: unknown) {
+  if (error instanceof Error && ['AbortError', 'TimeoutError', 'NetworkError'].includes(error.name))
+    return 'Unable to reach HerSpace. Check your connection and try again.';
   return error instanceof Error && !(error instanceof TypeError)
     ? error.message
     : 'Unable to reach HerSpace. Check your connection and try again.';

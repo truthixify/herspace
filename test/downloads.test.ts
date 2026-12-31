@@ -138,3 +138,19 @@ it('rejects symbolic links and limits invitations to tested, current TestFlight 
     testFlight: { url: invite.url, version: release.version, build: 12 },
   });
 });
+
+it('withholds both channels from a rehearsal even if its local install checks passed', async () => {
+  writeFileSync(join(directory, 'herspace.apk'), bytes);
+  const testFlight = {
+    url: 'https://testflight.apple.com/join/abc123',
+    installVerified: true,
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+  };
+  for (const rehearsal of [true, 'false', 0]) {
+    manifest({ ...release, testFlight, rehearsal });
+    await closed();
+  }
+  manifest({ ...release, testFlight, rehearsal: false });
+  expect((await get(apk)).status).toBe(200);
+  expect(await (await get()).json()).toMatchObject({ testFlight: { url: testFlight.url } });
+});

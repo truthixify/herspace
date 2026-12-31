@@ -8,10 +8,13 @@ export async function downloadBlob(
   kind: CopyKind,
   signal: AbortSignal,
   verifiedHash?: string,
+  destination?: string,
 ) {
   signal.throwIfAborted();
   if (!file.size) throw new Error('This file was empty. Open it again.');
-  if (phone.platform === 'ios') {
+  if (phone.platform === 'android' && !destination)
+    throw new Error('Choose a private file in Android first.');
+  if (phone.installed) {
     const pair = phone.pairing;
     return saveCopy(
       nativeDevice,
@@ -30,6 +33,7 @@ export async function downloadBlob(
         );
       },
       verifiedHash,
+      destination,
     );
   }
   const url = URL.createObjectURL(file);

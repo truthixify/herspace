@@ -325,6 +325,8 @@ export function createLocalAccess(options: Options) {
     registry.touch(device);
     const authority = grantFor(req, device);
     if (key === 'GET /api/exports') return sendJson(res, { copies: exports.copies(authority) });
+    if (key === 'GET /api/exports/available')
+      return sendJson(res, { tickets: exports.available(authority) });
     if (key === 'POST /api/exports') {
       const body = await jsonBody(req);
       await authority.reverify();

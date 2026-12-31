@@ -28,6 +28,7 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --gutter: clamp(16px, 5.3vw, 24px);
 }
+:root:not([data-theme]),
 [data-theme='light'] {
   color-scheme: light;
   --bg: #f7f3ee;
@@ -57,7 +58,7 @@
   --glass: #e7ede4;
   --shadow: 0 4px 16px rgba(31, 26, 23, 0.05);
 }
-[data-theme='dark'] {
+@utility evening-palette {
   color-scheme: dark;
   --bg: #161311;
   --surface: #1f1a17;
@@ -85,4 +86,12 @@
   --wash: #33221d;
   --glass: #1c2a22;
   --shadow: none;
+}
+[data-theme='dark'] {
+  @apply evening-palette;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    @apply evening-palette;
+  }
 }

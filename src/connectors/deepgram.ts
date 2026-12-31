@@ -1,7 +1,8 @@
+import { voiceUsage } from '../personal/meters.js';
 import { audioLimit, recordingType } from '../domain/audio-format.js';
 import { previewSilence } from '../domain/preview-audio.js';
 import { z } from 'zod';
-import { matchesRecording, hasSpeechFrames } from './audio.js';
+import { matchesRecording, hasSpeechFrames, speechMillis } from './audio.js';
 import { readBounded, readServiceJson } from './response.js';
 import { GatewayError, type SpritesConnectorClient } from './gateway.js';
 
@@ -91,6 +92,7 @@ export class DeepgramVoiceClient {
         throw new Error('Invalid duration.');
       return result;
     });
+    voiceUsage(response, Math.round(result.metadata.duration * 1000));
     const best = result.results.channels[0]!.alternatives[0]!;
     const transcript = best.transcript.trim();
     if (!transcript)
@@ -150,6 +152,7 @@ export class DeepgramVoiceClient {
       const audioBytes = await readBounded(response, 4 * 1024 * 1024);
       if (!globalThis.__HERSPACE_DEV__ && !hasSpeechFrames(audioBytes))
         throw new Error('No playable speech returned.');
+      if (contentType === 'audio/mpeg') voiceUsage(response, speechMillis(audioBytes));
       const id = z.uuid().safeParse(response.headers.get('dg-request-id'));
       return { audioBytes, contentType, ...(id.success ? { requestId: id.data } : {}) };
     });

@@ -76,11 +76,11 @@ export function reminderFilter(db: DatabaseSync, owner: string) {
 export function careEnd(db: DatabaseSync, owner: string) {
   const timer = readTimer(db, owner);
   if (!timer || timer.state !== 'running' || !timer.device_id) return null;
+  const due = Date.parse(timer.changed_at) + timer.duration_ms - timer.elapsed_ms;
   return {
     key: owner + ':timer:' + timer.session_id,
-    dueAt: new Date(
-      Date.parse(timer.changed_at) + timer.duration_ms - timer.elapsed_ms,
-    ).toISOString(),
+    dueAt: new Date(due).toISOString(),
+    expires: due + 3600000,
     device: timer.device_id,
     id: timer.session_id,
     revision: timer.revision,

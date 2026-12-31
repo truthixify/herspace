@@ -1,5 +1,4 @@
-import { fstatSync, openSync, closeSync, constants, readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { readPrivateFile } from './private-file.js';
 import { z } from 'zod';
 import { transaction } from '../storage/db.js';
 import {
@@ -31,54 +30,53 @@ export const manifest = z
   });
 export type Manifest = z.infer<typeof manifest>;
 export function readManifest(path: string): Manifest {
-  if (!isAbsolute(path)) throw new Error('Use an absolute review path.');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const s = fstatSync(fd);
-    if (
-      !s.isFile() ||
-      (s.mode & 0o077) !== 0 ||
-      (s.uid !== 0 && s.uid !== process.getuid?.()) ||
-      s.size > 1_048_576 ||
-      s.nlink !== 1
-    )
-      throw new Error('Use a private review file.');
-    return manifest.parse(JSON.parse(readFileSync(fd, 'utf8')));
-  } finally {
-    closeSync(fd);
-  }
+  return manifest.parse(JSON.parse(readPrivateFile(path).toString('utf8')));
 }
 
 const instant = z.iso.datetime({ offset: true });
-const connection = z.object({
-  id: z.string(),
-  provider: z.string(),
-  sprite_count: z.int().nonnegative(),
-  updated_at: instant,
-  needs_reauth: z.boolean().optional(),
-  connection_type: z.string(),
-  provider_account_id: z.string().nullable(),
-  provider_info: z.record(z.string(), z.unknown()),
-  scopes: z.string().nullable(),
-  access_policy: z.strictObject({
-    allow_all: z.boolean().optional(),
-    sprite_labels: z.array(z.string()).optional(),
-    name_prefix: z.string().optional(),
-    allowed_endpoints: z.array(z.string()).optional(),
-    blocked_endpoints: z.array(z.string()).optional(),
-  }),
+export const boxProviderAccount = z
+  .string()
+  .regex(/^(?:box_)?[0-9]{1,32}$/)
+  .transform((id) => id.replace(/^box_/, ''));
+const connection = z
+  .object({
+    id: z.string(),
+    provider: z.string(),
+    sprite_count: z.int().nonnegative(),
+    updated_at: instant,
+    inserted_at: instant.optional(),
+    needs_reauth: z.boolean().optional(),
+    connection_type: z.string(),
+    provider_account_id: z.string().nullable(),
+    provider_info: z.record(z.string(), z.unknown()),
+    scopes: z.string().nullable(),
+    access_policy: z.strictObject({
+      allow_all: z.boolean().optional(),
+      sprite_labels: z.array(z.string()).optional(),
+      name_prefix: z.string().optional(),
+      allowed_endpoints: z.array(z.string()).optional(),
+      blocked_endpoints: z.array(z.string()).optional(),
+    }),
+  })
+  .transform((c) => {
+    if (c.provider !== 'box') return c;
+    const account = boxProviderAccount.safeParse(c.provider_account_id);
+    return { ...c, provider_account_id: account.success ? account.data : null };
+  });
+export const directory = z.object({
+  connections: z.array(connection),
+  has_more: z.literal(false).optional(),
+  next_continuation_token: z.null().optional(),
 });
-export const directory = z.object({ connections: z.array(connection) });
 export type Connection = z.infer<typeof connection>;
-export function scoped(c: Connection, r: ReviewedRoute, row: Allocation) {
+function matchesPolicy(c: Connection, r: ReviewedRoute, row: Allocation) {
   const p = c.access_policy;
   if (
     c.id !== r.connection ||
-    c.provider !== connectorKey(r) ||
+    c.provider !== connectorKey(r, c.provider) ||
     c.needs_reauth ||
     c.sprite_count !== 1 ||
-    Date.parse(c.updated_at) !== Date.parse(r.connectionUpdated) ||
-    Date.parse(r.approvedAt) < Date.parse(c.updated_at) ||
+    Date.parse(r.approvedAt) < Date.parse(r.connectionUpdated) ||
     p.allow_all ||
     p.name_prefix ||
     p.blocked_endpoints?.length ||
@@ -89,8 +87,10 @@ export function scoped(c: Connection, r: ReviewedRoute, row: Allocation) {
     return false;
   if (r.role === 'box')
     return (
+      p.sprite_labels.length === 1 &&
       c.connection_type === 'oauth' &&
       c.provider_account_id === r.account &&
+      (!c.inserted_at || Date.parse(c.inserted_at) <= Date.parse(r.connectionUpdated)) &&
       c.scopes?.trim() === 'root_readwrite'
     );
   if (r.role === 'workos') {
@@ -98,6 +98,10 @@ export function scoped(c: Connection, r: ReviewedRoute, row: Allocation) {
     return typeof base === 'string' && /^https:\/\/api\.workos\.com\/?$/.test(base);
   }
   return c.connection_type === 'api_key' || c.connection_type === 'provisioned';
+}
+
+export function scoped(c: Connection, r: ReviewedRoute, row: Allocation) {
+  return Date.parse(c.updated_at) === Date.parse(r.connectionUpdated) && matchesPolicy(c, r, row);
 }
 
 function applicable(c: Connection, labels: string[], name: string) {
@@ -136,7 +140,12 @@ export function linkedBox(ledger: AllocationLedger, job: string) {
         .parse(value)
     : undefined;
 }
-function accept(ledger: AllocationLedger, row: Allocation, r: ReviewedRoute) {
+function accept(
+  ledger: AllocationLedger,
+  row: Allocation,
+  r: ReviewedRoute,
+  connection: Connection,
+) {
   const db = ledger.db;
   const previous = db
     .prepare('SELECT version,commitment FROM reviewed_processors WHERE job=? AND role=?')
@@ -153,12 +162,49 @@ function accept(ledger: AllocationLedger, row: Allocation, r: ReviewedRoute) {
     .prepare('SELECT job,role FROM reserved_connections WHERE digest=?')
     .get(external);
   if (binding && (binding.job !== row.job || binding.role !== r.role)) return false;
-  if (r.role === 'box' && !boxOwner(ledger, row.job, r.account, true)) return false;
+  if (r.role === 'box') {
+    const updated = Date.parse(connection.updated_at);
+    const inserted = connection.inserted_at ? Date.parse(connection.inserted_at) : null;
+    const prior = db
+      .prepare('SELECT connection_digest,inserted,updated FROM box_observations WHERE job=?')
+      .get(row.job);
+    if (
+      prior?.connection_digest === external &&
+      (updated < Number(prior.updated) || (prior.inserted !== null && inserted !== prior.inserted))
+    )
+      return false;
+
+    // Box can refresh its OAuth token during a folder read. Only an already bound,
+    // unchanged review can survive that timestamp change. Never mint a new grant here.
+    if (updated !== Date.parse(r.connectionUpdated)) {
+      const owner = db.prepare('SELECT account_digest FROM box_accounts WHERE job=?').get(row.job);
+      if (
+        !binding ||
+        previous?.version !== r.version ||
+        previous.commitment !== commitment ||
+        owner?.account_digest !== stamp(['box', r.account])
+      )
+        return false;
+    }
+    if (!boxOwner(ledger, row.job, r.account, true)) return false;
+  }
   db.prepare('INSERT OR IGNORE INTO reserved_connections VALUES(?,?,?)').run(
     external,
     row.job,
     r.role,
   );
+  if (r.role === 'box') {
+    db.prepare(
+      `INSERT INTO box_observations(job,connection_digest,inserted,updated) VALUES(?,?,?,?)
+       ON CONFLICT(job) DO UPDATE SET connection_digest=excluded.connection_digest,
+       inserted=excluded.inserted,updated=excluded.updated`,
+    ).run(
+      row.job,
+      external,
+      connection.inserted_at ? Date.parse(connection.inserted_at) : null,
+      Date.parse(connection.updated_at),
+    );
+  }
   db.prepare(
     'INSERT INTO reviewed_processors VALUES(?,?,?,?) ON CONFLICT(job,role) DO UPDATE SET version=excluded.version,commitment=excluded.commitment',
   ).run(row.job, r.role, r.version, commitment);
@@ -170,11 +216,47 @@ export async function checkConnections(
   fly: FlyProvisioner,
   review: Manifest,
 ) {
-  const observed = Date.now();
   if (review.organization !== fly.config.HERSPACE_SPRITES_ORG)
     throw new Error('Unexpected processor organization.');
-  const rows = ledger.inventory().filter((r) => r.status === 'ready' && r.end > observed);
-  const { connections } = directory.parse(await fly.connections());
+  const observed = Date.now();
+  const inventory = await fly.connections();
+  return reconcileConnections(ledger, fly, review, {
+    organization: fly.config.HERSPACE_SPRITES_ORG,
+    observed,
+    inventory,
+  });
+}
+
+// A trusted control operator can read the organization directory with Fly CLI when the
+// single-Sprite worker cannot. Its read time remains the start of the receipt lifetime.
+export async function reconcileConnections(
+  ledger: AllocationLedger,
+  fly: FlyProvisioner,
+  review: Manifest,
+  observation: { organization: string; observed: number; inventory: unknown },
+) {
+  const { observed, organization } = observation;
+  const now = Date.now();
+  if (
+    organization !== fly.config.HERSPACE_SPRITES_ORG ||
+    organization !== review.organization ||
+    !Number.isSafeInteger(observed) ||
+    observed > now ||
+    now - observed > 30000
+  )
+    throw new Error('Use a fresh connector inventory for the approved organization.');
+  const { connections } = directory.parse(observation.inventory);
+  const rows = ledger
+    .inventory()
+    .filter(
+      (r) =>
+        (r.status === 'ready' ||
+          (r.status === 'closing' &&
+            ledger.db
+              .prepare("SELECT 1 FROM reviewed_processors WHERE job=? AND role='pinecone'")
+              .get(r.job))) &&
+        r.end > observed,
+    );
   const unique = new Set(connections.map((c) => c.id));
   if (unique.size !== connections.length) throw new Error('Ambiguous connector inventory.');
   const reports = [];
@@ -206,12 +288,12 @@ export async function checkConnections(
         roles,
       };
     }
-    let selected: ReviewedRoute[] = [];
+    const selected = new Map<ReviewedRoute, Connection>();
     let issue = false;
     try {
       await fly.checkOrg(row);
       const target = await fly.find(row);
-      if (!target) throw new Error('Missing private destination.');
+      if (!target || target.id !== row.sprite) throw new Error('Missing private destination.');
       const attached = connections.filter((c) => applicable(c, target.labels, row.name));
       if (
         (record &&
@@ -221,16 +303,21 @@ export async function checkConnections(
         attached.some((c) => !record?.roles.some((r) => r.connection === c.id))
       )
         throw new Error('Different assignment.');
-      selected = (record?.roles ?? []).filter((r) => {
+      for (const r of record?.roles ?? []) {
         const c = attached.find((a) => a.id === r.connection);
-        return (
-          !!c &&
-          Date.parse(r.approvedAt) <= observed &&
-          Date.parse(r.expiresAt) > Date.now() &&
-          scoped(c, r, row)
-        );
-      });
+        if (!c || Date.parse(r.approvedAt) > observed || Date.parse(r.expiresAt) <= Date.now())
+          continue;
+        const updated = Date.parse(c.updated_at);
+        if (
+          matchesPolicy(c, r, row) &&
+          (r.role === 'box'
+            ? updated >= Date.parse(r.connectionUpdated) && updated <= observed
+            : updated === Date.parse(r.connectionUpdated))
+        )
+          selected.set(r, c);
+      }
     } catch {
+      selected.clear();
       issue = true;
     }
     const enabled = transaction(ledger.db, () => {
@@ -238,7 +325,9 @@ export async function checkConnections(
       if (
         !live ||
         live.job !== row.job ||
-        live.status !== 'ready' ||
+        live.status !== row.status ||
+        live.owner !== row.owner ||
+        live.environment !== row.environment ||
         live.end <= Date.now() ||
         live.sprite !== row.sprite ||
         !row.sprite ||
@@ -256,8 +345,24 @@ export async function checkConnections(
           link &&
           nowLink.status === link.status &&
           nowLink.version === link.version &&
+          nowLink.terms === link.terms &&
+          nowLink.route === link.route &&
+          nowLink.changed === link.changed &&
           nowLink.connection === link.connection);
-      const roles = selected.filter((r) => (r.role !== 'box' || stable) && accept(ledger, row, r));
+      const roles = [...selected]
+        .filter(([r, c]) => {
+          if (row.status === 'closing')
+            return (
+              r.role === 'pinecone' &&
+              !!ledger.db
+                .prepare(
+                  "SELECT 1 FROM reviewed_processors WHERE job=? AND role='pinecone' AND version=? AND commitment=?",
+                )
+                .get(row.job, r.version, stamp(r))
+            );
+          return (r.role !== 'box' || stable) && accept(ledger, row, r, c);
+        })
+        .map(([route]) => route);
       const receipt = scopeReceipt.parse({
         assignment: {
           job: row.job,
@@ -265,6 +370,11 @@ export async function checkConnections(
           environment: row.environment,
           owner: row.owner,
           roles,
+          ...(assigned?.previousReviews && {
+            previousReviews: assigned.previousReviews.filter((item) =>
+              roles.some((route) => route.role === item.role),
+            ),
+          }),
         },
         observed,
         until: Math.min(
@@ -284,10 +394,14 @@ export async function checkConnections(
     reports.push({
       reference: row.reference,
       checked: new Date(observed).toISOString(),
-      issue: issue || (!!record && enabled.length !== record.roles.length),
+      issue:
+        issue ||
+        (!!record &&
+          enabled.length !==
+            record.roles.filter((r) => row.status === 'ready' || r.role === 'pinecone').length),
       roles: enabled.map((r) => ({
         role: r.role,
-        provider: connectorKey(r),
+        provider: connectorKey(r, connections.find((c) => c.id === r.connection)?.provider),
         version: r.version,
         reviewExpires: r.expiresAt,
       })),

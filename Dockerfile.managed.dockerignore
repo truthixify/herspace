@@ -18,3 +18,4 @@ www/*
 !scripts
 scripts/*
 !scripts/managed-host.mjs
+!scripts/managed-budget.mjs

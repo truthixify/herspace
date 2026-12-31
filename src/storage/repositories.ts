@@ -1,3 +1,4 @@
+import { pregnancyContext } from '../domain/tracking.js';
 import { namedTimeZone } from '../domain/time-zone.js';
 import { declinedAnswers, cravings } from '../domain/check-in.js';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
@@ -23,6 +24,9 @@ export const schemas = {
     id,
     display_name: z.string(),
     mode: z.enum(['cycle', 'pregnancy']),
+    tracking_preference: z.enum(['cycle', 'wellbeing']).nullable().optional(),
+    cycle_hold: z.uuid().nullable().optional(),
+    cycle_confirmed_at: instant.nullable().optional(),
     timezone: namedTimeZone,
     average_cycle_length: z.int().min(21).max(45),
     average_period_length: z.int().min(1).max(14),
@@ -52,6 +56,7 @@ export const schemas = {
     sleep_hours: z.number().min(0).max(24).nullable(),
     hydration_glasses: z.int().nonnegative().nullable(),
     symptoms_json: ids,
+    pregnancy_context: pregnancyContext.nullable().optional(),
     declined_json: declinedAnswers.optional(),
     cravings: cravings.optional(),
     fetal_kicks: z.int().nonnegative().nullable(),

@@ -1,10 +1,13 @@
+import { LoadingText } from './LoadingText';
 import type { CareClock, CareTimer as Timer } from '../careClock';
 import { evaluateClinicalSafety } from '../../../src/domain/safety-rules';
+import { safetyFloor } from '../../../src/domain/check-in';
 import type { reliefSession } from '../../../src/server/care';
 import { processing } from '../logReceipt';
 import { delivery } from '../native/phoneEffects';
 import { useWrite } from '../hooks/useWrite';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { PendingTracking } from '../native/drafts';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { Check, Play } from 'lucide-react';
 import { errorMessage, type Activity, type ReliefSession, type State, type Safety } from '../api';
@@ -160,6 +163,7 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
   const [after, setAfter] = useState<number | null>(null);
   const [result, finish] = useState<Result>();
   const [pending, setPending] = useState<Change>();
+  const pendingContext = useContext(PendingTracking);
   const [error, report] = useState('');
   const [ending, confirm] = useState(false);
   const [wasOpen, remember] = useState(data.activeCare?.timer.id);
@@ -211,7 +215,14 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
     try {
       const payload =
         action === 'start'
-          ? { action, activity_id: activity?.id, pain_before: before }
+          ? {
+              action,
+              activity_id: activity?.id,
+              pain_before: before,
+              ...(pendingContext === 'uncertain' || pendingContext === 'refresh'
+                ? { excludeCyclePhase: true }
+                : {}),
+            }
           : { action, id: timer?.id, revision: timer?.revision, ...fields };
       const saved = await write<Result>('relief/sessions', payload);
       warn(saved.safety);
@@ -235,15 +246,19 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
     if (changed) return;
     const notes = draft?.notes ?? active?.session.notes ?? '';
     const helped = draft?.helped ?? null;
-    warn(
-      evaluateClinicalSafety({
-        mode: data.profile.mode,
-        currentOrRecentPregnancy: data.currentOrRecentPregnancy,
-        painLevel: after,
-        text: notes,
-      }),
-    );
-    void change('complete', { notes, helped, pain_after: after });
+    const safety = evaluateClinicalSafety({
+      mode: data.profile.mode,
+      currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+      painLevel: after,
+      text: notes,
+    });
+    warn(safety);
+    void change('complete', {
+      notes,
+      helped,
+      pain_after: after,
+      ...safetyFloor(safety, data.currentOrRecentPregnancy),
+    });
   }
   const cancel = (
     <button className="text-btn" disabled={!!pending} onClick={() => confirm(true)}>
@@ -291,16 +306,13 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
           </div>
         ) : endedElsewhere ? (
           <>
-            <p role="status">This session has ended. Check History for the latest record.</p>
+            <p role="status">This session has ended. See History.</p>
             {back}
           </>
         ) : ending && active ? (
           <>
             <h3>Cancel this session?</h3>
-            <p>
-              Your earlier entries stay in History. This session won’t count as completed. Unsaved
-              ratings will be lost.
-            </p>
+            <p>This session won’t count. You’ll lose unsaved ratings. History stays intact.</p>
             <button className="primary" disabled={!!pending} onClick={() => void change('cancel')}>
               Confirm cancellation
             </button>
@@ -311,26 +323,20 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
         ) : active && !active.eligible ? (
           <>
             <p role="status">
-              Your tracking settings changed. This activity can’t continue. Your earlier notes are
-              still in History.
+              This activity can’t continue after your tracking change. Notes stay in History.
             </p>
             {cancel}
             {back}
           </>
         ) : unrelated ? (
           <>
-            <p role="status">
-              You have another session open. Return to Care to finish or cancel it first.
-            </p>
+            <p role="status">Finish or cancel your other session in Care first.</p>
             {back}
           </>
         ) : active && !mine ? (
           <>
             <h3>Continue here?</h3>
-            <p>
-              This unfinished session is linked to another device. Taking over will pause a running
-              timer there. Your saved notes stay with this session.
-            </p>
+            <p>The timer on your other device will pause. Saved notes carry over.</p>
             <button className="primary" disabled={!!pending} onClick={() => void change('handoff')}>
               Continue on this device
             </button>
@@ -343,9 +349,7 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
                 {stopped ? 'You’ve ended the timer.' : 'Time’s up.'}{' '}
                 {activity?.id === 'heat-wrap' ? 'Lift away the wrap. ' : ''}How do you feel?
               </p>
-              <p className="muted">
-                Everything here is optional. Leave an answer blank to skip it.
-              </p>
+              <p className="muted">Ratings and notes are optional.</p>
               <Rating
                 label="Pain after"
                 value={after}
@@ -363,7 +367,7 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
                         type="radio"
                         name="helped"
                         value={index - 1}
-                        className="sr-only"
+
                         checked={draft?.helped === index - 1}
                         onChange={() => updateDraft({ helped: index - 1 })}
                       />
@@ -392,10 +396,7 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
               {caution.level === 'caution' && <p role="status">{caution.actionAdvice.join(' ')}</p>}
               {changed && (
                 <div className="flow">
-                  <p role="alert">
-                    This session changed while you were editing. Review the saved notes before
-                    choosing which version to keep.
-                  </p>
+                  <p role="alert">The notes changed. Compare both versions before choosing one.</p>
                   <p>{active.session.notes || 'No saved notes.'}</p>
                   <button
                     type="button"
@@ -419,7 +420,7 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
                 </div>
               )}
               <button className="primary" disabled={!!pending || changed}>
-                {pending === 'complete' ? 'Saving…' : 'Save feedback'}
+                {pending === 'complete' ? <LoadingText>Saving</LoadingText> : 'Save feedback'}
               </button>
             </form>
             {extend}
@@ -482,7 +483,7 @@ export function ActivityTimer({ activity, data, refresh, close, warn, clock }: P
                   className="primary"
                 >
                   <Play size={18} />
-                  {pending ? 'Starting…' : 'Start timer'}
+                  {pending ? <LoadingText>Starting</LoadingText> : 'Start timer'}
                 </button>
               </>
             )}

@@ -1,3 +1,9 @@
+import { forgetObservations } from '../qualification/activity.js';
+import { inspectOwner } from './inspection.js';
+import { usageFor } from './meters.js';
+import { expireArchives } from './archive.js';
+import { maintenance, operations } from './maintenance.js';
+import { volumeLease } from './volume.js';
 import { isMainThread } from 'node:worker_threads';
 import { matchEvent } from '../connectors/audit.js';
 import { OwnerProviders } from './providers.js';
@@ -10,7 +16,11 @@ import { HTTPError, jsonBody, sendJson } from '../server/http.js';
 import type { Options } from '../server/runtime.js';
 import { authoritySettings, OwnerAuthority } from './authority.js';
 import { checkRuntime, verifyFreshStore } from './install.js';
-import { isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
+import { applicationDigest, applicationPin, ownerProgram } from './bundle.js';
 import type { PersonalGate } from '../access/sessions.js';
 import { loadConfig } from '../config.js';
 import { auditSpriteEnvironment } from '../connectors/telemetry.js';
@@ -18,6 +28,27 @@ import { createApp } from '../server/app.js';
 import { bindingSchema, openOwnerStore, validateFile } from './store.js';
 
 class StartupError extends Error {}
+
+function verifyApplication(pin: string | undefined, environment: string) {
+  const path = fileURLToPath(import.meta.url);
+  if (pin === undefined && !basename(path).startsWith('owner-')) return;
+  const parsed = applicationPin.safeParse(pin);
+  const reject = () =>
+    new StartupError('Check the pinned personal application and its assignment.');
+  if (!parsed.success || path !== ownerProgram(parsed.data, environment)) throw reject();
+  const digest = applicationDigest(parsed.data, environment);
+  if (!digest || process.getuid?.() === 0) throw reject();
+  const directory = lstatSync(dirname(path));
+  const file = lstatSync(path);
+  if (
+    !directory.isDirectory() ||
+    !file.isFile() ||
+    [directory, file].some((entry) => entry.uid !== 0 || (entry.mode & 0o022) !== 0) ||
+    createHash('sha256').update(readFileSync(path)).digest('hex') !== digest
+  )
+    throw reject();
+  return digest;
+}
 
 export function ownerConfiguration(env: NodeJS.ProcessEnv) {
   if (
@@ -48,7 +79,8 @@ export function ownerConfiguration(env: NodeJS.ProcessEnv) {
   }
   if (!isAbsolute(config.HERSPACE_DB_PATH) || !auditSpriteEnvironment(env, config).zeroKeysVerified)
     throw new StartupError('Use private durable storage and connector identifiers only.');
-  return { config, binding: binding.data };
+  const update = verifyApplication(env.HERSPACE_OWNER_UPDATE, binding.data.environment);
+  return { config, binding: binding.data, update };
 }
 
 export function createOwnerService(gate: PersonalGate, env: NodeJS.ProcessEnv = process.env) {
@@ -64,28 +96,49 @@ export function createOwnerService(gate: PersonalGate, env: NodeJS.ProcessEnv = 
     throw new StartupError(
       'Personal startup requires an active owner and device authorization service.',
     );
-  return service(openOwnerStore(config.HERSPACE_DB_PATH, binding), gate, config, env);
+  validateFile(config.HERSPACE_DB_PATH);
+  const release = volumeLease(config.HERSPACE_DB_PATH, false);
+  try {
+    return service(openOwnerStore(config.HERSPACE_DB_PATH, binding), gate, config, env, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 function service(
   db: DatabaseSync,
   gate: PersonalGate,
   config: Options['config'],
   env: NodeJS.ProcessEnv,
+  release: () => void,
   internal?: Options['internal'],
 ) {
   try {
     const app = createApp({ db, gate, config, env, internal });
+    const expiry = setInterval(() => {
+      try {
+        expireArchives(db, config.HERSPACE_DB_PATH);
+        forgetObservations(db, true);
+      } catch {
+        console.error('Verify local recovery copy removal.');
+      }
+    }, 60000).unref();
     if (gate instanceof OwnerAuthority)
       gate.connections.onChange = () =>
         app.events.emit({ type: 'consents_changed', profileId: 'owner' });
     return {
       server: app.server,
       close: async () => {
+        clearInterval(expiry);
         try {
           if (gate instanceof OwnerAuthority) gate.close();
           await app.close();
         } finally {
-          db.close();
+          try {
+            db.close();
+          } finally {
+            release();
+          }
         }
       },
     };
@@ -96,8 +149,21 @@ function service(
 }
 
 function startPersonal(env: NodeJS.ProcessEnv) {
-  const { config, binding } = ownerConfiguration(env);
-  validateFile(config.HERSPACE_DB_PATH);
+  const settings = ownerConfiguration(env);
+  validateFile(settings.config.HERSPACE_DB_PATH);
+  const release = volumeLease(settings.config.HERSPACE_DB_PATH, false);
+  try {
+    return startLocked(env, settings, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+function startLocked(
+  env: NodeJS.ProcessEnv,
+  { config, binding, update }: ReturnType<typeof ownerConfiguration>,
+  release: () => void,
+) {
   const keys = authoritySettings(env);
   const db = openOwnerStore(config.HERSPACE_DB_PATH, binding);
   let gate: OwnerAuthority;
@@ -107,17 +173,60 @@ function startPersonal(env: NodeJS.ProcessEnv) {
     db.close();
     throw error;
   }
-  return service(db, gate, config, env, async (req, res) => {
+  return service(db, gate, config, env, release, async (req, res, consent) => {
+    if (
+      req.url === '/internal/qualification' &&
+      (req.method === 'GET' || req.method === 'POST') &&
+      gate.active()
+    ) {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      if (typeof proof !== 'string') throw new HTTPError(403, 'Assignment unavailable.');
+      const change = req.method === 'POST' ? await jsonBody(req) : undefined;
+      const report = inspectOwner(
+        db,
+        binding,
+        config,
+        env,
+        gate,
+        consent,
+        req.headers['idempotency-key'],
+        change,
+      );
+      res.setHeader('x-herspace-response', sha(proof));
+      return sendJson(res, report);
+    }
     if (req.method === 'GET' && req.url === '/internal/binding' && gate.active()) {
       await gate.control(req);
       const schema = db.prepare('PRAGMA user_version').get()?.user_version;
+      const proof = req.headers[delegationField];
+      if (typeof proof !== 'string') throw new HTTPError(403, 'Assignment unavailable.');
+      res.setHeader('x-herspace-response', sha(proof));
       return sendJson(res, {
+        protections: db
+          .prepare('SELECT generation,revision FROM rights.protection_identity WHERE id=1')
+          .get(),
         ...binding,
         private: true,
         schema,
+        update,
         ready: true,
         connections: gate.connections.current,
       });
+    }
+    if (req.method === 'POST' && req.url === '/internal/hold') {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      if (typeof proof !== 'string') throw new HTTPError(403, 'Assignment unavailable.');
+      res.setHeader('x-herspace-response', sha(proof));
+      return sendJson(res, gate.pause(await jsonBody(req)));
+    }
+    if (req.method === 'POST' && req.url === '/internal/usage' && gate.active()) {
+      await gate.control(req);
+      const proof = req.headers[delegationField];
+      if (typeof proof !== 'string') throw new HTTPError(403, 'Measurement unavailable.');
+      res.setHeader('x-herspace-response', sha(proof));
+      return sendJson(res, usageFor(db, await jsonBody(req)));
     }
     if (req.method === 'POST' && req.url === '/internal/audit-receipt' && gate.active()) {
       await gate.control(req);
@@ -153,7 +262,7 @@ function startPersonal(env: NodeJS.ProcessEnv) {
       )
     ) {
       const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-      return sendJson(res, { ...binding, private: true, schema, ready: true });
+      return sendJson(res, { ...binding, private: true, schema, update, ready: true });
     }
     throw new HTTPError(404, 'Unknown route.');
   });
@@ -182,31 +291,61 @@ async function listen(config: Options['config']) {
 
 if (import.meta.main && isMainThread) {
   try {
-    const { config, binding } = ownerConfiguration(process.env);
+    const { config, binding, update } = ownerConfiguration(process.env);
     const action = process.argv[2];
-    if (process.argv.length > 3) throw new StartupError('Unsupported personal service arguments.');
-    if (action === '--provision' || action === '--check-service') {
-      const authority = authoritySettings(process.env);
-      const setup = verifyFreshStore(
-        config,
-        binding,
-        action === '--provision',
-        authority,
-        wakePolicy(process.env, binding, authority),
-      );
-      const ready =
-        action === '--check-service' && (await checkRuntime(config, binding, setup.schema));
-      console.log(JSON.stringify({ ...setup, ready }));
-    } else if (action === '--scheduled') {
+    if (!action) await listen(config);
+    else {
+      if (![...operations, '--provision', '--check-service', '--scheduled'].includes(action))
+        throw new StartupError('Unsupported personal service command.');
+      const path = config.HERSPACE_DB_PATH;
       const keys = authoritySettings(process.env);
-      scheduledPreparation(
-        config.HERSPACE_DB_PATH,
-        binding,
-        keys,
-        wakePolicy(process.env, binding, keys),
+      const release = volumeLease(
+        path,
+        [
+          '--renew-service',
+          '--protect-store',
+          '--recover',
+          '--discard-interrupted',
+          '--remove-backup',
+          '--expire-backups',
+        ].includes(action),
       );
-    } else if (process.argv.length === 2) await listen(config);
-    else throw new StartupError('Unsupported personal service command.');
+      try {
+        if (operations.includes(action)) {
+          const output = maintenance(
+            process.argv.slice(2),
+            path,
+            binding,
+            keys,
+            wakePolicy(process.env, binding, keys),
+          );
+          if (output) console.log(JSON.stringify(output));
+        } else if (process.argv.length > 3)
+          throw new StartupError('Unsupported personal service arguments.');
+        else if (action === '--provision' || action === '--check-service') {
+          const setup = verifyFreshStore(
+            config,
+            binding,
+            action === '--provision',
+            keys,
+            wakePolicy(process.env, binding, keys),
+          );
+          const ready =
+            action === '--check-service' &&
+            (await checkRuntime(config, binding, setup.schema, update));
+          console.log(JSON.stringify({ ...setup, update, ready }));
+        } else if (action === '--scheduled') {
+          scheduledPreparation(
+            config.HERSPACE_DB_PATH,
+            binding,
+            keys,
+            wakePolicy(process.env, binding, keys),
+          );
+        } else throw new StartupError('Unsupported personal service command.');
+      } finally {
+        release();
+      }
+    }
   } catch (error) {
     console.error(
       error instanceof StartupError

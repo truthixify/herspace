@@ -70,7 +70,7 @@ export async function checkSafety(browser, directory, { base, store, clock }, de
       path: join(directory, denied ? 'storage-denied.png' : 'offline-alert.png'),
     });
     await click('Close');
-    for (const name of ['Care', 'Friend', 'Vault', 'Today']) {
+    for (const name of ['Care', 'Homegirl', 'Vault', 'Today']) {
       await click(name);
       await alert.waitFor();
       assert.equal(
@@ -144,7 +144,7 @@ export async function checkSafety(browser, directory, { base, store, clock }, de
     await click('Done');
     await alert.waitFor();
     await click('I’ve read this alert');
-    await click('Friend');
+    await click('Homegirl');
     await page.route('**/api/companion/voice', (route) =>
       route.fulfill({ status: 503, json: { error: 'Speech unavailable.' } }),
     );

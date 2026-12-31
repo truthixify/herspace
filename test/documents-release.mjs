@@ -1,3 +1,4 @@
+import { removeTrackingColumns } from './previous-tracking-schema.ts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -202,7 +203,7 @@ test('a device upload verifies the selected Box destination and bytes, reconcili
   const { a, p, choose, route, document, list, raw, apply, db } = await boxAccount(t);
   const { selected } = await choose({ briefs: null });
   const file = document({ text: 'Report date: 2026-03-04\nClinical file', name: 'approved.md' });
-  const post = '/v1/gateway/box/' + route.connection + '/api/2.0/files/content';
+  const post = '/v1/gateway/box/' + route.connection + '/upload/files/content';
   raw[post] = { status: 502 };
   apply();
   const send = (revision, bytes = file.bytes) =>
@@ -248,7 +249,8 @@ test('an older extraction gains an original only after another explicit selectio
   const old = new DatabaseSync(a.service.env.HERSPACE_DB_PATH);
   try {
     old.exec(
-      'DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE conversation_evidence;DROP TABLE cleanup_bindings;DROP TRIGGER retract_choice;DROP TABLE conversation_choices;DROP TRIGGER retire_reply;DROP TABLE turn_reviews;DROP TABLE device_occurrences;DROP TABLE schedule_occurrences;DROP TABLE inbox_actions;DROP TABLE inbox_items;DROP TABLE inbox_preferences;DROP TRIGGER discard_box_sections; DROP TABLE box_sections; DROP TABLE report_documents; PRAGMA user_version=18;',
+      removeTrackingColumns +
+        'DROP TABLE brief_previews;DROP TABLE brief_selections;DROP TABLE appointments;DROP TABLE box_brief_parts;DROP TABLE memory_copies;DROP TABLE conversation_evidence;DROP TRIGGER retract_choice;DROP TABLE conversation_choices;DROP TRIGGER retire_reply;DROP TABLE turn_reviews;DROP TABLE device_occurrences;DROP TABLE schedule_occurrences;DROP TABLE inbox_actions;DROP TABLE inbox_items;DROP TABLE inbox_preferences;DROP INDEX requests_by_permission;ALTER TABLE consent_events DROP COLUMN terms_json;DROP TRIGGER discard_box_sections; DROP TABLE box_sections; DROP TABLE report_documents; PRAGMA user_version=18;',
     );
   } finally {
     old.close();

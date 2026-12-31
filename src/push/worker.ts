@@ -20,7 +20,7 @@ async function main() {
   let heartbeat: NodeJS.Timeout | undefined;
   try {
     const provider = authKit(settings);
-    const ledger = new AllocationLedger(db, settings.offer);
+    const ledger = new AllocationLedger(db, settings.offer, settings.intake);
     const attempts = new Attempts(db, settings, provider);
     const accounts = new DeviceAccess(ledger, attempts, provider, settings.routes);
     worker = new Dispatcher(accounts, settings.pushKey, providers);

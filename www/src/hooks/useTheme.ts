@@ -5,9 +5,7 @@ export function useTheme() {
   useEffect(() => {
     const theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
-    if (document.documentElement.dataset.platform)
-      window.dispatchEvent(new Event('herspace-theme-change'));
-    else saveSetting('herspace-theme', theme);
+    saveSetting('herspace-theme', theme);
     for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
       meta.setAttribute(
         'content',

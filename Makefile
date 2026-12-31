@@ -1,4 +1,4 @@
-.PHONY: managed-image-check ios-simulator-entry-test ios-simulator-signin-test owner-image-check owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
+.PHONY: sprite-compare sprite-begin sprite-clear managed-image-check ios-simulator-entry-test ios-simulator-signin-test owner-image-check owner-image android-development ios-simulator-development build-development mobile-sync-development mobile-assets mobile-assets-check android-apk ios-ipa mobile-artifacts android-debug ios-simulator ios-simulator-test mobile-preview mobile-sync setup build dev test lint fmt fmt-check ci sprite-check
 
 setup:
 	npm ci
@@ -13,7 +13,7 @@ build dev lint fmt fmt-check:
 	npm run $@
 
 ci: fmt-check lint test build mobile-assets-check
-	node --import tsx --test test/*-release.mjs
+	node --import tsx --test $(if $(RELEASE_WORKERS),--test-concurrency=$(RELEASE_WORKERS)) test/*-release.mjs
 
 managed-image-check: build
 	docker build --platform linux/amd64 -f Dockerfile.managed --target links --iidfile dist/release/links-image.id .
@@ -71,17 +71,33 @@ android-development: mobile-sync-development
 	cd android && ./gradlew :app:assembleDebug -PdevelopmentClient
 
 IOS_DERIVED_DATA ?= $(CURDIR)/ios/DerivedData
+IOS_STARTUP_SELECTION := $(findstring BundledStartupTests,$(IOS_TEST_SELECTION))
+IOS_CLOSED_APP := $(IOS_DERIVED_DATA)/Build/Products/Release-iphonesimulator/App.app
+ifneq ($(IOS_STARTUP_SELECTION),)
+ios-simulator-entry-test: ios-simulator
+endif
 IOS_TEST_TARGETS := ios-simulator-test ios-simulator-entry-test ios-simulator-signin-test
 ios-simulator-development ios-simulator-test: mobile-sync-development
 ios-simulator ios-simulator-entry-test ios-simulator-signin-test: mobile-sync
 ios-simulator-signin-test: IOS_TEST_SELECTION=-only-testing:HerSpaceUITests/ConnectedEntryTests
 ios-simulator-entry-test: IOS_TEST_SELECTION=-only-testing:HerSpaceUITests/PersonalEntryTests
 ios-simulator ios-simulator-entry-test ios-simulator-signin-test ios-simulator-development ios-simulator-test:
+	$(if $(and $(filter ios-simulator-entry-test,$@),$(IOS_STARTUP_SELECTION)),HERSPACE_LOCAL_REHEARSAL=1 node scripts/check-ios-startup.mjs install "$(IOS_CLOSED_APP)")
 	xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator \
 		-configuration $(if $(filter ios-simulator ios-simulator-entry-test ios-simulator-signin-test,$@),Release,Debug) NODE_BINARY="$(shell command -v node)" -destination "id=$${IOS_SIMULATOR_ID:?Set IOS_SIMULATOR_ID to a dedicated iPhone simulator}" \
 		-derivedDataPath "$(IOS_DERIVED_DATA)$(if $(filter $(IOS_TEST_TARGETS),$@),/TestBuilds)" CODE_SIGN_IDENTITY="-" -parallel-testing-enabled NO $(IOS_TEST_SELECTION) \
 		$(if $(filter $(IOS_TEST_TARGETS),$@),test,build)
-	$(if $(filter ios-simulator,$@),node scripts/ios-release.mjs --check-app "$(IOS_DERIVED_DATA)/Build/Products/Release-iphonesimulator/App.app")
+	$(if $(filter ios-simulator,$@),node scripts/ios-release.mjs --check-app "$(IOS_CLOSED_APP)")
+	$(if $(and $(filter ios-simulator-entry-test,$@),$(IOS_STARTUP_SELECTION)),HERSPACE_LOCAL_REHEARSAL=1 node scripts/check-ios-startup.mjs verify "$(IOS_CLOSED_APP)")
 
 sprite-check:
-	curl --fail --silent --show-error "$${HERSPACE_SPRITE_URL:?Set HERSPACE_SPRITE_URL}/api/health"
+	@node --import tsx scripts/sprite-check.mjs observe
+
+sprite-compare:
+	@node --import tsx scripts/sprite-check.mjs compare
+
+sprite-begin:
+	@node --import tsx scripts/sprite-check.mjs begin
+
+sprite-clear:
+	@node --import tsx scripts/sprite-check.mjs clear

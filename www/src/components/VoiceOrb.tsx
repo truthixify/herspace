@@ -1,21 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useCalmMotion, GENTLE_EASE } from '../motion';
+import type { SignalMeter } from '../voice/recorder';
 
-export function VoiceOrb({ analyser, speaking }: { analyser?: AnalyserNode; speaking: boolean }) {
+export function VoiceOrb({ analyser, speaking }: { analyser?: SignalMeter; speaking: boolean }) {
   const { reduced } = useCalmMotion();
   const bars = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const elements = [...bars.current!.querySelectorAll('i')];
     for (const el of elements) el.style.removeProperty('transform');
     if (reduced || !analyser) return;
-    const signal = new Uint8Array(analyser.frequencyBinCount);
+    const signal = new Uint8Array('frequencyBinCount' in analyser ? analyser.frequencyBinCount : 0);
     let frame: number;
     const update = () => {
-      analyser.getByteFrequencyData(signal);
+      if ('getByteFrequencyData' in analyser) analyser.getByteFrequencyData(signal);
       elements.forEach((el, i) => {
-        const volume = signal[2 + Math.abs(i - 5) * 6 + i] ?? 0;
-        el.style.transform = 'scaleY(' + (0.18 + volume / 255) + ')';
+        const volume =
+          'level' in analyser ? analyser.level : (signal[2 + Math.abs(i - 5) * 6 + i] ?? 0) / 255;
+        el.style.transform = 'scaleY(' + (0.18 + volume) + ')';
       });
       frame = requestAnimationFrame(update);
     };

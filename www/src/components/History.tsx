@@ -1,7 +1,9 @@
+import { LoadingText } from './LoadingText';
 import { MessageReview, askAgain, type Message } from './MessageReview';
 import { urgentAssessment } from '../../../src/domain/safety-rules';
 import { Patterns, type WindowFilter } from './Patterns';
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { PendingTracking, withPendingTracking } from '../native/drafts';
+import { useState, useEffect, useLayoutEffect, useContext, useRef } from 'react';
 import {
   ArrowLeft,
   CalendarDays,
@@ -11,6 +13,8 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
+import type { BriefEntry } from './VisitSources';
+import { hasObservation } from '../../../src/domain/check-in';
 import type { HistoryItem, history } from '../../../src/server/history';
 import type { RemovalStatus } from '../../../src/access/removals';
 import { ApiFailure, errorMessage, shortDate, useApi, type State, type Safety } from '../api';
@@ -112,9 +116,8 @@ function Calendar({
       </div>
       <small className="muted">
         Numbers count matching entries.{' '}
-        {current &&
-          'A dashed outline marks the estimated period start. A dot marks a planned reminder.'}{' '}
-        A blank day means there’s no information for this view.
+        {estimate && 'A dashed outline marks the estimated period start. '}
+        {current && 'A dot marks a planned reminder.'} Blank days have no entries in this view.
       </small>
       {selected && (
         <section className="flow history-effect" aria-label="Selected day">
@@ -131,16 +134,14 @@ function Calendar({
               <button className="secondary" onClick={() => add(selected)}>
                 Check in for this day
               </button>
-              {data.trackingStatus === 'cycle' && (
+              {data.cycleEnabled && (
                 <button className="text-btn" onClick={() => period(selected)}>
                   Add a period here
                 </button>
               )}
             </>
           )}
-          {!current && (
-            <p>This timeline is in your history. New observations go in the current timeline.</p>
-          )}
+          {!current && <p>Past timeline. New entries go in your current one.</p>}
         </section>
       )}
     </div>
@@ -161,7 +162,7 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
           <EstimateBasis cycle={data.cycle} />
         </>
       )}
-      {!data.cycle && data.trackingStatus === 'cycle' && (
+      {!data.cycle && data.cycleEnabled && (
         <small>No estimate yet. Add a period start when you know it.</small>
       )}
       <details className="calendar-info">
@@ -200,7 +201,21 @@ function Effect({ data, vault }: { data: State; vault: () => void }) {
     </div>
   );
 }
+function briefSource(item: HistoryItem): BriefEntry | undefined {
+  const { kind, id, revision, value, localDate: date } = item;
+  if (
+    (kind === 'log' &&
+      'symptoms_json' in value &&
+      hasObservation({ ...value, symptoms: value.symptoms_json })) ||
+    kind === 'movement' ||
+    kind === 'period' ||
+    (kind === 'care' && 'completed_at' in value && value.completed_at)
+  )
+    return { date, ref: { kind, id, revision } };
+}
+
 interface Options {
+  prepare?: (entry: BriefEntry) => void;
   initialEntry?: HistoryItem;
   initialCalendar?: boolean;
   initialPatterns?: boolean;
@@ -216,6 +231,7 @@ interface Options {
 }
 export function History({
   initialEntry,
+  prepare,
   initialPatterns = false,
   pinned,
   initialCalendar = false,
@@ -229,6 +245,7 @@ export function History({
   period,
 }: Options) {
   const api = useApi();
+  const pendingContext = useContext(PendingTracking);
   const [calendar, toggle] = useState(initialCalendar);
   const [review, patterns] = useState(initialPatterns);
   const [range, setRange] = useState<WindowFilter>({});
@@ -236,7 +253,15 @@ export function History({
   const [episode, scope] = useState('');
   const [day, select] = useState(initialEntry?.localDate ?? '');
   const [cursor, move] = useState('');
-  const [page, set] = useState<Page>();
+  const [result, set] = useState<{ query: string; page: Page }>();
+  const [reading, read] = useState(false);
+  const filters = new URLSearchParams({ limit: '20' });
+  if (kind) filters.set('kind', kind);
+  if (episode) filters.set('episodeId', episode);
+  if (day) filters.set('on', day);
+  if (cursor) filters.set('cursor', cursor);
+  const query = filters.toString();
+  const page = result?.query === query ? result.page : undefined;
   const [error, report] = useState('');
   const [version, reload] = useState(0);
   const [item, choose] = useState(initialEntry);
@@ -245,13 +270,13 @@ export function History({
   const updateMessage = async (id: string) => {
     const row = await api<HistoryItem>('history/conversation/' + id);
     if (row.id !== id || row.kind !== 'conversation' || !row.review)
-      throw new Error('Couldn’t verify the saved version. Check History again.');
+      throw new Error('Couldn’t check the latest version. Refresh History.');
     choose((current) => (current?.id === id ? row : current));
     await refresh();
   };
   async function submitMessage(id: string, revision: number, text: string) {
     ask(true);
-    say('Preparing a reply…');
+    say('');
     try {
       const turn = await askAgain(api, id, revision, text, false);
       warn(turn.safety);
@@ -274,6 +299,8 @@ export function History({
   const [days, counts] = useState<Page['days']>([]);
   const [episodes, remember] = useState<Page['episodes']>([]);
   const pane = useRef<HTMLDivElement>(null);
+  const position = useRef<{ id: string; top: number; query: string } | undefined>(undefined);
+  const prior = useRef<HTMLButtonElement>(null);
   function clear() {
     move('');
     select('');
@@ -287,12 +314,23 @@ export function History({
     edit(false);
     remove(false);
     show(undefined);
-    move('');
+    if (position.current?.query !== query) move('');
     reload((n) => n + 1);
   }
   useLayoutEffect(() => {
-    pane.current?.closest('.sheet-body')?.scrollTo({ top: 0 });
-  }, [item, receipt, editing, removing, cursor]);
+    const sheet = pane.current?.closest('.sheet-body');
+    if (!sheet || sheet.querySelector('.check-warning')) return;
+    if (!item && !review && !receipt && position.current) {
+      const saved = position.current;
+      position.current = undefined;
+      if (saved.query === query && prior.current) {
+        prior.current.focus({ preventScroll: true });
+        sheet.scrollTop = saved.top;
+        return;
+      }
+    }
+    sheet.scrollTop = 0;
+  }, [item?.id, receipt, editing, removing, cursor, review]);
   useEffect(() => {
     warnStale(false);
     if (!item || removing || editing || receipt) return;
@@ -316,6 +354,7 @@ export function History({
         )
           throw new Error('Couldn’t verify this entry.');
         if (row.revision > item.revision) {
+          set(undefined);
           say('This entry changed on another device. Showing the saved version.');
           if (day) select(row.localDate);
         }
@@ -334,6 +373,8 @@ export function History({
         if (controller.signal.aborted) return;
         if (e instanceof ApiFailure && [401, 403, 404, 410].includes(e.status)) {
           drafts.current.delete(id);
+          set(undefined);
+          position.current = undefined;
           back();
           say('This entry is no longer available. Check your current history.');
         } else warnStale(true);
@@ -342,28 +383,37 @@ export function History({
   }, [item?.id, item?.kind, data, api, removing, editing, receipt]);
   useEffect(() => {
     if (item || receipt || review) return;
-    let current = true;
-    const query = new URLSearchParams({ limit: '20' });
-    if (kind) query.set('kind', kind);
-    if (episode) query.set('episodeId', episode);
-    if (day) query.set('on', day);
-    if (cursor) query.set('cursor', cursor);
+    const controller = new AbortController();
     report('');
-    set(undefined);
-    api<Page>('history?' + query)
+    read(true);
+    api<Page>(
+      'history?' + query,
+      undefined,
+      'GET',
+      {},
+      AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+    )
       .then((value) => {
-        if (!current) return;
-        set(value);
+        if (controller.signal.aborted) return;
+        set({ query, page: value });
         counts(value.days);
         remember(value.episodes);
       })
       .catch((e) => {
-        if (current) report(errorMessage(e));
+        if (controller.signal.aborted) return;
+        if (e instanceof ApiFailure && [401, 403, 404, 410].includes(e.status)) {
+          set(undefined);
+          counts([]);
+          remember([]);
+        }
+        report(errorMessage(e));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) read(false);
       });
-    return () => {
-      current = false;
-    };
-  }, [api, kind, episode, day, cursor, version, item, receipt, review, data.syncedAt]);
+    return () => controller.abort();
+  }, [api, query, version, item, receipt, review, data.syncedAt]);
+  const entry = item && prepare && !unconfirmed && !warning && briefSource(item);
   const openVault = () => {
     close();
     vault();
@@ -371,9 +421,9 @@ export function History({
   return (
     <Sheet title="History" onClose={close}>
       <div className="form-stack history-pane" ref={pane}>
-        {notice && (
+        {(asking || notice) && (
           <div className="access-note" role="status">
-            <span>{notice}</span>
+            <span>{asking ? <LoadingText>Preparing a reply</LoadingText> : notice}</span>
             {changes.map((change, i) => (
               <p key={i}>{change}</p>
             ))}
@@ -399,13 +449,15 @@ export function History({
               }}
               done={(next, state, before) => {
                 drafts.current.delete(next.id);
-                describe(changeSummary(before, state));
+                const updated = withPendingTracking(state, pendingContext);
+                describe(changeSummary(withPendingTracking(before, pendingContext), updated));
                 if (day) select(next.localDate);
+                set(undefined);
                 choose(next);
                 edit(false);
                 say(
                   'Correction saved.' +
-                    (state.cycle ? ' Now on estimated day ' + state.cycle.cycleDay + '.' : ''),
+                    (updated.cycle ? ' Now on estimated day ' + updated.cycle.cycleDay + '.' : ''),
                 );
                 void refresh();
               }}
@@ -413,11 +465,10 @@ export function History({
           ) : removing ? (
             <DeleteEntry
               entry={item}
-              cancel={() => {
-                remove(false);
-                back();
-              }}
+              cancel={() => remove(false)}
               removed={(result) => {
+                set(undefined);
+                position.current = undefined;
                 back();
                 show(result);
                 say('Entry removed.');
@@ -450,7 +501,7 @@ export function History({
               </div>
               {unconfirmed && (
                 <div className="access-note" role="status">
-                  Couldn’t check for a newer version. These are the last details you opened.
+                  Showing the last version you opened. Check again when online.
                   <button className="text-btn" onClick={() => void refresh()}>
                     Check again
                   </button>
@@ -493,6 +544,17 @@ export function History({
                 · {item.timeZone} · Version {item.revision}
               </small>
               <VersionReview key={item.revision} item={item} />
+              {prepare && entry && (
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    close();
+                    prepare(entry);
+                  }}
+                >
+                  Use this entry in a visit brief
+                </button>
+              )}
               <Effect data={data} vault={openVault} />
               {item.kind === 'report' || item.kind === 'appointment' ? (
                 <button className="secondary" onClick={openVault}>
@@ -641,24 +703,44 @@ export function History({
                     Clear {shortDate(day, true)} filter
                   </button>
                 )}
-                {error ? (
+                {error && (
                   <>
-                    <p role="alert">{error}</p>
-                    <button className="secondary" onClick={back}>
+                    <p role="alert">
+                      {page && 'Showing the last loaded entries. '}
+                      {error}
+                    </p>
+                    <button className="secondary" onClick={() => reload((n) => n + 1)}>
                       Reload history
                     </button>
                   </>
-                ) : !page ? (
-                  <p role="status">Reading your history…</p>
+                )}
+                {!page ? (
+                  !error && (
+                    <p className="muted" role="status">
+                      <LoadingText>Finding your entries</LoadingText>
+                    </p>
+                  )
                 ) : page.items.length === 0 ? (
-                  <p role="status">No entries for this view.</p>
+                  <p className="muted" role="status">
+                    {day
+                      ? 'No entries on this day.'
+                      : kind || episode
+                        ? 'No entries match these filters.'
+                        : 'No check-ins, activities or conversations yet.'}
+                  </p>
                 ) : (
                   <>
-                    <div className="rights-menu">
+                    <div className="rights-menu" aria-busy={reading}>
                       {page.items.map((row) => (
                         <button
                           key={row.id}
-                          onClick={() => {
+                          ref={position.current?.id === row.id ? prior : undefined}
+                          onClick={(event) => {
+                            position.current = {
+                              id: row.id,
+                              top: event.currentTarget.closest('.sheet-body')?.scrollTop ?? 0,
+                              query,
+                            };
                             choose(row);
                             say('');
                           }}

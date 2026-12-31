@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { recordingTime, type Clip } from './clip';
 import { trimRecording } from './edit';
@@ -148,7 +149,7 @@ export function VoiceReview({
               Cancel edit
             </button>
             <button className="primary" type="submit" disabled={working || paused}>
-              {working ? 'Trimming…' : 'Keep section'}
+              {working ? <LoadingText>Trimming</LoadingText> : 'Keep section'}
             </button>
           </div>
         </form>

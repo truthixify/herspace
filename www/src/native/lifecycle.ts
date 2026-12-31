@@ -5,7 +5,7 @@ import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import type { Tab } from '../api';
-import { appLink, nativeDevice, phone } from './runtime';
+import { appLink, nativeDevice, phone, type PhoneDisplay } from './runtime';
 
 let reminder: string | undefined;
 export function takeReminder() {
@@ -47,17 +47,47 @@ export function applyTextScale(value?: { scale?: number } | void) {
   const scale = value?.scale;
   if (!scale || !Number.isFinite(scale) || scale < 0.5 || scale > 5) return;
   const root = document.documentElement;
-  root.style.fontSize = scale === 1 ? '' : 100 * scale + '%';
+  // Android WebView already zooms text. Only adjust the layout at its breakpoints.
+  root.style.fontSize = phone.platform === 'android' || scale === 1 ? '' : 100 * scale + '%';
   if (scale > 1.15) root.dataset.textSize = scale > 1.4 ? 'large' : 'bigger';
   else delete root.dataset.textSize;
 }
 
-export function paintPhone(dark: boolean) {
-  if (!phone.installed) return;
-  void Promise.allSettled([
-    nativeDevice.paint({ dark }).then(applyTextScale),
-    SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }),
-  ]);
+function followDisplay() {
+  const appearance = window.matchMedia('(prefers-color-scheme: dark)');
+  let revision = 0;
+  const apply = (display?: PhoneDisplay | void) => {
+    const dark = display?.dark ?? appearance.matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    if (phone.platform === 'ios' && display?.tablet)
+      document.documentElement.dataset.tablet = 'true';
+    applyTextScale(display);
+    void SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(
+      () => {},
+    );
+  };
+  const refresh = () => {
+    const current = ++revision;
+    void nativeDevice
+      .paint()
+      .then((display) => {
+        if (current === revision) apply(display);
+      })
+      .catch(() => {
+        if (current === revision) apply();
+      });
+  };
+  void nativeDevice.addListener('displayChanged', (display) => {
+    ++revision;
+    apply(display);
+  });
+  appearance.addEventListener('change', () => {
+    apply();
+    refresh();
+  });
+  void App.addListener('resume', refresh);
+  apply();
+  refresh();
 }
 
 export function launchPhone() {
@@ -77,31 +107,38 @@ export function launchPhone() {
       window.dispatchEvent(new Event('herspace-reminder'));
     } else openLink('herspace://app/today');
   });
+  void LocalNotifications.addListener('localNotificationReceived', () => {
+    window.dispatchEvent(new Event('herspace-local-received'));
+  });
   void nativeDevice.addListener('zoneChanged', () =>
     window.dispatchEvent(new Event('herspace-zone')),
   );
   void nativeDevice.addListener('interrupted', () =>
     window.dispatchEvent(new Event('herspace-interruption')),
   );
-  if (phone.platform === 'ios') void nativeDevice.addListener('textScaleChanged', applyTextScale);
   document.documentElement.dataset.platform = phone.platform;
   history.replaceState(null, '', '/app');
-  const repaint = () => paintPhone(document.documentElement.dataset.theme === 'dark');
-  window.addEventListener('herspace-theme-change', repaint);
-  repaint();
+  followDisplay();
   void App.addListener('appUrlOpen', ({ url }) => openLink(url));
   void App.getLaunchUrl().then((result) => {
     if (result?.url) openLink(result.url);
   });
-  if (phone.platform === 'android')
+  if (phone.platform === 'android') {
+    void nativeDevice.addListener('alertSettingsChanged', () => {
+      if (!phone.suspended && phone.paired)
+        window.dispatchEvent(new Event('herspace-alert-settings'));
+    });
     void App.addListener('backButton', () => {
-      const dialog = Array.from(document.querySelectorAll('dialog[open]')).at(-1);
+      const dialog =
+        document.activeElement?.closest('dialog[open]') ??
+        Array.from(document.querySelectorAll('dialog[open]')).at(-1);
       if (dialog) {
         dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
         return;
       }
       if (!goBack?.()) void App.minimizeApp();
     });
+  }
   phone.suspended = true;
   void App.addListener('pause', () => {
     phone.suspended = true;
@@ -120,9 +157,15 @@ export function resumePhone(recheck: boolean) {
   }
 }
 
+let revealing = false;
 export function revealPhone() {
-  if (!phone.installed) return;
+  if (!phone.installed || revealing) return;
+  revealing = true;
   requestAnimationFrame(() =>
-    requestAnimationFrame(() => void SplashScreen.hide({ fadeOutDuration: 120 })),
+    requestAnimationFrame(() => {
+      void SplashScreen.hide({ fadeOutDuration: 120 }).catch(() => {
+        revealing = false;
+      });
+    }),
   );
 }

@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Turn } from '../api';
 import { phone } from '../native/runtime';
-import { foreground, interrupted, microphoneAvailable, Recording } from '../voice/recorder';
+import {
+  foreground,
+  interrupted,
+  microphoneAvailable,
+  Recording,
+  type SignalMeter,
+} from '../voice/recorder';
 import { playSpeech } from '../voice/playback';
 import type { Clip } from '../voice/clip';
 
@@ -13,7 +19,7 @@ export function useVoice(allowed: boolean, report: (message: string, playback?: 
   const [session, setSession] = useState<Session>('off');
   const [seconds, setSeconds] = useState(0);
   const [clip, store] = useState<Clip>();
-  const [analyser, setAnalyser] = useState<AnalyserNode>();
+  const [analyser, setAnalyser] = useState<SignalMeter>();
   const context = useRef<AudioContext | null>(null);
   const playback = useRef<AbortController | null>(null);
   const microphone = useRef<Recording | null>(null);
@@ -29,7 +35,7 @@ export function useVoice(allowed: boolean, report: (message: string, playback?: 
     store(next);
   }
   function prepareAudio() {
-    if (!window.AudioContext) return;
+    if (phone.installed || !window.AudioContext) return;
     try {
       const ctx = (context.current ??= new AudioContext());
       if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
@@ -189,15 +195,16 @@ export function useVoice(allowed: boolean, report: (message: string, playback?: 
       if (access?.state !== 'granted') interrupt();
     };
     let access: PermissionStatus | undefined;
-    void navigator.permissions
-      ?.query({ name: 'microphone' })
-      .then((status) => {
-        if (disposed) return;
-        access = status;
-        if (access.state === 'denied') interrupt();
-        else access.addEventListener('change', revoked);
-      })
-      .catch(() => undefined);
+    if (!phone.installed)
+      void navigator.permissions
+        ?.query({ name: 'microphone' })
+        .then((status) => {
+          if (disposed) return;
+          access = status;
+          if (access.state === 'denied') interrupt();
+          else access.addEventListener('change', revoked);
+        })
+        .catch(() => undefined);
     let checking = false;
     const poll = phone.installed
       ? window.setInterval(async () => {
@@ -250,7 +257,7 @@ export function useVoice(allowed: boolean, report: (message: string, playback?: 
       },
     });
     microphone.current = active;
-    void active.start(prepareAudio());
+    void active.start(phone.installed ? undefined : prepareAudio());
   }
   function pointerDown(e: PointerEvent<HTMLButtonElement>) {
     if (!e.isPrimary || e.button !== 0) return;

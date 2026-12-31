@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import { cadenceMinutes } from '../personal/cadence.js';
 import { ownerSchema } from '../storage/version.js';
 import { FlyProvisioner, privateOrigin, ProvisionError } from './fly.js';
@@ -31,7 +32,7 @@ export async function advance(ledger: AllocationLedger, fly: FlyProvisioner) {
     const usage = await fly.recordUsage(row, sprite);
     row = ledger.usage(row, usage);
     if (usage.partial) throw new ProvisionError('usage_incomplete', 60_000);
-    if (usage.cents !== null && usage.cents >= row.reserved)
+    if (usage.reached || ledger.exposure(row) >= row.reserved)
       throw new ProvisionError('budget_reached', 0, true);
     await fly.secure(row, sprite);
     ledger.assertHeld(row);
@@ -65,7 +66,7 @@ export async function retireSchedule(ledger: AllocationLedger, fly: FlyProvision
   if (!current) return;
   const { row, id } = current;
   await fly.checkOrg(row);
-  const sprite = await fly.find(row);
+  const sprite = await fly.observe(row);
   if (!sprite) throw new ProvisionError('destination_missing');
   const after = await fly.pauseWake(row, id);
   if (after) ledger.recordWake(row, after);
@@ -88,25 +89,51 @@ export async function reconcileInventory(ledger: AllocationLedger, fly: FlyProvi
     aboveBudget = 0,
     wakeIssues = 0;
   const receipts = [];
+  let incomplete = false;
+  // Keep checking other assignments for spending refusals, but never publish a partial inventory.
+  function unreadable(error: unknown) {
+    if (
+      !(error instanceof ZodError) &&
+      !(
+        error instanceof ProvisionError &&
+        [
+          'unconfirmed_isolation',
+          'resource_changed',
+          'resource_not_ready',
+          'usage_mismatch',
+          'unexpected_wake',
+        ].includes(error.reason)
+      )
+    )
+      throw error;
+    incomplete = true;
+    return null;
+  }
   for (const row of expected) {
     if (!row.sprite || row.lease || resources.get(row.name) !== row.sprite) {
       missing++;
       continue;
     }
-    const sprite = await fly.find(row);
+    const sprite = await fly.observe(row).catch(unreadable);
     if (!sprite) {
       missing++;
       continue;
     }
-    const usage = await fly.recordUsage(row, sprite);
-    ledger.usage(row, usage);
+    // The spending refusal is authoritative even if the separate usage request fails.
+    const checked =
+      row.status === 'ready' && sprite.spend_limit?.reached ? ledger.holdAtProviderLimit(row) : row;
+    const usage = await fly.recordUsage(checked, sprite).catch(unreadable);
+    if (!usage) continue;
+    const current = ledger.usage(checked, usage);
     if (usage.partial || usage.cents === null || !usage.data.estimateAt) unsettled++;
-    if (usage.cents !== null && usage.cents >= row.reserved) aboveBudget++;
-    const wake = await fly.wake(row);
+    if (usage.reached || ledger.exposure(row) >= row.reserved) aboveBudget++;
+    const wake = await fly.wake(row).catch(unreadable);
+    if (wake === null) continue;
     const expectedWake = ledger.db
       .prepare('SELECT remote_id FROM wake_schedules WHERE job=?')
       .get(row.job);
-    const shouldRun = row.status === 'ready' && row.end > Date.now();
+    const shouldRun =
+      (current.status === 'ready' || current.reason === 'resuming') && row.end > Date.now();
     if (
       (wake && wake.id !== expectedWake?.remote_id) ||
       !!wake?.enabled !== shouldRun ||
@@ -144,6 +171,7 @@ export async function reconcileInventory(ledger: AllocationLedger, fly: FlyProvi
     resources.delete(row.name);
     verified++;
   }
+  if (incomplete) throw new ProvisionError('inventory_incomplete');
   return {
     expected: expected.length,
     observed: count,

@@ -193,7 +193,7 @@ test('losing the reply to a submitted message keeps its text through History and
     }
     return response;
   };
-  await click('Friend');
+  await click('Homegirl');
   const input = page.getByLabel('Your message');
   await input.fill(message);
   await click('Send message');
@@ -215,7 +215,7 @@ test('losing the reply to a submitted message keeps its text through History and
     .first()
     .waitFor();
   await history.getByRole('button', { name: 'Close', exact: true }).click();
-  await click('Friend');
+  await click('Homegirl');
   assert.equal(await input.inputValue(), message);
   assert.ok(await button('Send message').isDisabled());
   await click('Discard draft');
@@ -357,14 +357,67 @@ test('a protected erase failure after confirmed logout closes the private view a
   assert.equal((await a.web.send('state')).status, 200);
   assert.equal(await button('History').count(), 0);
   assert.equal(await button('Quick check-in').count(), 0);
-  assert.equal(await button('Start privately').count(), 0);
-  assert.ok(await button('Get urgent help').first().isVisible());
+  assert.equal(await button('Sign in').count(), 0);
+  assert.equal(await button('Get urgent help').count(), 0);
   assert.ok(app.file);
   assert.equal(app.session, undefined);
   app.full = false;
   await click('Try again');
-  await button('Reconnect my account').waitFor();
+  await button('Sign in').waitFor();
   assert.equal(app.file, undefined);
   assert.equal(await button('Quick check-in').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('an incomplete check-in receipt keeps the local answer private and retries the same save exactly once', async (t) => {
+  const { s, a, click, button, page, app } = await isolatedInstall(t, 'ios', { goal: 'cycle' });
+  const written = [];
+  s.effects.intercept = async (response, url, options) => {
+    if (url.pathname !== '/api/logs' || options.method !== 'POST' || !response.ok) return response;
+    const reply = await response.json();
+    written.push(reply.receipt);
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    if (written.length === 1) reply.log.free_text = '';
+    return Response.json(reply, { headers, status: response.status });
+  };
+  const note = 'Took a walk at dusk';
+  await click('Quick check-in');
+  await page.locator('select[name=pregnancy_context]').selectOption('uncertain');
+  await page.getByLabel('Notes', { exact: true }).fill(note);
+  await click('Record no pain');
+  await click('Save check-in');
+  await click('Done');
+  const strip = page.locator('.pending-strip');
+  await strip.getByText(/1 pending · Save not confirmed/).waitFor();
+  assert.doesNotMatch(await strip.innerText(), /pregnan|walk|Pain/i);
+  const pending = JSON.parse(app.file).items;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].payload.free_text, note);
+  assert.equal(pending[0].payload.pregnancy_context, 'uncertain');
+  await click('1 pending · Save not confirmed');
+  const dialog = page.getByRole('dialog', { name: 'Saved on this phone' });
+  await dialog.getByText(/check the same entry/i).waitFor();
+  const words = await dialog.innerText();
+  for (const text of ['Not sure if I’m pregnant', note, 'Pain 0/10'])
+    assert.ok(words.includes(text));
+  await auditScreen(page, 'light', 'Unconfirmed observation on this device');
+  await click('Sync now');
+  await app.whenStored((book) => book?.items.length === 0);
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await button('1 pending · Save not confirmed').count(), 0);
+  assert.deepEqual(
+    written.map((r) => r.replayed),
+    [false, true],
+  );
+  assert.equal(written[0].clientEventId, pending[0].clientEventId);
+  assert.equal(written[0].entryId, written[1].entryId);
+  assert.equal(written[0].receivedAt, written[1].receivedAt);
+  assert.deepEqual(app.posts[0], app.posts[1]);
+  const saved = (await a.web.send('history?kind=log')).body.items;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].value.free_text, note);
+  assert.equal(saved[0].value.pregnancy_context, 'uncertain');
+  assert.equal(saved[0].occurredAt, pending[0].occurredAt);
   assert.deepEqual(app.errors, []);
 });

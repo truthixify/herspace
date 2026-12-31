@@ -28,6 +28,7 @@ export function bindMemory(
   operation: Operation,
   source: Memory,
   routing: string,
+  mode: 'create' | 'existing' = 'create',
 ) {
   const { operation_id, revision, grant_id, document_grant_id } = operation;
   const representation = 1;
@@ -45,6 +46,7 @@ export function bindMemory(
       .prepare('SELECT * FROM memory_copies WHERE profile_id=? AND source_id=? AND revision=?')
       .get(...key);
   const previous = read();
+  if (!previous && mode === 'existing') throw new Error('Memory copy unavailable.');
   const remoteId = previous ? copy.parse(previous).remote_id : randomUUID();
   const proof = fingerprint(
     remoteId,

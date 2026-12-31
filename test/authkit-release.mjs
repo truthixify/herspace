@@ -29,7 +29,7 @@ const open = async (perform, client = 'web', purpose = 'start') => {
   const redirect = new URL(start.headers.location);
   assert.equal(redirect.origin, 'https://api.workos.com');
   const params = redirect.searchParams;
-  assert.equal(params.get('screen_hint'), purpose === 'start' ? 'sign-up' : 'sign-in');
+  assert.equal(params.get('screen_hint'), 'sign-in');
   assert.equal(params.get('provider'), 'authkit');
   assert.equal(params.get('code_challenge_method'), 'S256');
   assert.equal(params.get('max_age'), '0');
@@ -42,6 +42,93 @@ const open = async (perform, client = 'web', purpose = 'start') => {
     });
   return { callback, params, client, data, attempt, verifier };
 };
+test('only hosted sign-in can launch and no app credential endpoint accepts a request', async (t) => {
+  const { perform, fields } = await harness(t);
+  assert.equal('signInMethods' in (await perform('/api/session')).body, false);
+  for (const method of ['email', 'google', 'apple', 'authkit', 'GoogleOAuth']) {
+    const begin = await perform('/api/identity/start', { body: { ...input(secret()), method } });
+    assert.equal(begin.status, 400);
+  }
+  for (const route of ['request', 'verify'])
+    assert.equal((await perform('/api/identity/email/' + route, { body: {} })).status, 404);
+  assert.equal(fields.exchanges, 0);
+});
+
+test('one hosted redirect binds the requested action and installation on every client', async (t) => {
+  const { config, perform, fields } = await harness(t);
+  for (const client of ['web', 'ios', 'android']) {
+    for (const method of ['MagicAuth', 'Password', 'GoogleOAuth']) {
+      for (const purpose of ['start', 'reconnect']) {
+        const verifier = secret();
+        const data = input(verifier, purpose);
+        const begin = await perform('/api/identity/start', { client, body: data });
+        assert.equal(begin.status, 200);
+        const { ticket, attempt } = begin.body;
+        const path = '/api/identity/open?ticket=' + ticket;
+        for (const query of ['&method=email', '&provider=GoogleOAuth', '&provider=AppleOAuth'])
+          assert.equal((await perform(path + query, { navigation: true })).status, 400);
+        const redirect = await perform(path, { navigation: true });
+        assert.equal(redirect.status, 303);
+        assert.equal((await perform(path, { navigation: true })).status, 403);
+        const params = new URL(redirect.headers.location).searchParams;
+        assert.deepEqual(params.getAll('provider'), ['authkit']);
+        assert.equal(params.get('organization_id'), config.WORKOS_ORG_ID);
+        assert.equal(params.get('client_id'), config.WORKOS_CLIENT_ID);
+        assert.equal(params.get('screen_hint'), 'sign-in');
+        assert.equal(params.has('login_hint'), false);
+        assert.equal(params.get('max_age'), '0');
+        assert.equal(params.get('code_challenge_method'), 'S256');
+        fields.authenticationMethod = method;
+        const response = await perform(
+          '/api/identity/callback?state=' + params.get('state') + '&code=' + secret(),
+          {
+            navigation: true,
+            headers: { cookie: redirect.headers['set-cookie'][0].split(';')[0] },
+          },
+        );
+        assert.equal(response.status, 303);
+        const reply = new URL(response.headers.location).hash.slice(1);
+        const completed = await perform('/api/identity/complete', {
+          client,
+          body: { attempt, verifier, reply },
+        });
+        assert.equal(completed.body.result, 'verified');
+        assert.equal(completed.body.purpose, purpose);
+        assert.equal(completed.body.operation, data.operation);
+      }
+    }
+  }
+  assert.equal(fields.exchanges, 18);
+  assert.equal(fields.membershipChecks, 18);
+});
+
+test('unavailable providers, Apple and missing method evidence cannot authorize reconnect', async (t) => {
+  const { config } = isolated(t);
+  const { provider, fields } = issuer(config);
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const attempts = new Attempts(db, config, provider);
+  for (const method of ['AppleOAuth', 'Impersonation', 'GitHubOAuth', undefined]) {
+    const verifier = secret();
+    const { ticket, attempt } = attempts.start('ios', input(verifier, 'reconnect'));
+    const { url, browser } = attempts.launch(ticket);
+    fields.authenticationMethod = method;
+    const { reply } = await attempts.callback(
+      new URL(url).searchParams.get('state'),
+      browser,
+      secret(),
+      false,
+    );
+    assert.deepEqual(attempts.complete('ios', { attempt, verifier, reply }), { result: 'failed' });
+  }
+  assert.equal(fields.exchanges, 4);
+  const authorize = provider.authorize;
+  for (const replacement of ['provider=GoogleOAuth', 'provider=authkit&provider=AppleOAuth']) {
+    provider.authorize = (input) => authorize(input).replace('provider=authkit', replacement);
+    assert.throws(() => attempts.launch(attempts.start('ios', input(secret())).ticket));
+  }
+});
+
 test('missing access configuration stops without creating a registry or exposing secrets', (t) => {
   const { config } = isolated(t);
   const p = spawnSync(process.execPath, ['dist/release/access/server.js'], {
@@ -218,6 +305,14 @@ test('application link origins serve only verified distribution declarations', a
   const apple = await get('/.well-known/apple-app-site-association');
   const android = await get('/.well-known/assetlinks.json');
   assert.equal(apple.body.applinks.details[0].components[0]['/'], '/identity/return');
+  const expected = [config.HERSPACE_APPLE_APP_PREFIX + '.xyz.herspace.app'];
+  assert.deepEqual(apple.body.applinks.details[0].appIDs, expected);
+  assert.deepEqual(apple.body.webcredentials.apps, expected);
+  const fallback = await get('/identity/return');
+  assert.equal(fallback.status, 200);
+  assert.equal(fallback.headers['cache-control'], 'no-store');
+  assert.match(fallback.body, /couldn’t finish/);
+  assert.doesNotMatch(fallback.body, /<a |<form|<script|workos|paste|copy|open herspace/i);
   assert.deepEqual(
     android.body[0].target.sha256_cert_fingerprints,
     config.HERSPACE_ANDROID_CERTIFICATES,
@@ -251,7 +346,7 @@ test('a single-member deployment checks its restriction on exchange and on every
   const { config } = isolated(t);
   config.HERSPACE_RESTRICTED_MEMBER = 'user_only';
   const { provider, fields } = issuer(config);
-  const url = new URL(provider.authorize({ state: secret(), verifier: secret(), enroll: true }));
+  const url = new URL(provider.authorize({ state: secret(), verifier: secret() }));
   assert.equal(url.searchParams.get('screen_hint'), 'sign-in');
   assert.equal(url.searchParams.get('organization_id'), config.WORKOS_ORG_ID);
   assert.equal(url.href.includes(config.HERSPACE_RESTRICTED_MEMBER), false);
@@ -262,4 +357,202 @@ test('a single-member deployment checks its restriction on exchange and on every
   const accepted = await exchange();
   assert.equal(accepted.user, fields.user);
   assert.equal(await provider.active(accepted), true);
+});
+
+test('the restricted Apple return needs both the approved member and Apple application', (t) => {
+  const { config } = isolated(t);
+  const env = {
+    ...config,
+    HERSPACE_ANDROID_CERTIFICATES: config.HERSPACE_ANDROID_CERTIFICATES.join(','),
+    HERSPACE_IOS_AUTH_SESSION: 'restricted',
+    HERSPACE_RESTRICTED_MEMBER: 'user_only',
+  };
+  assert.equal(managedSettings(env).HERSPACE_IOS_AUTH_SESSION, 'restricted');
+  assert.throws(
+    () => managedSettings({ ...env, SPRITES_INVENTORY_TOKEN: secret() }),
+    /identity service separately/,
+  );
+  for (const key of ['HERSPACE_APPLE_APP_PREFIX', 'HERSPACE_RESTRICTED_MEMBER']) {
+    assert.throws(() => managedSettings({ ...env, [key]: undefined }), /restricted member/);
+  }
+  assert.throws(() => managedSettings({ ...env, HERSPACE_IOS_AUTH_SESSION: 'enabled' }));
+});
+
+test('a session with no organization requires matching signed claims and fresh active membership', async (t) => {
+  const { config } = isolated(t);
+  const { provider, fields } = issuer(config);
+  config.HERSPACE_RESTRICTED_MEMBER = fields.user;
+  const exchange = () => provider.exchange(secret(), secret(), Date.now() - 1000);
+  const original = await exchange();
+  assert.equal(await provider.active(original), true);
+  assert.equal(fields.membershipChecks, 1);
+  fields.memberships = [];
+  assert.equal(await provider.active(original), false);
+  fields.memberships = undefined;
+  fields.sessionOrganization = undefined;
+  assert.equal(await provider.active(original), true);
+  assert.deepEqual(fields.membershipQuery, {
+    organizationId: config.WORKOS_ORG_ID,
+    userId: fields.user,
+    statuses: ['active'],
+  });
+  const membership = {
+    userId: fields.user,
+    organizationId: config.WORKOS_ORG_ID,
+    status: 'active',
+  };
+  for (const records of [
+    [],
+    [{ ...membership, organizationId: 'org_wrong' }],
+    [{ ...membership, userId: 'user_wrong' }],
+    [{ ...membership, status: 'pending' }],
+    [{ ...membership, status: 'inactive' }],
+  ]) {
+    fields.memberships = records;
+    assert.equal(await provider.active(original), false);
+  }
+  fields.membershipUnavailable = true;
+  await assert.rejects(provider.active(original), /unavailable/);
+  fields.membershipUnavailable = false;
+  fields.memberships = [membership];
+  fields.sessionOrganization = null;
+  assert.equal(await provider.active(original), true);
+  const checked = fields.membershipChecks;
+  for (const session of [
+    { organizationId: 'org_wrong' },
+    { organizationId: '' },
+    { id: 'session_other' },
+    { userId: 'user_other' },
+    { impersonator: {} },
+    { endedAt: new Date() },
+    { expiresAt: new Date(0) },
+    { status: 'revoked' },
+  ]) {
+    fields.sessionOverrides = session;
+    assert.equal(await provider.active(original), false);
+  }
+  assert.equal(fields.membershipChecks, checked);
+  fields.sessionOverrides = {};
+  fields.claims = { org_id: undefined };
+  await assert.rejects(exchange);
+  fields.claims = { org_id: 'org_wrong' };
+  await assert.rejects(exchange);
+});
+
+test('only the restricted iOS authentication session can use the private return scheme', async (t) => {
+  const { config, fields, perform } = await harness(t);
+  const begin = async (client) => {
+    const verifier = secret();
+    const data = input(verifier);
+    const start = await perform('/api/identity/start', { client, body: data });
+    assert.equal(start.status, 200);
+    const { ticket, attempt } = start.body;
+    const launch = (suffix = '&session=apple') =>
+      perform('/api/identity/open?ticket=' + ticket + suffix, { navigation: true });
+    return { launch, verifier, attempt, data };
+  };
+  const first = await begin('ios');
+  assert.equal((await first.launch()).status, 400);
+  config.HERSPACE_RESTRICTED_MEMBER = fields.user;
+  assert.equal((await first.launch()).status, 400);
+  config.HERSPACE_IOS_AUTH_SESSION = 'restricted';
+  for (const client of ['web', 'android']) {
+    const other = await begin(client);
+    assert.equal((await other.launch()).status, 403);
+    assert.equal((await other.launch('')).status, 303);
+  }
+  for (const suffix of ['&session=apple&session=apple', '&session=other', '&redirect_uri=other:'])
+    assert.equal((await first.launch(suffix)).status, 400);
+  const outcomes = {
+    verified: 'verified',
+    cancelled: 'cancelled',
+    failed: 'failed',
+    member: 'verified',
+    inactive: 'failed',
+    unavailable: 'failed',
+    https: 'verified',
+  };
+  for (const [outcome, expected] of Object.entries(outcomes)) {
+    const { launch, verifier, attempt, data } = outcome === 'verified' ? first : await begin('ios');
+    const response = await launch(outcome === 'https' ? '' : undefined);
+    assert.equal(response.status, 303);
+    const original = response.headers['set-cookie'][0].split(';')[0];
+    const state = new URL(response.headers.location).searchParams.get('state');
+    const result = outcome === 'cancelled' ? 'error=access_denied' : 'code=' + secret();
+    const callback = (cookie) =>
+      perform('/api/identity/callback?state=' + state + '&' + result, {
+        navigation: true,
+        headers: { cookie },
+      });
+    const altered =
+      outcome === 'https' ? original.replace('=', '=apple.') : original.replace('=apple.', '=');
+    assert.notEqual(altered, original);
+    assert.equal((await callback(altered)).status, 403);
+    fields.active = outcome !== 'failed';
+    fields.sessionOrganization = ['member', 'inactive', 'unavailable'].includes(outcome)
+      ? undefined
+      : config.WORKOS_ORG_ID;
+    fields.memberships = outcome === 'inactive' ? [] : undefined;
+    fields.membershipUnavailable = outcome === 'unavailable';
+    const returned = await callback(original);
+    assert.equal(returned.status, 303);
+    const target = returned.headers.location;
+    const [path, reply] = target.split('#');
+    assert.equal(
+      path,
+      outcome === 'https'
+        ? config.HERSPACE_LINK_ORIGIN + '/identity/return'
+        : 'xyz.herspace.app.auth:/identity/return',
+    );
+    assert.match(reply, /^[\w-]{43}$/);
+    assert.ok(
+      ![attempt, verifier, fields.user, fields.session, data.operation].some((v) =>
+        target.includes(v),
+      ),
+    );
+    assert.equal((await callback(original)).status, 403);
+    const body = { attempt, verifier, reply };
+    const complete = (client, args = body) =>
+      perform('/api/identity/complete', { client, body: args });
+    assert.equal((await complete('web')).status, 403);
+    assert.equal((await complete('ios', { ...body, verifier: secret() })).status, 403);
+    assert.equal((await complete('ios')).body.result, expected);
+    assert.equal((await complete('ios')).status, 403);
+  }
+});
+
+test('organization selection stays inside the broker and cannot switch the invited identity', async (t) => {
+  const { config } = isolated(t);
+  const { provider, fields } = issuer(config);
+  config.HERSPACE_RESTRICTED_MEMBER = fields.user;
+  const selection = {
+    code: 'organization_selection_required',
+    pending_authentication_token: secret(),
+    user: { id: fields.user },
+    organizations: [{ id: 'org_other' }, { id: config.WORKOS_ORG_ID }],
+  };
+  const exchange = () => provider.exchange(secret(), secret(), Date.now() - 1000);
+  for (const wrong of [
+    { organizations: [{ id: 'org_other' }] },
+    { user: { id: 'user_other' } },
+    { pending_authentication_token: '' },
+    { code: 'email_verification_required' },
+  ]) {
+    fields.selection = { ...selection, ...wrong };
+    await assert.rejects(exchange);
+    assert.equal(fields.selectionOptions, undefined);
+  }
+  fields.selection = selection;
+  const verified = await exchange();
+  assert.equal(verified.user, config.HERSPACE_RESTRICTED_MEMBER);
+  assert.deepEqual(fields.selectionOptions, {
+    clientId: config.WORKOS_CLIENT_ID,
+    organizationId: config.WORKOS_ORG_ID,
+    pendingAuthenticationToken: selection.pending_authentication_token,
+  });
+  assert.equal(await provider.active(verified), true);
+  fields.user = 'user_other';
+  await assert.rejects(exchange);
+  config.HERSPACE_RESTRICTED_MEMBER = undefined;
+  await assert.rejects(exchange);
 });

@@ -24,6 +24,7 @@ const settings = z.object({
   HERSPACE_DEEPGRAM_CONN_ID: connection,
   HERSPACE_PINECONE_CONN_ID: connection,
   HERSPACE_PINECONE_INDEX_KIND: z.enum(['documents', 'vectors']).default('documents'),
+  HERSPACE_PINECONE_DOCUMENT_FIELD: z.enum(['text', 'chunk_text']).default('text'),
   HERSPACE_PINECONE_INDEX: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]*$/)

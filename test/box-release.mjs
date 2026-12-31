@@ -180,7 +180,9 @@ test('disconnect during a selected download and re-grant cannot commit data or r
     await untilDownload();
     assert.equal((await p.decide(consent, false)).status, 200);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM box_locations').get().n, 0);
-    assert.equal((await p.decide(consent)).status, 200);
+    assert.equal((await p.decide(consent)).status, 409);
+    const current = (await p.decisions()).find((item) => item.purpose === 'box');
+    assert.equal((await p.decide(current)).status, 200);
   } finally {
     proceed();
   }

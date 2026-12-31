@@ -1,4 +1,5 @@
-import { useEffect, useState, useCallback, type FormEvent } from 'react';
+import { LoadingText } from '../components/LoadingText';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { errorMessage, useApi, type State } from '../api';
 import { IdentityPicker, type Identity } from './Identity';
@@ -6,14 +7,13 @@ import { useVerification, useAction } from './FreshVerification';
 import { proofFor } from './verification';
 import { Sharing } from './Sharing';
 import { Removal, EntryList } from './Removal';
-import { Support, ReceiptChecker, type CloseAccount } from './RemovalReceipt';
+import { ReceiptChecker, type CloseAccount } from './RemovalReceipt';
 import { CopiesList, Export } from './Export';
 import {
   SlidersHorizontal,
   Files,
   ArrowDownToLine,
   Trash2,
-  LifeBuoy,
   UserRoundMinus,
   ListChecks,
 } from 'lucide-react';
@@ -46,15 +46,25 @@ const menu = [
   ['export', 'Export my history', ArrowDownToLine],
   ['entry', 'Remove an entry', Trash2],
   ['status', 'Check removal status', ListChecks],
-  ['support', 'Get help', LifeBuoy],
   ['closure', 'Close my account', UserRoundMinus],
 ] as const;
-type Panel = (typeof menu)[number][0] | 'memory' | 'lock' | 'connection';
+const here = () =>
+  phone.platform === 'ios'
+    ? /iPad/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+      ? 'This iPad'
+      : 'This iPhone'
+    : phone.platform === 'android'
+      ? 'This Android device'
+      : 'This browser';
+
+type Panel = (typeof menu)[number][0] | 'devices' | 'memory' | 'lock' | 'connection';
 interface Props {
   initial?: import('../../../src/domain/inbox').Destination;
   closeAccount: CloseAccount;
   recovered?: boolean;
   reload: () => Promise<void>;
+  updateSharing: (consents: State['consents']) => void;
   data: State;
   close: () => void;
   inspect: () => void;
@@ -71,16 +81,22 @@ export function Account({
   draft,
   closeAccount,
   reload,
+  updateSharing,
 }: Props) {
   const [panel, open] = useState<Panel | undefined>(
-    initial?.kind === 'export'
-      ? 'export'
-      : initial?.kind === 'sharing'
-        ? 'sharing'
-        : initial?.kind === 'removal'
-          ? 'status'
-          : undefined,
+    initial?.kind === 'devices'
+      ? 'devices'
+      : initial?.kind === 'export'
+        ? 'export'
+        : initial?.kind === 'sharing'
+          ? 'sharing'
+          : initial?.kind === 'removal'
+            ? 'status'
+            : undefined,
   );
+  const account = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ action: string; top: number } | undefined>(undefined);
+  const priorRow = useRef<{ action: string; top: number } | undefined>(undefined);
   const queue = usePending();
   const pending = queue?.book.items.length;
   const api = useApi();
@@ -90,6 +106,25 @@ export function Account({
   const action = verification?.action?.purpose === 'revoke' ? verification.action : undefined;
   const confirmed = action && action.operation === removing?.id ? action.verified : undefined;
   const [leaving, confirm] = useState(false);
+  useLayoutEffect(() => {
+    const body = account.current?.closest<HTMLElement>('.sheet-body');
+    if (!body || body.querySelector('.check-warning')) return;
+    if (leaving || removing) {
+      body.scrollTop = 0;
+      account.current?.focus({ preventScroll: true });
+    } else if (!panel || panel === 'devices') {
+      const bookmark = panel === 'devices' ? priorRow : previous;
+      if (!bookmark.current) return;
+      const { action, top } = bookmark.current;
+      const prior = Array.from(body.querySelectorAll<HTMLButtonElement>('[data-action]')).find(
+        (button) => button.dataset.action === action,
+      );
+      if (prior?.closest('details')) prior.closest('details')!.open = true;
+      (prior ?? account.current)?.focus({ preventScroll: true });
+      body.scrollTop = prior ? top : 0;
+      bookmark.current = undefined;
+    }
+  }, [panel, leaving, removing]);
   const [identity, select] = useState<Identity | ''>('');
   const [error, report] = useState('');
   const [notice, say] = useState('');
@@ -115,19 +150,29 @@ export function Account({
     } else if (current.choice && current.choice.type !== 'retry') open(current.choice.type);
   }, [current]);
   const [busy, pause] = useState(false);
+  const [checking, check] = useState(false);
+  const revision = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++revision.current;
+    check(true);
     report('');
     try {
-      list((await api<{ devices: Device[] }>('devices')).devices);
+      const result = await api<{ devices: Device[] }>('devices');
+      if (request === revision.current)
+        list(result.devices.toSorted((a, b) => Number(b.current) - Number(a.current)));
     } catch (e) {
-      report(errorMessage(e));
+      if (request === revision.current) report(errorMessage(e));
+    } finally {
+      if (request === revision.current) check(false);
     }
   }, [api]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   useEffect(() => {
-    if (!action || !devices) return;
+    if (!action) return;
+    open('devices');
+    if (!devices) return;
     const target = devices.find((d) => !d.current && d.id === action.operation);
     if (!target) {
       verification?.clear();
@@ -138,7 +183,15 @@ export function Account({
   }, [devices, action, verification?.clear]);
   async function disconnect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || (__HERSPACE_DEV__ && !identity) || !removing) return;
+    if (
+      busy ||
+      (__HERSPACE_DEV__ && !identity) ||
+      !removing ||
+      removing.current ||
+      removing.id === api.owner?.deviceId ||
+      !devices?.some((d) => !d.current && d.id === removing.id)
+    )
+      return;
     pause(true);
     report('');
     try {
@@ -148,12 +201,15 @@ export function Account({
         return;
       }
       verification?.clear();
-      const result = await api<{ confirmationPending?: boolean }>(
+      const result = await api<{ revoked: boolean; confirmationPending?: boolean }>(
         'devices/' + removing.id,
         undefined,
         'DELETE',
         await proofFor(__HERSPACE_DEV__ ? identity : confirmed!.proof),
       );
+      if (result.revoked !== true)
+        throw new Error('Couldn’t confirm disconnection. Refresh devices to check.');
+      list((prior) => prior?.filter((d) => d.id !== removing.id));
       say(
         removing.name +
           ' was disconnected.' +
@@ -219,26 +275,34 @@ export function Account({
       open(undefined);
     }
   };
-  if (panel)
+  if (panel === 'sharing')
+    return (
+      <Sharing
+        data={data}
+        reload={reload}
+        update={updateSharing}
+        cleanup={() => open('memory')}
+        back={done}
+        close={close}
+      />
+    );
+  if (panel && panel !== 'devices')
     return (
       <Sheet
         key={panel}
         title="Account & privacy"
+        back={{ label: 'Back to account', action: done }}
         onClose={() => {
           if (!busy) close();
         }}
       >
         <div className="form-stack account-panel">
-          <button className="text-btn rights-back" onClick={done}>
-            <ArrowLeft size={16} />
-            Back to account
-          </button>
           {panel === 'connection' ? (
             <form onSubmit={changeService} className="form-stack">
               <h3>Change service</h3>
               <p>
-                Currently connected to {phone.origin}. You’ll sign out here before connecting to
-                another approved service. Verify your account again there. No entries will be moved.
+                Switching from {phone.origin} signs you out. Sign in again at the new service. Your
+                entries stay here.
               </p>
               {!phone.alternatives.length ? (
                 <p>This build has no other approved services.</p>
@@ -292,16 +356,12 @@ export function Account({
             </form>
           ) : panel === 'lock' ? (
             <AppLock />
-          ) : panel === 'sharing' ? (
-            <Sharing data={data} reload={reload} cleanup={() => open('memory')} />
           ) : panel === 'copies' ? (
             <CopiesList data={data} />
           ) : panel === 'export' ? (
             <Export initial={initial?.kind === 'export' ? initial.id : undefined} />
           ) : panel === 'entry' ? (
             <EntryList reload={reload} done={done} />
-          ) : panel === 'support' ? (
-            <Support reference={api.reference()} />
           ) : panel === 'status' ? (
             <ReceiptChecker
               initial={initial?.kind === 'removal' ? { reference: initial.id } : undefined}
@@ -322,12 +382,38 @@ export function Account({
     );
   return (
     <Sheet
-      title="Account & privacy"
+      key={panel ?? 'account'}
+      title={panel === 'devices' ? 'Devices' : 'Account & privacy'}
+      back={
+        removing
+          ? {
+              label: 'Back to devices',
+              action: () => {
+                if (!busy) back();
+              },
+            }
+          : leaving || panel === 'devices'
+            ? { label: 'Back to account', action: done }
+            : undefined
+      }
       onClose={() => {
         if (!busy) close();
       }}
     >
-      <div className="form-stack account-panel">
+      <div
+        className="form-stack account-panel"
+        ref={account}
+        tabIndex={-1}
+        onClickCapture={(event) => {
+          if (!(event.target instanceof Element)) return;
+          const target = event.target.closest<HTMLButtonElement>('button[data-action]');
+          const action = target?.dataset.action;
+          if (action) {
+            const bookmark = panel === 'devices' ? priorRow : previous;
+            bookmark.current = { action, top: target?.closest('.sheet-body')?.scrollTop ?? 0 };
+          }
+        }}
+      >
         {error && (
           <div className="access-error" role="alert">
             {error}
@@ -341,14 +427,9 @@ export function Account({
         {leaving ? (
           <>
             <h3>Sign out of this device?</h3>
-            <p>Synced entries stay in your account. You’ll need to verify again to return.</p>
+            <p>Your saved entries stay in your account. Sign in again to return.</p>
             <PendingEntries exit />
-            {draft && (
-              <strong>
-                You have an unsaved check-in or message on this device. Go back to review it or
-                discard it when signing out.
-              </strong>
-            )}
+            {draft && <strong>Signing out discards your unsaved check-in or message.</strong>}
             <button className="secondary" disabled={busy} onClick={back}>
               {pending ? 'Cancel' : 'Go back'}
             </button>
@@ -362,11 +443,10 @@ export function Account({
           </>
         ) : removing ? (
           <form className="form-stack" onSubmit={disconnect}>
-            <h3>Remove {removing.name}?</h3>
-            <p>
-              This ends its server access immediately. An offline phone can clear its information
-              only when it reconnects. Unsynced entries on it may be lost.
-            </p>
+            <h3>
+              Remove <bdi>{removing.name}</bdi>?
+            </h3>
+            <p>Access ends now. Offline data clears on reconnection. Unsent entries may be lost.</p>
             {__HERSPACE_DEV__ && <IdentityPicker value={identity} change={select} />}
             {action?.message && <p role="alert">{action.message}</p>}
             {action?.pending && (
@@ -387,43 +467,48 @@ export function Account({
               Cancel
             </button>
           </form>
-        ) : (
-          <>
-            <p>
-              {__HERSPACE_DEV__ && data.mode === 'preview' ? 'Fictional test account · ' : ''}Last
-              sync {timeLabel(data.syncedAt)}
-            </p>
-            {recovered && (
-              <p className="access-note" role="status">
-                You’re connected to your existing space. Review these devices and remove any you’ve
-                lost. Unsent entries on another device can’t be restored here.
+        ) : panel === 'devices' ? (
+          <div className="device-list">
+            <div className="section-head">
+              <h3>Paired devices</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Refresh devices"
+                disabled={checking}
+                onClick={refresh}
+              >
+                <RefreshCw size={17} />
+              </button>
+            </div>
+            {checking && (
+              <p role="status">
+                <LoadingText>Checking devices</LoadingText>
               </p>
             )}
-            <section>
-              <div className="section-head">
-                <h3>Paired devices</h3>
-                <button className="icon-btn" aria-label="Refresh devices" onClick={refresh}>
-                  <RefreshCw size={17} />
-                </button>
-              </div>
-              {!devices && !error && <p role="status">Loading devices…</p>}
-              {devices?.map((device) => (
+            {devices?.map((device) => {
+              const current = device.current || device.id === api.owner?.deviceId;
+              return (
                 <div className="paired-row" key={device.id}>
-                  <Smartphone size={20} />
+                  <Smartphone aria-hidden size={20} />
                   <div>
-                    <strong>{device.name}</strong>
+                    <strong>
+                      <bdi>{device.name}</bdi>
+                    </strong>
                     <small>
-                      {device.current ? 'This device · ' : ''}
+                      {current ? here() + ' · ' : ''}
                       {device.expired ? 'Expired · ' : ''}
-                      {device.platform
+                      {!current && device.platform
                         ? { ios: 'Apple', android: 'Android', web: 'Web' }[device.platform] + ' · '
                         : ''}
                       Last used {timeLabel(device.lastUsed)}
                     </small>
                   </div>
-                  {!device.current && (
+                  {!current && (
                     <button
                       className="text-btn"
+                      data-action={'remove-' + device.id}
+                      disabled={busy || checking}
                       aria-label={'Remove ' + device.name}
                       onClick={() => {
                         back();
@@ -434,11 +519,46 @@ export function Account({
                     </button>
                   )}
                 </div>
-              ))}
-            </section>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            <p>
+              {__HERSPACE_DEV__ && data.mode === 'preview' ? 'Fictional test account · ' : ''}Last
+              sync {timeLabel(data.syncedAt)}
+            </p>
+            {recovered && (
+              <p className="access-note" role="status">
+                You’re connected to your existing space. Remove lost devices. Unsent entries stay on
+                the original device.
+              </p>
+            )}
             <div className="rights-menu">
+              <button
+                data-action="devices"
+                aria-label="Devices"
+                aria-describedby="device-count"
+                onClick={() => {
+                  back();
+                  open('devices');
+                }}
+              >
+                <Smartphone size={18} />
+                <span>Devices</span>
+                <small id="device-count">
+                  {devices ? (
+                    devices.length
+                  ) : checking ? (
+                    <LoadingText>Checking</LoadingText>
+                  ) : (
+                    'Retry'
+                  )}
+                </small>
+                <ChevronRight size={17} />
+              </button>
               {phone.installed && (
-                <button onClick={() => open('lock')}>
+                <button data-action="lock" onClick={() => open('lock')}>
                   <LockKeyhole size={18} />
                   <span>App lock</span>
                   <ChevronRight size={17} />
@@ -447,6 +567,7 @@ export function Account({
               {menu.map(([id, label, Icon]) => (
                 <button
                   key={id}
+                  data-action={id}
                   onClick={() => {
                     back();
                     open(id);
@@ -458,31 +579,34 @@ export function Account({
                 </button>
               ))}
             </div>
-            <details>
-              <summary>Advanced connection details</summary>
-              {phone.installed && (
-                <button
-                  className="text-btn"
-                  onClick={() => {
-                    back();
-                    open('connection');
-                  }}
-                >
-                  Change service
-                  <ChevronRight size={16} />
-                </button>
-              )}
-              <button className="text-btn" onClick={inspect}>
-                <ShieldCheck size={18} />
-                Inspect Sprite
-                <ChevronRight size={16} />
-              </button>
-            </details>
-            <p className="muted">
-              Need help? Share only your error reference with support. Leave out health information.
-            </p>
+            {(!phone.installed || phone.alternatives.length > 0) && (
+              <details>
+                <summary>Advanced connection details</summary>
+                {phone.installed && (
+                  <button
+                    className="text-btn"
+                    data-action="connection"
+                    onClick={() => {
+                      back();
+                      open('connection');
+                    }}
+                  >
+                    Change service
+                    <ChevronRight size={16} />
+                  </button>
+                )}
+                {!phone.installed && (
+                  <button className="text-btn" onClick={inspect}>
+                    <ShieldCheck size={18} />
+                    Inspect Sprite
+                    <ChevronRight size={16} />
+                  </button>
+                )}
+              </details>
+            )}
             <button
               className="secondary"
+              data-action="signout"
               onClick={() => {
                 back();
                 confirm(true);

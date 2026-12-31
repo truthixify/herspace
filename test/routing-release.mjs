@@ -272,3 +272,41 @@ test('withdrawing a binding stops both a pending download and an open stream', a
   assert.equal(stream.complete, false);
   assert.equal((await a.web.send('state')).status, 503);
 });
+
+test('access requires the assigned application digest before forwarding an entry and rejects unannounced updates', async (t) => {
+  const s = await privateServices(t);
+  const first = await s.account();
+  const other = await s.account();
+  const digest = 'd'.repeat(64);
+  const pin = first.row.environment + '@sha256:' + digest;
+  assert.throws(() => routingSettings({ ...s.settings, HERSPACE_OWNER_UPDATE: pin + '/moved' }));
+  const settings = routingSettings({ ...s.settings, HERSPACE_OWNER_UPDATE: pin });
+  assert.equal(settings.update, pin);
+  s.config.routes.update = settings.update;
+  const wrong = first.service.run(['--protect-store'], { HERSPACE_OWNER_UPDATE: pin });
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /pinned personal application/);
+  assert.equal((await other.web.send('state')).status, 200);
+  const change = async () => first.web.captured('logs', { mood: 'calm' });
+  const refused = async () => {
+    s.effects.paths.length = 0;
+    assert.equal((await change()).status, 503);
+    assert.deepEqual(s.effects.paths, ['/internal/binding']);
+  };
+  await refused();
+  let update = 'e'.repeat(64);
+  s.effects.intercept = async (response, url) => {
+    if (url.pathname !== '/internal/binding') return response;
+    const bytes = JSON.stringify({ ...(await response.json()), update });
+    const headers = new Headers(response.headers);
+    headers.set('content-length', String(Buffer.byteLength(bytes)));
+    return new Response(bytes, { status: response.status, headers });
+  };
+  await refused();
+  update = digest;
+  assert.equal((await change()).status, 200);
+  delete s.config.routes.update;
+  await refused();
+  s.effects.intercept = undefined;
+  assert.equal((await first.web.send('state')).status, 200);
+});

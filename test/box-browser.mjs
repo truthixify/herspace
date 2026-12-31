@@ -7,6 +7,52 @@ import { withPartners } from './partner-harness.mjs';
 import { boxBroker } from './box-link-harness.mjs';
 import { auditScreen } from '../scripts/check-accessibility.mjs';
 
+test('Vault keeps Box access off after cancellation and detects a decision on another device', async (t) => {
+  const {
+    click,
+    button,
+    page,
+    a,
+    prepared: box,
+    close,
+  } = await daily(t, { declineSharing: false }, { width: 350, height: 620 }, async (context) =>
+    boxAccount(t, context),
+  );
+  const grants = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/consents/box')
+      grants.push(request.postDataJSON().granted);
+  });
+  await click('Vault');
+  await click('Review Box access');
+  const sheet = page.getByRole('dialog', { name: 'Your Box account' });
+  await sheet.getByText('What Box receives', { exact: true }).waitFor();
+  await sheet.getByText(box.consent.decline, { exact: true }).waitFor();
+  assert.equal((await sheet.innerText()).match(/root_readwrite/g)?.length, 1);
+  assert.equal(await page.locator('dialog[open]').count(), 1);
+  await click('Cancel');
+  await sheet.waitFor({ state: 'detached' });
+  assert.deepEqual(grants, []);
+  await click('Review Box access');
+  await button('Allow Box file access').waitFor();
+  const peer = a.client('web');
+  const result = await peer.send('consents/box', {
+    method: 'PUT',
+    body: { granted: false, version: box.consent.version, approval: box.consent.approval },
+  });
+  assert.equal(result.status, 200);
+  await button('Review updated access').waitFor();
+  assert.equal(await button('Allow Box file access').count(), 0);
+  await click('Review updated access');
+  await button('Allow Box file access').waitFor();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+  assert.deepEqual(grants, []);
+  assert.equal((await box.p.decisions()).find((c) => c.purpose === 'box').enabled, false);
+  assert.deepEqual(box.p.requests(), []);
+  await close();
+});
+
 test('Box review, selection, applicable transfer, superseded version and withdrawal in narrow Vault', async (t) => {
   const {
     click,

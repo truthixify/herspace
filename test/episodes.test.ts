@@ -394,3 +394,27 @@ it('migrates active dates, preserves original observations, and creates exactly 
     contextFor(repositories(db), repositories(db).profiles.get(profile.id)!, new Date(now)),
   ).toMatchObject({ kicksToday: 4, pregnancy: { gestationalWeeks: 18 } });
 });
+
+it.each(['wellbeing', 'uncertain'] as const)(
+  'omits cycle forecasts and previous starts from a %s overview',
+  async (mode) => {
+    const { open, app, post, phone } = await setup();
+    if (mode === 'wellbeing')
+      await phone.request('profile', { tracking_preference: 'wellbeing' }, 200, 'PATCH');
+    else await post('logs', { pregnancy_context: 'uncertain', free_text: 'A long walk' });
+    const store = repositories(open());
+    const owner = store.profiles.get('owner')!;
+    expect(owner.last_period_start).toBe('2026-11-30');
+    const brief = await buildVisitBrief(store, owner, app.clock());
+    expect(brief.sections[0]).toMatchObject({
+      title: 'Tracking overview',
+      lines: [
+        'Cycle estimates are off.',
+        mode === 'wellbeing' ? 'Everyday wellbeing.' : 'Period reminders paused.',
+      ],
+    });
+    expect(JSON.stringify(brief.sections)).not.toMatch(
+      /Recent starts|Estimated next start|Trimester|pregnancy dates|2026-11-30/i,
+    );
+  },
+);

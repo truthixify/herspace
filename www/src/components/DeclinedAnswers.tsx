@@ -9,7 +9,6 @@ export function DeclinedAnswers({ saved }: { saved?: Answer[] }) {
         {fields.map((key) => (
           <label key={key}>
             <input
-              className="sr-only"
               type="checkbox"
               aria-label={'Decline ' + fieldName[key].toLowerCase()}
               name="declined"

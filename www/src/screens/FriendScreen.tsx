@@ -1,11 +1,15 @@
+import { LoadingText } from '../components/LoadingText';
 import type { HistoryItem } from '../../../src/server/history';
+import { PendingTracking } from '../native/drafts';
 import { phone } from '../native/runtime';
 import {
+  cautionAdvice,
   evaluateClinicalSafety,
   higherSafety,
   urgentAssessment,
 } from '../../../src/domain/safety-rules';
 import {
+  useContext,
   useLayoutEffect,
   useEffect,
   type ReactNode,
@@ -19,6 +23,8 @@ import {
   BookOpen,
   ChevronRight,
   FileText,
+  Info,
+  Mic,
   Play,
   Square,
   Timer,
@@ -42,13 +48,13 @@ import { VoicePanel } from '../voice/VoicePanel';
 import { useVoice } from '../hooks/useVoice';
 
 import { MessageReview, askAgain } from '../components/MessageReview';
-import { HelpButton } from '../components/Sheet';
 import { Urgent } from '../components/Urgent';
 import { VoiceOrb } from '../components/VoiceOrb';
 import '../styles/friend.css';
 
 interface Props {
   draft: { text: string; uncertain: string };
+  sharing?: (choice: State['consents'][number]) => void;
   vault: (id?: string) => void;
   history: (entry: HistoryItem | null | 'calendar') => void;
   alert?: ReactNode;
@@ -60,16 +66,9 @@ interface Props {
 }
 type Conversation = State['conversations'][number];
 
-function Assistance({
-  value,
-  history,
-  vault,
-}: {
-  value: Conversation['assistance'];
-  history: Props['history'];
-  vault: Props['vault'];
-}) {
+function Assistance({ value }: { value: Conversation['assistance'] }) {
   if (!value || value.kind === 'preview') return null;
+  let label: string;
   if (value.kind !== 'assisted') {
     const reason = {
       off: 'Model assistance off',
@@ -77,37 +76,43 @@ function Assistance({
       invalid: 'Couldn’t verify a model response',
       unavailable: 'Model unavailable',
     }[value.kind];
-    return <small className="assistance">Built-in reply · {reason}</small>;
+    label = 'Built-in reply · ' + reason;
+  } else {
+    const provider = {
+      openai: 'OpenAI',
+      anthropic: 'Anthropic',
+      'google-gemini': 'Google Gemini',
+      openrouter: 'OpenRouter',
+    }[value.provider];
+    label =
+      'Assisted by ' +
+      provider +
+      (value.downstream ? ' via ' + value.downstream : '') +
+      ' · ' +
+      value.model;
   }
-  const provider = {
-    openai: 'OpenAI',
-    anthropic: 'Anthropic',
-    'google-gemini': 'Google Gemini',
-    openrouter: 'OpenRouter',
-  }[value.provider];
   return (
-    <div className="assistance">
-      <small>
-        Assisted by {provider}
-        {value.downstream ? ' via ' + value.downstream : ''} · {value.model}
-      </small>
-      {value.selection.focus === 'calendar' && (
-        <button type="button" className="text-btn" onClick={() => history('calendar')}>
-          Open calendar
-        </button>
-      )}
-      {value.selection.focus === 'records' && (
-        <button type="button" className="text-btn" onClick={() => vault()}>
-          Open Vault
-        </button>
-      )}
-    </div>
+    <details className="assistance">
+      <summary>
+        <Info size={15} aria-hidden />
+        Reply details
+      </summary>
+      <div>
+        <strong>{label}</strong>
+        <small>
+          {value.kind === 'assisted'
+            ? 'The model helped choose this reply from HerSpace’s reviewed responses.'
+            : 'Homegirl used a built-in response for this message.'}
+        </small>
+      </div>
+    </details>
   );
 }
 
 function Sources({
   conversation,
   data,
+  busy,
   turn,
   history,
   checkIn,
@@ -115,6 +120,7 @@ function Sources({
 }: {
   conversation: Conversation;
   data: State;
+  busy: boolean;
   turn?: Turn;
   history: Props['history'];
   checkIn: Props['checkIn'];
@@ -123,6 +129,51 @@ function Sources({
   const api = useApi();
   const [issue, report] = useState('');
   const [opening, setOpening] = useState(false);
+  if (conversation.earlierRevision) {
+    const inspect = async () => {
+      if (busy || opening) return;
+      report('');
+      setOpening(true);
+      try {
+        const item = await api<HistoryItem>(
+          'history/conversation/' + encodeURIComponent(conversation.id),
+        );
+        if (
+          item.id !== conversation.id ||
+          item.kind !== 'conversation' ||
+          item.revision !== conversation.earlierRevision ||
+          !('transcript' in item.value) ||
+          item.value.transcript !== conversation.transcript
+        ) {
+          report('This message changed. Browse History to review the latest version.');
+          return;
+        }
+        history(item);
+      } catch (error) {
+        report(errorMessage(error));
+      } finally {
+        setOpening(false);
+      }
+    };
+    return (
+      <div className="sources source-link">
+        <button
+          type="button"
+          className="text-btn"
+          disabled={opening || busy}
+          onClick={() => void inspect()}
+        >
+          <BookOpen size={16} /> View saved message in History <ChevronRight size={16} />
+        </button>
+        {issue && <small role="alert">{issue}</small>}
+        {issue && (
+          <button type="button" className="text-btn" disabled={busy} onClick={() => history(null)}>
+            Browse History
+          </button>
+        )}
+      </div>
+    );
+  }
   const memories = conversation.cited_memory_ids_json;
   const records = data.records.filter((r) =>
     conversation.cited_record_ids_json.some((id) => id === r.id),
@@ -285,6 +336,7 @@ function Sources({
 
 export function FriendScreen({
   draft,
+  sharing,
   data,
   refresh,
   care,
@@ -295,6 +347,8 @@ export function FriendScreen({
   vault,
 }: Props) {
   const api = useApi();
+  const tracking = useContext(PendingTracking);
+  const awaitingTracking = !!tracking;
   const [text, setText] = useState(draft.text);
   const [error, setError] = useState('');
   const [reviewing, reviewMessage] = useState<Conversation>();
@@ -312,16 +366,17 @@ export function FriendScreen({
         : uncertainText;
   }, [draft, text, uncertainText, pending]);
   const [latest, setLatest] = useState<Turn>();
+  const autoplay = useRef<(() => boolean) | undefined>(undefined);
   const [unassessed, setUnassessed] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
   const mounted = useRef(true);
   const thread = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const drag = useRef<{ pointer: number; x: number; y: number } | null>(null);
 
   const preview = __HERSPACE_DEV__ && data.demo && data.mode === 'preview';
-  const voiceAvailable =
-    (__HERSPACE_DEV__ && data.demo) ||
-    data.consents.some((row) => row.purpose === 'voice' && row.enabled);
+  const permission = data.consents.find((row) => row.purpose === 'voice');
+  const voiceAvailable = (__HERSPACE_DEV__ && data.demo) || !!permission?.enabled;
   const localCheck =
     __HERSPACE_DEV__ &&
     phone.installed &&
@@ -329,15 +384,25 @@ export function FriendScreen({
     !voiceAvailable &&
     data.mode === 'preview';
   const [testing, test] = useState(false);
-  const canRecord = voiceAvailable || (localCheck && testing);
+  const canRecord = !awaitingTracking && (voiceAvailable || (localCheck && testing));
+  const voiceOff = !canRecord && !awaitingTracking && !alert;
   const [speakHere, setSpeakHere] = useState(preview);
-  const voiceEnabled = voiceAvailable && speakHere && !!data.profile.voice_enabled;
+  const playbackAllowed = voiceAvailable && !!data.profile.voice_enabled;
+  const voiceEnabled = !awaitingTracking && playbackAllowed && speakHere;
   const sample = data.pregnancy
     ? 'My hips ache. What helped me last time?'
     : 'My lower back cramps are rough today and I’m exhausted.';
-  const prompt = data.pregnancy
-    ? 'What can I ask at my next visit?'
-    : 'What helped my cramps last time?';
+  const hasCareHistory = data.recentSessions.some(
+    (session) => session.completed_at && data.currentSessionIds.includes(session.id),
+  );
+  const prompt =
+    data.pregnancy || data.trackingStatus === 'undated'
+      ? 'What can I ask at my next visit?'
+      : hasCareHistory
+        ? 'What helped last time?'
+        : data.todayLog
+          ? 'What was in my last check-in?'
+          : 'Can you help me unwind?';
   const voice = useVoice(canRecord && !alert, (reason, playback) => {
     setUnassessed(!!reason && !playback);
     setError(reason);
@@ -346,34 +411,44 @@ export function FriendScreen({
     if (!voiceEnabled) {
       voice.stopPlayback();
       setLatest(undefined);
-      setSpeakHere(false);
+      if (!playbackAllowed) setSpeakHere(false);
     }
-  }, [voiceEnabled]);
-  useEffect(() => {
-    if (!latest) return;
+  }, [voiceEnabled, playbackAllowed]);
+  useLayoutEffect(() => {
+    if (!latest || pending) return;
     const saved = data.conversations.find((row) => row.id === latest.id);
     if (
-      !pending &&
-      (!saved ||
-        saved.reply_text !== latest.replyText ||
-        saved.review?.revision !== latest.review?.revision ||
-        (!saved.audio_available && latest.audioBase64))
+      alert ||
+      !voiceEnabled ||
+      !saved ||
+      saved.reply_text !== latest.replyText ||
+      saved.review?.revision !== latest.review?.revision ||
+      (!saved.audio_available && latest.audioBase64)
     ) {
+      autoplay.current = undefined;
       voice.stopPlayback();
       setLatest(undefined);
+      return;
     }
-  }, [latest, data.conversations, pending]);
+    // A second device may change the timeline between assessment and delivery of the audio.
+    const play = autoplay.current;
+    autoplay.current = undefined;
+    if (latest.audioBase64 && play?.()) void voice.play(latest);
+  }, [latest, data.conversations, pending, voiceEnabled, !!alert]);
   const speaking = voice.phase === 'speaking';
   const listening = voice.phase === 'listening';
   const recording = listening || voice.phase === 'asking' || voice.phase === 'finishing';
   const occupied = recording || !!voice.clip;
   const last = data.conversations.at(-1);
+  const review = (['model', 'memory', 'voice'] as const)
+    .map((purpose) => data.consents.find((item) => item.purpose === purpose))
+    .find((item) => item?.configured && item.permission === 'review' && item.approval);
   const empty = !last && !pending && !alert;
   const blocked = useRef(false);
   useEffect(() => {
-    blocked.current = !!alert;
+    blocked.current = !!alert || awaitingTracking;
     if (alert || !canRecord) setLatest(undefined);
-  }, [!!alert, canRecord]);
+  }, [!!alert, canRecord, awaitingTracking]);
 
   useEffect(() => {
     mounted.current = true;
@@ -390,6 +465,19 @@ export function FriendScreen({
       box.querySelector('article:last-of-type .urgent')?.scrollIntoView({ block: 'center' });
     } else box.scrollTop = box.scrollHeight;
   }, [last?.id, last?.safety_level, pending, latest?.id, !!alert]);
+
+  useLayoutEffect(() => {
+    const box = thread.current;
+    if (!box || alert || last?.safety_level === 'urgent') return;
+    let height = box.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const nearEnd = box.scrollHeight - box.scrollTop - height < 48;
+      height = box.clientHeight;
+      if (nearEnd || document.activeElement === input.current) box.scrollTop = box.scrollHeight;
+    });
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, [!!alert, last?.safety_level]);
 
   async function toggleVoice() {
     setSavingVoice(true);
@@ -430,6 +518,7 @@ export function FriendScreen({
       text: typeof body === 'string' ? message : undefined,
     });
     warn(local);
+    if (awaitingTracking) return;
     if (alert && local.level !== 'urgent') {
       setError('Read the urgent guidance before continuing the conversation.');
       return;
@@ -496,18 +585,13 @@ export function FriendScreen({
       warn(safety);
       if (!mounted.current) return;
       const safe = safety.level !== 'urgent' && !blocked.current;
-      setLatest(safe && mayPlay() ? turn : undefined);
       if (safe && voiceEnabled && mayPlay() && !turn.audioBase64)
         setError('Spoken reply unavailable. The full text is here.');
-      if (
-        safety.level !== 'urgent' &&
-        !blocked.current &&
-        turn.audioBase64 &&
-        voiceEnabled &&
-        mayPlay()
-      )
-        void voice.play(turn);
       await refresh();
+      if (mounted.current && safe && !blocked.current && voiceEnabled && mayPlay()) {
+        autoplay.current = mayPlay;
+        setLatest(turn);
+      }
     } catch (e) {
       if (signal?.aborted) return;
       if (e instanceof ApiFailure && e.urgentAction) warn(urgentAssessment(e.urgentAction));
@@ -535,9 +619,23 @@ export function FriendScreen({
   return (
     <div className={'friend-screen' + (empty ? ' introduction' : '')}>
       <div className="section-head friend-head">
-        <h1>Friend</h1>
+        <h1>Homegirl</h1>
         {!empty && <VoiceOrb analyser={voice.analyser} speaking={speaking} />}
-        {voiceAvailable && (
+        {voiceOff &&
+          permission?.configured &&
+          permission.approval &&
+          sharing &&
+          review?.purpose !== 'voice' && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Review voice sharing"
+              onClick={() => sharing(permission)}
+            >
+              <Mic size={21} />
+            </button>
+          )}
+        {voiceAvailable && !awaitingTracking && (
           <button
             className="icon-btn"
             aria-label={voiceEnabled ? 'Mute spoken replies' : 'Enable spoken replies'}
@@ -553,7 +651,7 @@ export function FriendScreen({
         className="thread"
         ref={thread}
         role="log"
-        aria-label="Your conversation"
+        aria-label="Your conversation with Homegirl"
         aria-live="polite"
         tabIndex={0}
       >
@@ -563,7 +661,7 @@ export function FriendScreen({
             <h2>
               {localCheck && testing ? (
                 listening ? (
-                  'Recording on this phone…'
+                  <LoadingText>Recording on this phone</LoadingText>
                 ) : (
                   'Microphone check'
                 )
@@ -582,13 +680,7 @@ export function FriendScreen({
                 </>
               )}
             </h2>
-            <p>
-              {localCheck && testing
-                ? 'Nothing is sent or transcribed. Use a test sound.'
-                : voiceAvailable
-                  ? 'Talk or type, at your own pace.'
-                  : 'Type at your own pace. Voice is off.'}
-            </p>
+            {localCheck && testing && <p>Nothing is sent or transcribed. Use a test sound.</p>}
             {!testing && !uncertainText && (
               <button
                 className="prompt"
@@ -624,12 +716,40 @@ export function FriendScreen({
                 </div>
                 {urgent ? (
                   <Urgent message={c.reply_text} announce={false} />
+                ) : awaitingTracking ? (
+                  <div className="reply">
+                    <p>
+                      {c.safety_level === 'caution'
+                        ? cautionAdvice
+                        : 'Reply paused until tracking is up to date.'}
+                    </p>
+                  </div>
                 ) : (
                   <div className="reply">
                     <p>{c.reply_text}</p>
-                    <Assistance value={c.assistance} history={history} vault={vault} />
+                    {c.assistance?.kind === 'assisted' &&
+                      c.assistance.selection.focus === 'calendar' && (
+                        <button
+                          type="button"
+                          className="text-btn reply-link"
+                          onClick={() => history('calendar')}
+                        >
+                          Open calendar <ChevronRight size={15} />
+                        </button>
+                      )}
+                    {c.assistance?.kind === 'assisted' &&
+                      c.assistance.selection.focus === 'records' && (
+                        <button
+                          type="button"
+                          className="text-btn reply-link"
+                          onClick={() => vault()}
+                        >
+                          Open Vault <ChevronRight size={15} />
+                        </button>
+                      )}
                     <Sources
                       data={data}
+                      busy={busy || occupied}
                       conversation={c}
                       turn={turn}
                       history={history}
@@ -647,51 +767,64 @@ export function FriendScreen({
                         {preview ? ' · silent preview' : ''}
                       </button>
                     )}
-                    {showCare &&
-                      c.suggested_activities_json.map((id) => {
-                        const activity = data.care.find((a) => a.id === id);
-                        return (
-                          activity && (
-                            <button key={id} className="launch-care" onClick={() => care(activity)}>
-                              <Timer size={18} />
-                              <span>
-                                {activity.title} <small>· {activity.durationMinutes} min</small>
-                              </span>
-                              <ChevronRight size={17} />
-                            </button>
-                          )
-                        );
-                      })}
+                    {showCare && (
+                      <div className="reply-care">
+                        {c.suggested_activities_json.map((id) => {
+                          const activity = data.care.find((a) => a.id === id);
+                          return (
+                            activity && (
+                              <button
+                                key={id}
+                                className="launch-care"
+                                onClick={() => care(activity)}
+                              >
+                                <Timer size={18} />
+                                <span>
+                                  {activity.title} <small>· {activity.durationMinutes} min</small>
+                                </span>
+                                <ChevronRight size={17} />
+                              </button>
+                            )
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
-                {c.review && !c.id.startsWith('checkin-') && !preview && (
+                {!preview && (c.assistance || c.review) && (
                   <div className="turn-actions">
-                    <button
-                      type="button"
-                      className="text-btn"
-                      disabled={busy || occupied}
-                      onClick={() => {
-                        voice.stopPlayback();
-                        setLatest(undefined);
-                        reviewMessage(c);
-                      }}
-                    >
-                      Review message
-                    </button>
-                    {['corrected', 'interrupted'].includes(c.review.stage) && (
-                      <button
-                        type="button"
-                        className="text-btn"
-                        disabled={busy || occupied}
-                        onClick={() =>
-                          void send(c.transcript, undefined, {
-                            id: c.id,
-                            revision: c.review!.revision,
-                          })
-                        }
-                      >
-                        Ask again
-                      </button>
+                    {!urgent && !awaitingTracking && <Assistance value={c.assistance} />}
+                    {c.review && !c.id.startsWith('checkin-') && (
+                      <>
+                        <button
+                          type="button"
+                          className="text-btn"
+                          disabled={busy || occupied}
+                          onClick={() => {
+                            voice.stopPlayback();
+                            setLatest(undefined);
+                            reviewMessage(c);
+                          }}
+                        >
+                          Review message
+                        </button>
+                        {!awaitingTracking &&
+                          ['corrected', 'interrupted'].includes(c.review.stage) && (
+                            <button
+                              type="button"
+                              className="text-btn"
+                              disabled={busy || occupied}
+                              onClick={() =>
+                                void send(c.transcript, undefined, {
+                                  id: c.id,
+                                  revision: c.review!.revision,
+                                })
+                              }
+                            >
+                              Ask again
+                            </button>
+                          )}
+                      </>
                     )}
                   </div>
                 )}
@@ -705,9 +838,27 @@ export function FriendScreen({
         )}
         {pending && !alert && (
           <p className="muted" role="status">
-            Preparing your reply…
+            <LoadingText>Homegirl is replying</LoadingText>
           </p>
         )}
+        {sharing &&
+          review &&
+          !alert &&
+          !awaitingTracking &&
+          !busy &&
+          !occupied &&
+          last?.safety_level !== 'urgent' && (
+            <button type="button" className="sharing-review" onClick={() => sharing(review)}>
+              <span>
+                {review.purpose === 'model'
+                  ? 'Review reply sharing'
+                  : review.purpose === 'voice'
+                    ? 'Review voice sharing'
+                    : 'Review memory sharing'}
+              </span>
+              <ChevronRight size={16} />
+            </button>
+          )}
       </div>
       {reviewing && data.conversations.some((c) => c.id === reviewing.id && c.review) && (
         <MessageReview
@@ -755,19 +906,19 @@ export function FriendScreen({
         )}
         {error && (
           <p className="muted" role="alert">
+            {unassessed && permission?.permission === 'withdrawn' && 'Voice is off. '}
             {error}{' '}
             {unassessed && 'The recording could not be assessed. Type a message or use a check-in.'}
           </p>
         )}
-        {unassessed && (
-          <div className="flex flex-wrap gap-3">
+        {(unassessed || (empty && voiceOff)) && (
+          <div className="silent-actions">
             <button type="button" className="text-btn" onClick={checkIn}>
               Quick check-in
             </button>
-            <HelpButton label />
           </div>
         )}
-        {localCheck && !alert && !occupied && (
+        {localCheck && !awaitingTracking && !alert && !occupied && (
           <div className="silent-actions">
             <button
               className="text-btn"
@@ -786,15 +937,17 @@ export function FriendScreen({
             )}
           </div>
         )}
-        {!canRecord && !alert && !unassessed && (
-          <div className="silent-actions">
-            <small>Voice is off. Type below or use a</small>
-            <button type="button" className="text-btn" onClick={checkIn}>
-              Quick check-in
-            </button>
-          </div>
+        {awaitingTracking && !alert && (
+          <p className="muted" role="status">
+            {tracking === 'refresh'
+              ? 'Tracking changed. Reconnect to check your settings.'
+              : tracking === 'dates'
+                ? 'Cycle dates changed. Reconnect to check your estimates.'
+                : 'Waiting for your check-in to sync.'}{' '}
+            Your message stays here until you send it.
+          </p>
         )}
-        {__HERSPACE_DEV__ && !alert && preview && !occupied && (
+        {__HERSPACE_DEV__ && !alert && !awaitingTracking && preview && !occupied && (
           <div className="sample-control">
             <button
               className="text-btn"
@@ -818,15 +971,53 @@ export function FriendScreen({
             busy={busy}
           />
         )}
-        <form onSubmit={submit} className="composer">
+        <form
+          onSubmit={submit}
+          className="composer"
+          onPointerDown={(event) => {
+            drag.current =
+              event.isPrimary &&
+              event.pointerType === 'touch' &&
+              document.activeElement === input.current &&
+              document.documentElement.hasAttribute('data-keyboard')
+                ? { pointer: event.pointerId, x: event.clientX, y: event.clientY }
+                : null;
+          }}
+          onPointerMove={(event) => {
+            const start = drag.current;
+            if (!start || start.pointer !== event.pointerId) return;
+            const dx = Math.abs(event.clientX - start.x);
+            const dy = event.clientY - start.y;
+            if (dy < -10 || dx > Math.max(12, dy)) drag.current = null;
+            else if (dy >= 32) {
+              drag.current = null;
+              input.current?.blur();
+            }
+          }}
+          onPointerUp={() => (drag.current = null)}
+          onPointerCancel={() => (drag.current = null)}
+        >
           <input
             aria-label="Your message"
             ref={input}
-            placeholder="Write a message…"
+            enterKeyHint="send"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing)
+                event.currentTarget.blur();
+            }}
+            placeholder="Ask Homegirl…"
             value={text}
             onChange={(e) => {
               setText(e.target.value);
               if (e.target.value.trim() !== uncertainText) verifyMessage('');
+              if (awaitingTracking)
+                warn(
+                  evaluateClinicalSafety({
+                    mode: data.profile.mode,
+                    currentOrRecentPregnancy: data.currentOrRecentPregnancy,
+                    text: e.target.value,
+                  }),
+                );
             }}
             disabled={!!pending || occupied}
             required
@@ -836,7 +1027,9 @@ export function FriendScreen({
           <button
             type="submit"
             aria-label="Send message"
-            disabled={busy || occupied || !text.trim() || text.trim() === uncertainText}
+            disabled={
+              awaitingTracking || busy || occupied || !text.trim() || text.trim() === uncertainText
+            }
             className="icon-btn"
           >
             <ArrowUp size={20} />

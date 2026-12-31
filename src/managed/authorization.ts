@@ -2,7 +2,13 @@ import type { IncomingMessage } from 'node:http';
 import { z } from 'zod';
 import { cookie, digest } from '../access/sessions.js';
 import { HTTPError } from '../server/http.js';
-import { verifiedUser, type HostedIdentity, type VerifiedUser } from './authkit.js';
+import {
+  verifiedUser,
+  type DeviceCheck,
+  type HostedIdentity,
+  type VerifiedUser,
+} from './authkit.js';
+import { transaction } from '../storage/db.js';
 import type { Attempts, Client, Current, Purpose } from './attempts.js';
 import { sha, type Principal } from '../personal/delegation.js';
 import { choiceBytes, choicePurpose, type Choice } from './choice.js';
@@ -58,13 +64,19 @@ export function requestToken(req: IncomingMessage, client: Client) {
 export function accepted(
   row: Allocation | undefined,
   settings: RoutingSettings | undefined,
-  receiptOnly = false,
+  exception: boolean | 'hold' = false,
 ) {
   const now = Date.now();
   if (
     !settings ||
     !row ||
-    (row.status !== 'ready' && !(receiptOnly && ['closing', 'closed'].includes(row.status))) ||
+    (row.status !== 'ready' &&
+      !(exception === true && ['closing', 'closed'].includes(row.status)) &&
+      !(
+        exception === 'hold' &&
+        row.status === 'suspended' &&
+        ['budget_reached', 'incident', 'provider_limit', 'resuming'].includes(row.reason ?? '')
+      )) ||
     row.creation !== 'identified' ||
     !row.sprite ||
     !row.url ||
@@ -75,7 +87,8 @@ export function accepted(
     row.key_id !== settings.keyId ||
     !row.active_at ||
     !row.checked ||
-    row.partial !== 0 ||
+    (row.partial !== 0 &&
+      !(exception === 'hold' && row.status === 'suspended' && row.reason !== 'resuming')) ||
     row.reserved <= 0 ||
     row.start > now ||
     row.end <= now
@@ -98,14 +111,150 @@ export class DeviceAccess {
   name TEXT NOT NULL,revoked INTEGER, CHECK(expires<=renewUntil),CHECK(revoked IS NULL OR digest IS NULL)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS owner_devices ON managed_devices(environment,revoked,expires);
+  CREATE TABLE IF NOT EXISTS managed_renewals(
+    device TEXT PRIMARY KEY REFERENCES managed_devices(id) ON DELETE CASCADE,session TEXT NOT NULL UNIQUE,
+    binding TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,receipt TEXT
+  ) STRICT;
+  CREATE TRIGGER IF NOT EXISTS end_device_renewal AFTER UPDATE OF revoked ON managed_devices
+  WHEN NEW.revoked IS NOT NULL BEGIN DELETE FROM managed_renewals WHERE device=NEW.id; END;
   CREATE TRIGGER IF NOT EXISTS enrolled_binding BEFORE UPDATE OF id,environment,client,providerUser,providerSession ON managed_devices
   BEGIN SELECT RAISE(ABORT,'Cannot transfer a device'); END;`);
+    this.installTrust();
   }
-  async confirm(identity: VerifiedUser) {
-    const active = await this.provider.active(identity).catch(() => {
+  binding(device: Enrollment, row: Allocation) {
+    if (row.environment !== device.environment || !row.sprite || !row.url) throw denied();
+    return this.attempts.deviceBinding(
+      device.id,
+      device.client,
+      device.providerUser,
+      device.providerSession,
+      row.environment,
+      row.owner,
+      row.job,
+      row.sprite,
+      row.url,
+    );
+  }
+  private installTrust() {
+    const db = this.ledger.db;
+    transaction(db, () => {
+      if (
+        db
+          .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='managed_device_trust'")
+          .get()
+      )
+        return;
+      db.exec(`CREATE TABLE managed_device_trust(
+        device TEXT PRIMARY KEY REFERENCES managed_renewals(device) ON DELETE CASCADE,
+        session TEXT NOT NULL UNIQUE, term INTEGER NOT NULL, providerUntil INTEGER, verifiedAt INTEGER
+      ) STRICT;`);
+      // Migrate only live, two-credential pairings, never recovery handles or a lapsed legacy grant.
+      const now = Date.now();
+      const candidates = db
+        .prepare(
+          `SELECT d.*,r.binding FROM managed_devices d JOIN managed_renewals r
+        ON r.device=d.id AND r.session=d.session WHERE d.client IN ('ios','android') AND d.revoked IS NULL
+        AND d.digest IS NOT NULL AND d.digest<>r.digest AND d.expires>d.issued AND d.issued<=?
+        AND d.renewUntil>? AND d.renewUntil<=d.authenticated*1000+604800000`,
+        )
+        .all(now, now);
+      for (const candidate of candidates) {
+        const device = enrolled.parse(candidate);
+        const allocation = this.ledger.lookup(this.attempts.subject(device.providerUser));
+        if (allocation?.environment !== device.environment) continue;
+        try {
+          const row = accepted(allocation, this.routes);
+          if (this.binding(device, row) === candidate.binding) this.remember(device);
+        } catch (error) {
+          if (!(error instanceof HTTPError) || error.status !== 503) throw error;
+        }
+      }
+    });
+  }
+  remember(device: Enrollment, proof?: DeviceCheck) {
+    this.ledger.db
+      .prepare(
+        `INSERT INTO managed_device_trust(device,session,term,providerUntil,verifiedAt)
+      VALUES(?,?,?,?,?)`,
+      )
+      .run(
+        device.id,
+        device.session,
+        device.renewUntil,
+        proof?.providerUntil ?? null,
+        proof?.verifiedAt ?? null,
+      );
+  }
+  trusted(device: Enrollment, row: Allocation): DeviceCheck | undefined {
+    if (device.client === 'web') return;
+    const found = this.ledger.db
+      .prepare(
+        `SELECT r.binding,t.term,t.session,t.providerUntil,t.verifiedAt
+      FROM managed_renewals r LEFT JOIN managed_device_trust t ON t.device=r.device
+      WHERE r.device=? AND r.session=?`,
+      )
+      .get(device.id, device.session);
+    if (!found) return;
+    if (found.binding !== this.binding(device, row)) throw denied();
+    if (found.term === null) return;
+    if (found.term !== device.renewUntil || found.session !== device.session) throw denied();
+    return {
+      paired: true,
+      providerUntil: typeof found.providerUntil === 'number' ? found.providerUntil : undefined,
+      verifiedAt: typeof found.verifiedAt === 'number' ? found.verifiedAt : undefined,
+    };
+  }
+  async confirm(identity: VerifiedUser, proof?: DeviceCheck) {
+    const active = await this.provider.active(identity, proof).catch(() => {
       throw new HTTPError(503, 'Unable to confirm your sign-in. Please try again.');
     });
     if (!active) throw denied();
+  }
+  async confirmDevice(device: Enrollment, row: Allocation) {
+    const proof = this.trusted(device, row);
+    const last = proof?.verifiedAt;
+    const previous = proof?.providerUntil;
+    try {
+      await this.confirm(
+        {
+          user: device.providerUser,
+          session: device.providerSession,
+          authenticated: device.authenticated,
+        },
+        proof,
+      );
+    } catch (failure) {
+      if (proof?.revoked) {
+        const db = this.ledger.db;
+        transaction(db, () => {
+          const removed = db
+            .prepare(
+              `UPDATE managed_devices SET revoked=?,digest=NULL
+            WHERE id=? AND environment=? AND providerSession=? AND revoked IS NULL RETURNING session, expires`,
+            )
+            .get(Date.now(), device.id, device.environment, device.providerSession);
+          if (!removed) return;
+          db.prepare('DELETE FROM retired_credentials WHERE device=?').run(device.id);
+          db.prepare('DELETE FROM identity_attempts WHERE device=?').run(device.id);
+          db.prepare(
+            `INSERT OR IGNORE INTO session_revocations(session,device,destination,due,until)
+            VALUES(?,?,'owner',?,?)`,
+          ).run(String(removed.session), device.id, Date.now(), Number(removed.expires) + 60000);
+        });
+      }
+      throw failure;
+    }
+    if (
+      proof?.verifiedAt &&
+      proof.providerUntil &&
+      (!last || proof.verifiedAt > last + 60000 || previous !== proof.providerUntil)
+    )
+      this.ledger.db
+        .prepare(
+          `UPDATE managed_device_trust SET providerUntil=?,verifiedAt=?
+        WHERE device=? AND session=? AND (verifiedAt IS NULL OR verifiedAt<=?)`,
+        )
+        .run(proof.providerUntil, proof.verifiedAt, device.id, device.session, proof.verifiedAt);
   }
   local(req: IncomingMessage, client: Client, scoped = true): Access {
     const secret = requestToken(req, client);
@@ -138,6 +287,7 @@ export class DeviceAccess {
     const assignment = () => accepted(this.ledger.lookup(subject), this.routes);
     const allocation = assignment();
     if (allocation.environment !== device.environment) throw denied();
+    const remembered = !!this.trusted(device, allocation);
     const principal: Principal = {
       device: device.id,
       session: device.session,
@@ -160,13 +310,14 @@ export class DeviceAccess {
         row.owner !== allocation.owner ||
         row.job !== allocation.job ||
         row.url !== allocation.url ||
-        row.sprite !== allocation.sprite
+        row.sprite !== allocation.sprite ||
+        (remembered && !this.trusted(device, row))
       )
         throw denied();
     };
     const verify = async () => {
       check();
-      await this.confirm(identity);
+      await this.confirmDevice(device, allocation);
       check();
     };
     return {
@@ -183,6 +334,10 @@ export class DeviceAccess {
     await grant.verify();
     const { device } = grant,
       now = Date.now();
+    if (client !== 'web')
+      this.ledger.db
+        .prepare('UPDATE managed_renewals SET receipt=NULL WHERE session=? AND receipt IS NOT NULL')
+        .run(device.session);
     if (now - device.lastUsed >= 60000)
       this.ledger.db
         .prepare(

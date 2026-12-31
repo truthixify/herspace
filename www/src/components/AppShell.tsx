@@ -1,17 +1,28 @@
+import { LoadingText } from './LoadingText';
+import { OpeningStatus } from './OpeningStatus';
 import { Inbox, type FocusedUpdate } from './Inbox';
 import type { Destination } from '../../../src/domain/inbox';
 import { useRemoteUpdates } from '../hooks/useRemoteUpdates';
 import { boxPending } from '../access/boxReturn';
+import { webTab, setWebTab, webUpdate } from '../access/webSession';
 import { CareClock } from '../careClock';
 import { useLayoutEffect } from 'react';
 import { PhoneControls } from '../native/PhoneControls';
 import { phone } from '../native/runtime';
 import { phoneNavigation } from '../native/lifecycle';
-import type { CloseAccount } from '../access/RemovalReceipt';
+import { Support, type CloseAccount } from '../access/RemovalReceipt';
 import { useVerification } from '../access/FreshVerification';
 import { Account } from '../access/Account';
+import { Sharing } from '../access/Sharing';
+import { SetupChoices, useIntroductions } from '../access/SetupChoices';
 import { validateSpace } from '../access/session';
-import { RetrySync, useDraftSync } from '../native/drafts';
+import {
+  RetrySync,
+  PendingTracking,
+  readJournal,
+  useDraftSync,
+  usePendingView,
+} from '../native/drafts';
 import { PendingEntries } from '../native/PendingEntries';
 import { Writes } from '../hooks/useWrite';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
@@ -28,9 +39,8 @@ import {
   FolderLock,
   Heart,
   MessageCircle,
-  Moon,
+  LifeBuoy,
   ShieldCheck,
-  Sun,
   SunMedium,
   Leaf,
 } from 'lucide-react';
@@ -43,14 +53,17 @@ import { FriendScreen } from '../screens/FriendScreen';
 import { CareScreen } from '../screens/CareScreen';
 import { VaultScreen } from '../screens/VaultScreen';
 import { useSafetyNotice } from '../hooks/useSafetyNotice';
-import { useTheme } from '../hooks/useTheme';
+import { BrowserThemeButton } from './BrowserThemeButton';
+import type { BriefEntry } from './VisitSources';
 import { CheckIn } from './CheckIn';
-import { HelpButton, OpenGuidance, Sheet } from './Sheet';
+import { TrackingChange } from './Tracking';
+import { HelpDialog, OpenGuidance, Sheet } from './Sheet';
 import { Urgent } from './Urgent';
 import { InspectSpriteDrawer } from './InspectSpriteDrawer';
 import { Garden, Mark, Blossom, Sprig } from './Botanical';
 
 const tabs = { Today: SunMedium, Friend: MessageCircle, Care: Heart, Vault: FolderLock };
+const tabLabel = (tab: Tab) => (tab === 'Friend' ? 'Homegirl' : tab);
 const personas = [
   { id: 'amara', name: 'Amara', detail: 'Cycle', icon: Flower2 },
   { id: 'nadia', name: 'Nadia', detail: 'Pregnancy · Week 18', icon: Leaf },
@@ -64,7 +77,9 @@ interface Props {
 }
 export function AppShell({ initial, showDevices = false, signOut, closeAccount }: Props) {
   const api = useApi();
-  const [data, setData] = useState<State | undefined>(initial);
+  const [sourceState, setData] = useState<State | undefined>(initial);
+  const { data, pendingContext, beginTrackingRead, invalidateTracking, withdraw } =
+    usePendingView(sourceState);
   const [account, showAccount] = useState(showDevices);
   const [recovered, setRecovered] = useState(showDevices);
   const verification = useVerification();
@@ -75,8 +90,9 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     () => new Map<string, import('../../../src/server/receipts').Capture>(),
     [data?.profile.id],
   );
-  const [tab, setTab] = useState<Tab>('Today');
+  const [tab, setTab] = useState<Tab>(() => webTab() ?? 'Today');
   const [reportId, openReport] = useState<string>();
+  const [briefEntry, startBrief] = useState<BriefEntry>();
   const [visitId, openVisit] = useState<string>();
   const [activity, setActivity] = useState<Activity>();
   const [source, openHistory] = useState<HistoryItem | null | 'calendar'>();
@@ -84,13 +100,15 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   const [pinned, showPinned] = useState<string>();
   const [updates, showInbox] = useState<FocusedUpdate | true>();
   const [accountEntry, selectAccount] = useState<Destination>();
+  const [choice, reviewChoice] = useState<State['consents'][number]>();
+  const introductions = useIntroductions();
   const [opening, resetScreen] = useState(0);
   const [careClock] = useState(() => new CareClock());
   useLayoutEffect(
     () => careClock.observe(data?.activeCare?.timer),
     [data?.activeCare?.timer, careClock],
   );
-  const { dark, setDark } = useTheme();
+  const [phoneSettings, showPhoneSettings] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState(false);
@@ -101,9 +119,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
 
   const refresh = useCallback(() => {
     const ticket = ++sequence.current;
+    const confirmTracking = beginTrackingRead();
     const load = async () => {
       try {
-        const next = await api<State>('state', undefined, 'GET', {}, AbortSignal.timeout(20000));
+        const next = await readJournal(api);
         if (!__HERSPACE_DEV__ && api.owner) validateSpace(next, true);
         if (ticket === sequence.current) {
           setData((current) =>
@@ -112,6 +131,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               ? current
               : next,
           );
+          confirmTracking(next);
           setError('');
         }
       } catch (e) {
@@ -124,19 +144,35 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     const done = load();
     pendingRead.current = { ticket, done };
     return done;
-  }, [api]);
+  }, [api, beginTrackingRead]);
   useEffect(() => {
     if (!initial) void refresh();
   }, [refresh, initial]);
   const {
     message: active,
+    revision: alertRevision,
     acknowledge,
     warn,
     saving: reading,
     status: readingStatus,
   } = useSafetyNotice(data, refresh);
+  useEffect(() => {
+    if (active) reviewChoice(undefined);
+  }, [active]);
+  const updateSharing = (consents: State['consents']) =>
+    setData((current) => current && { ...current, consents });
   const [selectedDay, selectDay] = useState<string>();
   const [checking, setChecking] = useState(false);
+  const [startFor, setStartFor] = useState<string>();
+  function applyTracking(next: State) {
+    setData((current) =>
+      !current ||
+      current.profile.id !== next.profile.id ||
+      current.scheduleRevision > next.scheduleRevision
+        ? current
+        : next,
+    );
+  }
   const [draft, setDraft] = useState(false);
   const messageDraft = useMemo(() => ({ text: '', uncertain: '' }), [data?.profile.id, api]);
   useEffect(() => {
@@ -151,7 +187,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   }, [draft, messageDraft]);
   const remote = useRemoteUpdates(refresh, !!active);
   const [browserSettings, browserOpen] = useState(false);
-  const feed = useRealtimeEvents(data?.profile.id, refresh, !!active, warn, remote.enabled);
+  const feed = useRealtimeEvents(data, refresh, !!active, warn, invalidateTracking, remote.enabled);
   const sync = useDraftSync(warn, refresh, feed.connected);
   const pendingStrip = phone.installed && (
     <RetrySync.Provider value={sync}>
@@ -179,18 +215,44 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     }
   }
   useEffect(() => {
-    document.title = 'HerSpace · ' + tab;
+    document.title = 'HerSpace · ' + tabLabel(tab);
     content.current?.scrollTo({ top: 0 });
   }, [tab, data?.profile.id, active]);
-  const navigate = (next: Tab, selected?: Activity) => {
+  const navigate = useCallback((next: Tab, selected?: Activity, fromLink = false) => {
     openHistory(undefined);
     showPatterns(false);
     showPinned(undefined);
     setActivity(selected);
     openVisit(undefined);
+    startBrief(undefined);
     openReport(undefined);
+    if (!fromLink) setWebTab(next);
+    if (next !== 'Today') showPhoneSettings(false);
     setTab(next);
-  };
+  }, []);
+  const prepare =
+    api.owner && !data?.demo && !active
+      ? (entry: BriefEntry) => {
+          navigate('Vault');
+          startBrief(entry);
+          resetScreen((n) => n + 1);
+        }
+      : undefined;
+  useEffect(() => {
+    if (__HERSPACE_DEV__ || phone.installed) return;
+    const follow = () => {
+      if (webUpdate()) return;
+      const next = location.hash ? webTab() : 'Today';
+      if (next === tab) return;
+      if (!next || document.querySelector('dialog[open]') || document.hidden) {
+        setWebTab(tab, true);
+        return;
+      }
+      navigate(next, undefined, true);
+    };
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, [navigate, tab]);
   useEffect(
     () =>
       phoneNavigation(
@@ -206,7 +268,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
   useEffect(() => {
     if (__HERSPACE_DEV__ || !api.owner || active) return;
     const review = () => {
-      if (boxPending()) navigate('Vault');
+      if (boxPending()) navigate('Vault', undefined, true);
     };
     review();
     window.addEventListener('herspace-box', review);
@@ -308,6 +370,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     }
   }
   const inspect = () => setInspecting(true);
+  const [help, showHelp] = useState(false);
   const notice = error && (
     <div className="error-note" role="alert">
       {error}
@@ -327,16 +390,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               HerSpace
             </span>
             <div className="flex items-center">
-              <HelpButton />
-              {data && api.owner && phone.installed && (
-                <PhoneControls
-                  data={data}
-                  paused={!!active}
-                  refresh={refresh}
-                  remote={remote.controls}
-                />
-              )}
-              {data && !phone.installed && 'Notification' in window && (
+              {data && tab === 'Today' && !phone.installed && 'Notification' in window && (
                 <button
                   className="icon-btn"
                   aria-label="Browser reminders"
@@ -357,14 +411,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   )}
                 </button>
               )}
-              <button
-                className="icon-btn"
-                aria-label={dark ? 'Use light theme' : 'Use evening dark theme'}
-                title="Change theme"
-                onClick={() => setDark((value) => !value)}
-              >
-                {dark ? <Sun size={20} /> : <Moon size={20} />}
-              </button>
+              {!phone.installed && <BrowserThemeButton />}
               {api.owner ? (
                 <button
                   aria-label="Account & privacy"
@@ -375,36 +422,43 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                   <CircleUserRound size={22} />
                 </button>
               ) : (
-                <button
-                  className="icon-btn"
-                  title="Inspect Sprite"
-                  aria-label="Inspect Sprite"
-                  onClick={inspect}
-                >
-                  <ShieldCheck size={21} />
-                </button>
+                !phone.installed && (
+                  <button
+                    className="icon-btn"
+                    title="Inspect Sprite"
+                    aria-label="Inspect Sprite"
+                    onClick={inspect}
+                  >
+                    <ShieldCheck size={21} />
+                  </button>
+                )
               )}
             </div>
           </header>
           <Writes.Provider value={outstanding}>
-            <main className="content" ref={content} aria-label={tab}>
-              {!data && <HelpButton label />}
+            <main className="content" ref={content} aria-label={tabLabel(tab)}>
               {active && tab === 'Vault' && <div className="screen">{alert}</div>}
               {!active && notice}
               {!active && pendingStrip}
-              {!data && !error && (
-                <div className="skeleton" role="status">
-                  <span className="sr-only">Loading your space</span>
-                  <div />
-                  <div />
-                  <div />
-                </div>
-              )}
+              {!data && !error && <OpeningStatus />}
               {data && (
                 <>
                   {tab === 'Today' && (
                     <TodayScreen
+                      applyTracking={applyTracking}
                       key={opening}
+                      choices={
+                        api.owner && !active && !data.demo && data.setup ? (
+                          <SetupChoices
+                            items={data.consents}
+                            review={reviewChoice}
+                            introductions={introductions}
+                          />
+                        ) : undefined
+                      }
+                      phoneSettings={
+                        phone.installed && api.owner ? () => showPhoneSettings(true) : undefined
+                      }
                       inbox={
                         !active && api.owner && !__HERSPACE_DEV__
                           ? () => showInbox(true)
@@ -431,6 +485,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                         openVisit(id);
                       }}
                       vault={() => navigate('Vault')}
+                      prepare={prepare}
                     />
                   )}
                   {tab === 'Friend' && (
@@ -446,6 +501,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                       }}
                       key={data.profile.id}
                       data={data}
+                      sharing={api.owner && !active ? reviewChoice : undefined}
                       refresh={refresh}
                       care={care}
                       alert={alert}
@@ -483,17 +539,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                       reportId={reportId}
                       warn={warn}
                       visitId={visitId}
+                      briefEntry={briefEntry}
                       key={data.profile.id + ':' + opening}
                       data={data}
-                      applyTracking={(next) => {
-                        setData((current) =>
-                          !current ||
-                          current.profile.id !== next.profile.id ||
-                          current.scheduleRevision > next.scheduleRevision
-                            ? current
-                            : next,
-                        );
-                      }}
+                      applyTracking={applyTracking}
                       choose={__HERSPACE_DEV__ ? choose : undefined}
                       refresh={refresh}
                     />
@@ -506,7 +555,12 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                 <CheckIn
                   key={data.profile.id}
                   open={checking}
+                  startPregnancy={
+                    !data.demo && !active ? () => setStartFor(data.profile.id) : undefined
+                  }
                   selectedDay={selectedDay}
+                  prepare={prepare}
+                  access={sourceState}
                   data={data}
                   refresh={refresh}
                   warning={active}
@@ -516,6 +570,15 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                     setChecking(false);
                     selectDay(undefined);
                   }}
+                />
+              )}
+              {data && startFor === data.profile.id && (
+                <TrackingChange
+                  action="start"
+                  data={data}
+                  refresh={refresh}
+                  apply={applyTracking}
+                  close={() => setStartFor(undefined)}
                 />
               )}
             </main>
@@ -597,13 +660,20 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
                     />
                   )}
                   <Icon size={22} strokeWidth={1.75} />
-                  {name}
+                  {tabLabel(name)}
                 </button>
               );
             })}
+            <button type="button" aria-label="Get urgent help" onClick={() => showHelp(true)}>
+              <LifeBuoy size={22} strokeWidth={1.75} />
+              Help
+            </button>
           </nav>
+          {help && (
+            <HelpDialog close={() => showHelp(false)} support={api.owner && data && <Support />} />
+          )}
         </div>
-        {data && (
+        {data && (api.owner || !phone.installed) && (
           <aside className="rail" aria-label="Companion overview">
             <div className="rail-intro">
               <div className="rail-floral">
@@ -613,7 +683,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               <h2>HerSpace</h2>
               <p>Cycle, pregnancy &amp; everyday care</p>
             </div>
-            {__HERSPACE_DEV__ && data.demo && (
+            {__HERSPACE_DEV__ && data.demo && !phone.installed && (
               <section className="rail-section">
                 <h3 className="eyebrow">Preview profiles</h3>
                 {personas.map(({ id, name, detail, icon: Icon }) => (
@@ -654,14 +724,14 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               ) : (
                 <p className="muted">You’re all caught up.</p>
               )}
-              {__HERSPACE_DEV__ && data.demo && (
+              {__HERSPACE_DEV__ && data.demo && !phone.installed && (
                 <button
                   className="text-btn simulate"
                   disabled={!!active || !feed.connected || simulating}
                   onClick={simulate}
                 >
                   <BellRing size={16} />
-                  {feed.connected ? 'Simulate Check-In' : 'Connecting…'}
+                  {feed.connected ? 'Simulate Check-In' : <LoadingText>Connecting</LoadingText>}
                 </button>
               )}
             </section>
@@ -669,7 +739,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
               <button className="inspect-link" onClick={() => showAccount(true)}>
                 <CircleUserRound size={21} />
                 <span>
-                  Account &amp; privacy<small>Paired devices and support</small>
+                  Account &amp; privacy<small>Paired devices and sharing choices</small>
                 </span>
                 <ArrowUpRight size={18} />
               </button>
@@ -690,6 +760,30 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
           </aside>
         )}
       </div>
+      {data && api.owner && phone.installed && (
+        <PhoneControls
+          open={phoneSettings}
+          close={() => showPhoneSettings(false)}
+          data={sourceState ?? data}
+          pausePeriods={!data.cycleEnabled}
+          trackingChanged={withdraw}
+          paused={!!active}
+          refresh={refresh}
+          remote={remote.controls}
+        />
+      )}
+      {data && choice && !active && api.owner && (
+        <Sharing
+          selected={choice}
+          data={data}
+          reload={refresh}
+          update={updateSharing}
+          close={() => {
+            if (choice.introduction) introductions.dismiss([choice.introduction]);
+            reviewChoice(undefined);
+          }}
+        />
+      )}
       {data && account && signOut && closeAccount && (
         <RetrySync.Provider value={sync}>
           <Account
@@ -699,6 +793,7 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
             signOut={signOut}
             closeAccount={closeAccount}
             reload={refresh}
+            updateSharing={updateSharing}
             draft={draft || !!messageDraft.text.trim()}
             inspect={inspect}
             close={() => {
@@ -714,8 +809,10 @@ export function AppShell({ initial, showDevices = false, signOut, closeAccount }
     </div>
   );
   return (
-    <OpenGuidance.Provider value={{ message: active, status: readingStatus }}>
-      {surface}
+    <OpenGuidance.Provider
+      value={{ message: active, revision: alertRevision, status: readingStatus }}
+    >
+      <PendingTracking.Provider value={pendingContext}>{surface}</PendingTracking.Provider>
     </OpenGuidance.Provider>
   );
 }

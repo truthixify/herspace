@@ -1,9 +1,11 @@
+import { noteEntry } from '../qualification/activity.js';
 import { actionableUntil } from '../storage/occurrences.js';
 import { liveVisit, visitPrefix } from '../storage/appointments.js';
 import { outsideQuiet } from '../domain/wall-time.js';
 import { invalidatePatterns } from '../storage/patterns.js';
 import {
   declinedAnswers,
+  deviceScreen,
   checkAnswers,
   observationText,
   observationLabel,
@@ -12,9 +14,16 @@ import {
 import { periodSafety } from '../domain/period.js';
 import { openNotice, requireReading } from '../storage/notices.js';
 import { transaction } from '../storage/db.js';
-import { trackingFor, reconcilePeriodReminders } from '../storage/episodes.js';
+import {
+  trackingFor,
+  advanceTracking,
+  sourceMatches,
+  applyCheckInContext,
+  reconcilePeriodReminders,
+} from '../storage/episodes.js';
 import { updatePreviewTracking, verifyEpisode, originalMovement } from './pregnancies.js';
 import type { ConsentLedger } from '../domain/consent.js';
+import { suspendCare } from '../storage/care.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -45,15 +54,52 @@ export interface Scope {
 }
 const notes = z.string().max(4000).default('');
 const patchSchema = schemas.profile
-  .omit({ id: true, created_at: true, updated_at: true })
-  .extend({ display_name: z.string().trim().min(1).max(64) })
+  .omit({
+    id: true,
+    created_at: true,
+    updated_at: true,
+    cycle_hold: true,
+    cycle_confirmed_at: true,
+  })
+  .extend({
+    display_name: z.string().trim().min(1).max(64),
+    tracking_preference: z.enum(['cycle', 'wellbeing']),
+    resume_estimates: z.uuid(),
+  })
   .partial()
   .strict();
 export function changeProfile(scope: Scope, body: unknown) {
   const { profile, store, now, access, db, consent, events } = scope;
-  const patch = patchSchema.parse(body);
+  const { resume_estimates, ...patch } = patchSchema.parse(body);
+  if (
+    resume_estimates &&
+    (resume_estimates !== profile.cycle_hold || patch.tracking_preference !== 'cycle')
+  )
+    throw new HTTPError(
+      409,
+      'Your preferences changed. Review them before restarting cycle estimates.',
+    );
   const updated = { ...profile, ...patch, updated_at: now.toISOString() };
+  if (resume_estimates) updated.cycle_hold = null;
   const { date } = localTime(now, updated.timezone);
+  const tracking = trackingFor(store, profile, date);
+  const previous = tracking.status;
+  const preferenceChanged =
+    !!resume_estimates ||
+    (patch.tracking_preference !== undefined && patch.tracking_preference !== previous);
+  if (patch.tracking_preference === 'cycle' && updated.cycle_hold)
+    throw new HTTPError(409, 'Confirm that you want to resume cycle estimates.');
+  if (preferenceChanged) updated.cycle_confirmed_at = updated.updated_at;
+  if (patch.tracking_preference && previous !== 'cycle' && previous !== 'wellbeing')
+    throw new HTTPError(
+      409,
+      'Review your current tracking settings before changing this preference.',
+    );
+  if (
+    'last_period_start' in patch &&
+    (!tracking.cycleEnabled || patch.tracking_preference === 'wellbeing')
+  )
+    throw new HTTPError(409, 'Cycle estimates are paused. Past periods are still in History.');
   if (patch.last_period_start && patch.last_period_start > date)
     throw new HTTPError(400, 'Check the period start date.');
   if (patch.lmp_date && patch.due_date === undefined) updated.due_date = null;
@@ -69,7 +115,8 @@ export function changeProfile(scope: Scope, body: unknown) {
   }
   const timelineChanged =
     !change &&
-    (updated.timezone !== profile.timezone ||
+    (preferenceChanged ||
+      updated.timezone !== profile.timezone ||
       updated.last_period_start !== profile.last_period_start ||
       updated.average_cycle_length !== profile.average_cycle_length ||
       updated.average_period_length !== profile.average_period_length);
@@ -77,10 +124,18 @@ export function changeProfile(scope: Scope, body: unknown) {
     if (globalThis.__HERSPACE_DEV__ && change) updatePreviewTracking(scope, updated);
     store.profiles.update(profile.id, updated);
     if (timelineChanged) reconcilePeriodReminders(store, profile.id, now);
+    if (preferenceChanged) {
+      suspendCare(db, profile.id, now);
+      advanceTracking(db, profile.id, updated.updated_at);
+    }
   });
   if (timelineChanged || updated.voice_enabled !== profile.voice_enabled)
-    events.emit({ type: 'history_changed', profileId: profile.id });
-  if (change) events.emit({ type: 'tracking_changed', profileId: profile.id });
+    events.emit({
+      type: 'history_changed',
+      profileId: profile.id,
+      ...(timelineChanged && !preferenceChanged ? { datesChanged: true } : {}),
+    });
+  if (change || preferenceChanged) events.emit({ type: 'tracking_changed', profileId: profile.id });
   if (globalThis.__HERSPACE_DEV__ && updated.mode !== profile.mode)
     void access.audit('mode.switched', now).catch(() => undefined);
   return updated;
@@ -88,11 +143,12 @@ export function changeProfile(scope: Scope, body: unknown) {
 
 const periodSchema = schemas.cycle_periods
   .pick({ start_date: true, flow_intensity: true, end_date: true })
-  .extend({ end_date: z.iso.date().nullable().default(null), notes })
+  .extend({ end_date: z.iso.date().nullable().default(null), notes, ...deviceScreen.shape })
   .strict();
 export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
   const { store, profile, now } = context;
-  const data = periodSchema.parse(body);
+  const request = periodSchema.parse(body);
+  const { currentOrRecentPregnancy, minimumLevel, ...data } = request;
   if (capture?.episodeId) throw new HTTPError(409, 'Period dates belong to cycle history.');
   const today = localTime(
     new Date(capture?.occurredAt ?? now),
@@ -104,18 +160,25 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
   )
     throw new HTTPError(400, 'Check the period dates.');
   const scope = { profile_id: profile.id };
+  const tracking = trackingFor(store, profile, localTime(now, profile.timezone).date);
   const safety = periodSafety(
     data.flow_intensity,
     data.notes,
-    trackingFor(store, profile, localTime(now, profile.timezone).date).currentOrRecentPregnancy,
+    tracking.currentOrRecentPregnancy || !!currentOrRecentPregnancy,
+    minimumLevel,
   );
   const existing = store.periods.list({ ...scope, start_date: data.start_date })[0];
   const { value: period, receipt } = oncePerEvent(
     context,
     'period',
-    data,
+    request,
     capture,
     () => {
+      if (!tracking.cycleEnabled)
+        throw new HTTPError(
+          409,
+          'Period tracking is paused. Record bleeding or spotting in a check-in.',
+        );
       if (existing)
         throw new HTTPError(409, 'This period is already recorded. Review it in your history.');
       const period = store.periods.create({
@@ -137,7 +200,8 @@ export function savePeriod(context: Scope, body: unknown, capture?: Capture) {
     },
     (id) => store.periods.get(id),
   );
-  if (!receipt.replayed) context.events.emit({ type: 'history_changed', profileId: profile.id });
+  if (!receipt.replayed)
+    context.events.emit({ type: 'history_changed', profileId: profile.id, datesChanged: true });
   if (!receipt.replayed && safety.level === 'urgent') alertUrgent(context, profile.id, safety);
   return {
     period,
@@ -152,8 +216,7 @@ const logSchema = schemas.daily_logs
   .partial()
   .extend({
     declined: declinedAnswers.optional(),
-    currentOrRecentPregnancy: z.boolean().optional(),
-    minimumLevel: z.enum(['normal', 'caution', 'urgent']).optional(),
+    ...deviceScreen.shape,
     symptoms: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
     free_text: notes,
   })
@@ -179,10 +242,12 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
     mode: profile.mode,
     text: observationText(data),
     currentOrRecentPregnancy: tracking.currentOrRecentPregnancy || data.currentOrRecentPregnancy,
+    pregnancyContext: data.pregnancy_context,
     minimumLevel: data.minimumLevel,
     symptoms: data.symptoms,
     painLevel: data.pain_level,
   });
+  let contextChanged: ReturnType<typeof applyCheckInContext> = false;
   const { value: log, receipt } = oncePerEvent(
     scope,
     'log',
@@ -203,12 +268,24 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
         sleep_hours: data.sleep_hours ?? null,
         hydration_glasses: data.hydration_glasses ?? null,
         symptoms_json: data.symptoms,
+        pregnancy_context: data.pregnancy_context ?? null,
         declined_json: data.declined ?? [],
         cravings: data.cravings ?? null,
         fetal_kicks: data.fetal_kicks ?? null,
         free_text: data.free_text,
         created_at,
       });
+      contextChanged =
+        !!entry.pregnancy_context &&
+        applyCheckInContext(
+          store,
+          profile,
+          now,
+          tracking,
+          entry,
+          capture?.timeZone ?? profile.timezone,
+          capture?.occurredAt,
+        );
       if (original) {
         const linked = scope.db
           .prepare(
@@ -244,11 +321,27 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
           tracking.remindersEnabled &&
           (entry.pain_level ?? 0) >= 6 &&
           log_date === capturedDay &&
-          Date.parse(created_at) + 7200000 > now.getTime()
+          Date.parse(created_at) + 7200000 > now.getTime() &&
+          sourceMatches(
+            store,
+            profile.id,
+            id,
+            contextChanged
+              ? trackingFor(
+                  store,
+                  store.profiles.get(profile.id)!,
+                  localTime(now, profile.timezone).date,
+                )
+              : tracking,
+            true,
+          )
         )
           schedulePainCheck(store, profile.id, id, created_at);
         if (hasObservation(data)) enqueueMemory(scope, id, created_at);
       }
+      noteEntry(scope.db, id, () =>
+        scope.consent.list().every((item) => item.permission === 'declined' && !item.enabled),
+      );
       return { id, value: entry };
     },
     (id) => store.logs.get(id),
@@ -264,6 +357,8 @@ export async function saveLog(scope: Scope, body: unknown, capture?: Capture) {
   if (!receipt.replayed) {
     if (safety.level === 'urgent') alertUrgent(scope, profile.id, safety);
     events.emit({ type: 'log_saved', id: log.id, profileId: profile.id });
+    if (contextChanged)
+      events.emit({ type: 'tracking_changed', profileId: profile.id, withdraw: contextChanged });
   }
   const source = scope.db
     .prepare(

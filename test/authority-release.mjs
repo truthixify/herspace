@@ -1,10 +1,125 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, sign } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { ownerHarness, issuerKey } from './owner-harness.mjs';
 import { delegationField } from '../src/personal/delegation.ts';
+import { authoritySettings, bound } from '../src/personal/authority.ts';
+import { verifyFreshStore } from '../src/personal/install.ts';
+import { openOwnerStore } from '../src/personal/store.ts';
+import { renewalMessage, renewService } from '../src/personal/renewal.ts';
+import { wakePolicy } from '../src/personal/wake.ts';
+
+test('a second signed term preserves the private store and requires the last authorized schedule', async (t) => {
+  const { env, access, binding } = await ownerHarness(t);
+  const now = Date.now();
+  const original = new Date(now - 120000).toISOString();
+  const previous = new Date(now - 60000).toISOString();
+  const end = new Date(now + 3600000).toISOString();
+  env.HERSPACE_WAKE_ALLOCATION = randomUUID();
+  function term(until, reserve) {
+    const settings = {
+      ...env,
+      HERSPACE_SERVICE_END: until,
+      HERSPACE_WAKE_RESERVE_CENTS: String(reserve),
+    };
+    const keys = authoritySettings(settings);
+    return { settings, keys, wake: wakePolicy(settings, binding, keys) };
+  }
+  t.mock.timers.enable({ apis: ['Date'], now: now - 180000 });
+  const first = term(original, 8);
+  verifyFreshStore(first.settings, binding, true, first.keys, first.wake);
+  function authorize(current, next, extending = false) {
+    const issued = Date.now();
+    const message = renewalMessage(
+      first.keys.fingerprint,
+      current.keys.fingerprint,
+      next.keys.fingerprint,
+      current.wake.assignment,
+      next.wake.assignment,
+      issued,
+      extending,
+    );
+    return {
+      original,
+      previous: current.settings.HERSPACE_SERVICE_END,
+      before: current.wake.reserve,
+      issued,
+      signature: sign(null, message, access.key).toString('base64url'),
+    };
+  }
+  t.mock.timers.setTime(now - 90000);
+  const prior = term(previous, 23);
+  const db = openOwnerStore(env.HERSPACE_DB_PATH, binding);
+  const setup = new Date().toISOString();
+  const revoked = randomUUID();
+  try {
+    renewService(db, prior.keys, prior.wake, authorize(first, prior));
+    db.prepare("INSERT INTO profile_setup VALUES('owner',NULL,?)").run(setup);
+    db.prepare('INSERT INTO invalidated_sessions VALUES(?,?)').run(revoked, now + 3600000);
+  } finally {
+    db.close();
+    t.mock.timers.reset();
+  }
+  const next = term(end, 23);
+  const receipt = authorize(prior, next);
+  function renew(input) {
+    return spawnSync(process.execPath, ['dist/release/owner/owner.js', '--renew-service'], {
+      env: next.settings,
+      encoding: 'utf8',
+      input: JSON.stringify(input),
+      timeout: 5000,
+    });
+  }
+  assert.equal(renew(authorize(first, next)).status, 1);
+  assert.equal(renew({ ...receipt, before: 8 }).status, 1);
+  const applied = renew(receipt);
+  assert.equal(applied.status, 0);
+  assert.deepEqual(JSON.parse(applied.stdout), {
+    renewed: true,
+    reserved: 23,
+    until: Date.parse(end),
+  });
+  assert.equal(renew(receipt).status, 1);
+  const store = openOwnerStore(env.HERSPACE_DB_PATH, binding);
+  try {
+    assert.ok(bound(store, next.keys));
+    assert.equal(bound(store, prior.keys), false);
+    assert.equal(store.prepare('SELECT count(*) n FROM service_renewals').get().n, 2);
+    assert.equal(
+      store.prepare('SELECT assignment FROM wake_policy').get().assignment,
+      next.wake.assignment,
+    );
+    assert.ok(store.prepare('SELECT 1 FROM invalidated_sessions WHERE id=?').get(revoked));
+    assert.deepEqual(Object.values(store.prepare('SELECT * FROM profile_setup').get()), [
+      'owner',
+      null,
+      setup,
+    ]);
+    const extension = term(new Date(now + 7200000).toISOString(), 23);
+    const over = term(new Date(now + 7200000).toISOString(), 24);
+    const shortened = term(new Date(now + 1800000).toISOString(), 23);
+    assert.throws(() =>
+      renewService(store, extension.keys, extension.wake, authorize(next, extension)),
+    );
+    for (const attempt of [over, shortened]) {
+      assert.throws(() =>
+        renewService(store, attempt.keys, attempt.wake, authorize(next, attempt, true)),
+      );
+    }
+    assert.ok(bound(store, next.keys));
+    const advance = authorize(next, extension, true);
+    renewService(store, extension.keys, extension.wake, advance);
+    assert.ok(bound(store, extension.keys));
+    assert.equal(bound(store, next.keys), false);
+    assert.throws(() => renewService(store, extension.keys, extension.wake, advance));
+    assert.ok(store.prepare('SELECT 1 FROM invalidated_sessions WHERE id=?').get(revoked));
+  } finally {
+    store.close();
+  }
+});
 
 test('owner installation pins distinct public authorities, assignment and term before launch', async (t) => {
   const { env, access, run, start, base, binding } = await ownerHarness(t);
@@ -43,7 +158,7 @@ test('owner installation pins distinct public authorities, assignment and term b
     empty: true,
     private: true,
     ready: true,
-    schema: 27,
+    schema: 30,
   });
   const health = await fetch(base + '/api/health');
   assert.deepEqual(await health.json(), { ok: true, mode: 'live' });

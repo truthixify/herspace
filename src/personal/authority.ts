@@ -16,6 +16,7 @@ import { HTTPError, authenticateBody } from '../server/http.js';
 import type { RequestAuthority, PersonalGate } from '../access/sessions.js';
 import type { Binding } from './store.js';
 import { transaction } from '../storage/db.js';
+import { renewedAuthority } from './renewal.js';
 
 const denied = () => new HTTPError(401, 'Verify this device to continue.');
 const pin = z.strictObject({
@@ -44,6 +45,7 @@ export function authoritySettings(env: NodeJS.ProcessEnv) {
     name: value.name,
     until: Date.parse(value.until),
     fingerprint: sha(JSON.stringify(value)),
+    fingerprintAt: (until: string) => sha(JSON.stringify({ ...value, until })),
   };
 }
 export type AuthoritySettings = ReturnType<typeof authoritySettings>;
@@ -66,12 +68,11 @@ export function installAuthority(db: DatabaseSync, c: AuthoritySettings) {
   });
 }
 export function bound(db: DatabaseSync, c: AuthoritySettings) {
-  return (
-    Date.now() < c.until &&
-    !!db
-      .prepare('SELECT 1 FROM service_authority WHERE fingerprint=? AND disabled=0')
-      .get(c.fingerprint)
-  );
+  if (Date.now() >= c.until) return false;
+  const fixed = db
+    .prepare('SELECT fingerprint FROM service_authority WHERE id=1 AND disabled=0')
+    .get()?.fingerprint;
+  return fixed === c.fingerprint || (typeof fixed === 'string' && renewedAuthority(db, c, fixed));
 }
 export class OwnerAuthority implements PersonalGate {
   readonly environment: string;
@@ -90,16 +91,66 @@ export class OwnerAuthority implements PersonalGate {
   get providers() {
     return this.connections.providers;
   }
+  prepareCleanup: NonNullable<PersonalGate['prepareCleanup']> = async (receipt) => {
+    const sealed = () =>
+      this.operational() && !!this.db.prepare('SELECT 1 FROM closed_owner').get();
+    if (
+      !sealed() ||
+      receipt.assignment.roles.length !== 1 ||
+      receipt.assignment.roles[0]?.role !== 'pinecone'
+    )
+      throw denied();
+    await this.connections.cleanup(receipt, sealed);
+  };
   verifyConnector: NonNullable<PersonalGate['verifyConnector']> = async (...args) => {
-    if (!this.operational()) throw denied();
+    const allowed = () =>
+      this.active() ||
+      (this.operational() &&
+        !!this.db.prepare('SELECT 1 FROM closed_owner').get() &&
+        args[0] === 'pinecone' &&
+        /\/(delete|fetch)$/.test(args[3]));
+    if (!allowed()) throw denied();
     const check = await this.connections.check(...args);
     return () => {
-      if (!this.operational()) throw denied();
+      if (!allowed()) throw denied();
       check();
     };
   };
   private operational = () => !this.closing && bound(this.db, this.keys);
-  active = () => this.operational() && !this.db.prepare('SELECT 1 FROM closed_owner').get();
+  active = () =>
+    this.operational() &&
+    !this.db
+      .prepare(
+        'SELECT 1 FROM closed_owner UNION ALL SELECT 1 FROM rights.service_pause WHERE paused=1',
+      )
+      .get();
+  pause(input: unknown) {
+    const requested = z
+      .strictObject({ revision: z.int().positive(), paused: z.boolean() })
+      .parse(input);
+    transaction(this.db, () => {
+      if (!this.operational() || this.db.prepare('SELECT 1 FROM closed_owner').get())
+        throw denied();
+      const prior = this.db
+        .prepare('SELECT revision,paused FROM rights.service_pause WHERE id=1')
+        .get();
+      if (prior?.revision === requested.revision && prior.paused === Number(requested.paused))
+        return;
+      if (
+        requested.revision <= Number(prior?.revision ?? 0) ||
+        (!requested.paused && prior?.paused !== 1)
+      )
+        throw denied();
+      this.db
+        .prepare(
+          'INSERT INTO rights.service_pause VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,paused=excluded.paused',
+        )
+        .run(requested.revision, Number(requested.paused));
+    });
+    if (requested.paused)
+      for (const streams of this.streams.values()) for (const response of streams) response.end();
+    return requested;
+  }
   seal() {
     this.db.prepare('INSERT OR IGNORE INTO closed_owner VALUES(1)').run();
     for (const sessions of this.streams.values()) for (const response of sessions) response.end();

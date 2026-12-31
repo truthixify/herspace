@@ -36,6 +36,8 @@ it('allows an empty start and private check-in with no dates or provider grants'
   const id = randomUUID();
   expect(await configure(client, {}, id)).toMatchObject({
     setup: { goal: null },
+    trackingStatus: 'wellbeing',
+    cycleEnabled: false,
     profile: { timezone: 'Africa/Lagos' },
     cycle: null,
     pregnancy: null,

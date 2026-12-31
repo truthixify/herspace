@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { CloudOff, Plus } from 'lucide-react';
 import { guidance, strongerGuidance, type Guidance } from '../../../src/domain/safety-rules';
-import { Frame } from '../access/Companion';
+import { Frame } from '../access/Frame';
 import { errorMessage, type Safety } from '../api';
 import { Urgent } from '../components/Urgent';
 import { CheckIn } from '../components/CheckIn';
-import { HelpButton, OpenGuidance } from '../components/Sheet';
-import { Drafts, OfflineOnly, type EntryData, useLog, usePending } from './drafts';
+import { OpenGuidance } from '../components/Sheet';
+import { Drafts, pendingScreen, OfflineOnly, type EntryData, useLog, usePending } from './drafts';
 import { movementAllowed, remaining, type WindowRecord } from './offline';
 import { delivery } from './phoneEffects';
 import { nativeDevice, phone } from './runtime';
@@ -33,10 +34,10 @@ function Entries({ queue, access, reconnect }: Props) {
   const [busy, wait] = useState(false);
   const [result, say] = useState('');
   const [issue, report] = useState('');
-  const [action, setAction] = useState<Guidance | undefined>(
-    queue.read().book.alert ? 'general' : undefined,
+  const [action, setAction] = useState<{ key: Guidance; revision: number } | undefined>(
+    queue.read().book.alert ? { key: 'general', revision: 0 } : undefined,
   );
-  const message = action ? guidance[action] : undefined;
+  const message = action ? guidance[action.key] : undefined;
   const active = useRef(false);
   const data: EntryData = {
     profile: {
@@ -48,9 +49,22 @@ function Entries({ queue, access, reconnect }: Props) {
     episodeId: access.episodeId,
     trackingStatus: access.trackingStatus,
     currentOrRecentPregnancy: access.currentOrRecentPregnancy,
+    pregnancyContext: access.pregnancyContext,
   };
   const save = useLog(data);
   const movement = movementAllowed(access);
+  const screen = pendingScreen(snapshot?.book.items ?? []);
+  const pendingPause = screen === 'uncertain';
+  const periods = snapshot?.book.periodAlerts;
+  useEffect(() => {
+    if (!action && !pendingPause) return;
+    void delivery
+      .silenceOffline(
+        action ? undefined : access.periodMarkers,
+        !action && periods?.deviceId === access.deviceId ? periods.ids : [],
+      )
+      .catch(() => report('Earlier reminders may still appear. Reconnect to check your schedule.'));
+  }, [action, pendingPause, access.periodMarkers, access.deviceId, periods]);
   useEffect(() => {
     let live = true;
     let timer: number;
@@ -79,7 +93,12 @@ function Entries({ queue, access, reconnect }: Props) {
   }, [unsaved, checking, busy, reconnect]);
   function warn(safety: Safety) {
     if (safety.level !== 'urgent') return;
-    setAction((old) => strongerGuidance(old ?? 'general', safety.guidance ?? 'general'));
+    flushSync(() =>
+      setAction((old) => ({
+        key: strongerGuidance(old?.key ?? 'general', safety.guidance ?? 'general'),
+        revision: (old?.revision ?? 0) + 1,
+      })),
+    );
     delivery.urgent(true);
     void queue
       .notice(true, queue.read().book.read)
@@ -103,7 +122,7 @@ function Entries({ queue, access, reconnect }: Props) {
   }
   const entries = snapshot?.book.items ?? [];
   return (
-    <OpenGuidance.Provider value={{ message }}>
+    <OpenGuidance.Provider value={{ message, revision: action?.revision }}>
       <Frame>
         {message && <Urgent message={message} announce={!checking} />}
         <p className="eyebrow flex">
@@ -150,24 +169,16 @@ function Entries({ queue, access, reconnect }: Props) {
             ))}
           </details>
         )}
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() => {
-            if (
-              !unsaved ||
-              window.confirm(
-                'Discard the open, unsaved check-in and reconnect? Saved entries will stay on this phone until synced.',
-              )
-            )
-              reconnect();
-          }}
-        >
+        <button className="secondary" disabled={busy} onClick={reconnect}>
           Reconnect and sync
         </button>
-        <HelpButton label />
         <CheckIn
-          data={data}
+          access={data}
+          data={
+            screen && !access.episodeId
+              ? { ...data, currentOrRecentPregnancy: true, pregnancyContext: screen }
+              : data
+          }
           open={checking}
           changed={edit}
           warn={warn}

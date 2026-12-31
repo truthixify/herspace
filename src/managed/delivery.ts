@@ -64,17 +64,19 @@ export async function manageDelivery(
   const now = Date.now();
   if (req.method === 'POST') {
     const { reference, event } = observed.parse(body);
+    const current = read();
+    if (current?.status !== 'enabled') return { current: false };
     const entry = db
       .prepare(
-        `UPDATE delivery_receipts SET observed=coalesce(observed,?),tapped=CASE WHEN ?='opened' THEN coalesce(tapped,?) ELSE tapped END
-       WHERE device=? AND ref=? AND dispatched IS NOT NULL AND status IN ('pending','accepted','unknown')
-       RETURNING expires,marker,revision`,
+        `UPDATE delivery_receipts SET
+         observed=CASE WHEN ?='observed' THEN coalesce(observed,?) ELSE observed END,
+         tapped=CASE WHEN ?='opened' THEN coalesce(tapped,?) ELSE tapped END
+       WHERE device=? AND ref=? AND due>=? AND dispatched IS NOT NULL AND status IN ('pending','accepted','unknown')
+       RETURNING expires,marker,revision,version`,
       )
-      .get(now, event, now, id, reference);
-    if (!entry || Number(entry.expires) <= now) return { current: false };
-
-    const current = read();
-    if (!routes || current?.status !== 'enabled') return { current: false };
+      .get(event, now, event, now, id, reference, Number(current.since));
+    if (!routes || !entry || entry.version !== current.version || Number(entry.expires) <= now)
+      return { current: false };
     const signal = AbortSignal.timeout(12000);
     await verifyDestination(routes, grant.allocation, signal, db);
     grant.check();
@@ -105,6 +107,7 @@ export async function manageDelivery(
     grant.check();
     if (
       read()?.version !== current.version ||
+      Number(entry.expires) <= Date.now() ||
       !page.items.some(
         (item) =>
           item.marker === entry.marker &&

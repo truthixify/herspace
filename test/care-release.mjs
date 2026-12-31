@@ -213,3 +213,70 @@ test('personal process restarts preserve the pause and stop. A lost finish respo
   assert.equal((await state(web)).activeCare, null);
   assert.equal(db.prepare('SELECT count(*) AS count FROM relief_sessions').get().count, 1);
 });
+
+test('a context change on a second device pauses an ineligible activity and blocks stale timer commands', async (t) => {
+  const { web, phone, tablet } = await run(t);
+  const warm = await step(phone, { action: 'start', activity_id: 'heat-wrap' });
+  assert.equal(warm.timer.state, 'running');
+  const log = await tablet.captured('logs', {
+    pregnancy_context: 'recent',
+    free_text: 'Resting this afternoon',
+  });
+  assert.equal(log.status, 200);
+  const now = await state(web);
+  assert.equal(now.cycleEnabled, true);
+  assert.equal(now.episode, null);
+  assert.equal(now.activeCare.timer.state, 'paused');
+  assert.equal(now.activeCare.timer.revision, warm.timer.revision + 1);
+  assert.equal(now.activeCare.eligible, false);
+  assert.ok(now.care.length && now.care.every((a) => a.pregnancySafe));
+  assert.ok(!now.suggestions.some((a) => a.id === 'heat-wrap'));
+  await step(phone, transition('complete', warm, { notes: 'Old activity' }), 409);
+  await step(phone, transition('resume', now.activeCare), 409);
+  await step(phone, transition('cancel', now.activeCare));
+  assert.equal((await state(tablet)).activeCare, null);
+});
+
+test('care requests can only narrow activity eligibility and raise warning levels without writing a screening answer', async (t) => {
+  const { web, phone, tablet, db } = await run(t);
+  const day = (await state(web)).date;
+  assert.equal(
+    (await web.captured('periods', { start_date: day, flow_intensity: 'light' })).status,
+    200,
+  );
+  await step(phone, { action: 'start', activity_id: 'heat-wrap', excludeCyclePhase: true }, 400);
+  assert.equal((await state(tablet)).activeCare, null);
+  const session = await step(phone, { ...start, excludeCyclePhase: true });
+  assert.equal(session.session.phase_or_trimester, 'cycle');
+  const event = randomUUID();
+  const feedback = transition('complete', session, {
+    minimumLevel: 'urgent',
+    occurredAt: new Date().toISOString(),
+  });
+  const finished = await step(phone, feedback, 200, event);
+  assert.equal(finished.safety.level, 'urgent');
+  assert.equal(finished.memoryStatus, 'off');
+  const read = await state(tablet);
+  assert.equal(read.safetyNotice.action, 'emergency');
+  assert.equal(read.episode, null);
+  assert.equal(read.cycleEnabled, true);
+  assert.equal(read.todayLog, null);
+  assert.equal(read.currentOrRecentPregnancy, false);
+  assert.equal((await step(phone, feedback, 200, event)).receipt.replayed, true);
+  await step(phone, { ...feedback, minimumLevel: 'normal' }, 409, event);
+  assert.equal((await web.send('safety/read', { body: { id: read.safetyNotice.id } })).status, 200);
+  const second = await step(web, start);
+  assert.equal(second.session.phase_or_trimester, 'menstrual');
+  const warning = await step(
+    web,
+    transition('complete', second, {
+      minimumLevel: 'normal',
+      notes: 'I have chest pain',
+      currentOrRecentPregnancy: false,
+    }),
+  );
+  assert.equal(warning.safety.level, 'urgent');
+  assert.equal((await state(phone)).safetyNotice.action, 'emergency');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM provider_jobs').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM relief_sessions').get().n, 2);
+});

@@ -45,7 +45,12 @@ export function verifyFreshStore(
     db.close();
   }
 }
-export async function checkRuntime(config: Config, binding: Binding, schema: number) {
+export async function checkRuntime(
+  config: Config,
+  binding: Binding,
+  schema: number,
+  update: string | undefined,
+) {
   const response = await fetch('http://127.0.0.1:' + config.PORT + '/internal/ready', {
     redirect: 'error',
     signal: AbortSignal.timeout(5000),
@@ -56,6 +61,7 @@ export async function checkRuntime(config: Config, binding: Binding, schema: num
     environment: z.literal(binding.environment),
     private: z.literal(true),
     schema: z.literal(schema),
+    update: update ? z.literal(update) : z.never().optional(),
     ready: z.literal(true),
   });
   return expected.parse(await response.json()).ready;

@@ -19,16 +19,17 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
     private val options = host.getSharedPreferences("privacy", Context.MODE_PRIVATE)
     private val keyguard = host.getSystemService(KeyguardManager::class.java)
     private val delay: Int get() = options.getInt("delay", -1)
-    private var locked = delay >= 0
-    private var active = false
+    @Volatile private var locked = delay >= 0
+    @Volatile private var active = false
     private var verified = false
-    private var checkSession = false
+    @Volatile private var checkSession = false
     private var generation = 0
     private var backgroundAt: Long? = null
     private var challenge: PluginCall? = null
     private var cancellation: CancellationSignal? = null
-    private var shield: TextView? = null
+    @Volatile private var shield: TextView? = null
     val readable: Boolean get() = active && !locked
+    val confirmed: Boolean get() = !checkSession && shield == null
 
     fun cover() {
         active = false
@@ -38,14 +39,12 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
             checkSession = true
         }
         generation++
-        if (shield == null) {
+        // The opaque opening screen already covers the WebView until reveal succeeds.
+        if (shield == null && !host.showingOpening) {
             val content = host.findViewById<ViewGroup>(android.R.id.content)
             host.bridge.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             val overlay = TextView(host).apply {
-                setBackgroundColor(host.canvas)
-                setTextColor(if (Color.luminance(host.canvas) > 0.5f) Color.BLACK else Color.WHITE)
                 text = "HerSpace"
-                textSize = 28f
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
@@ -53,7 +52,16 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
             content.addView(overlay, -1, -1)
             shield = overlay
         }
+        refreshCover()
         changed()
+    }
+
+    fun refreshCover() {
+        val overlay = shield ?: return
+        val canvas = host.getColor(R.color.canvas)
+        overlay.setBackgroundColor(canvas)
+        overlay.setTextColor(if (Color.luminance(canvas) > 0.5f) Color.BLACK else Color.WHITE)
+        overlay.textSize = 28f
     }
 
     fun suspendApp() {
@@ -63,6 +71,7 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
     }
 
     fun resume() {
+        refreshCover()
         val start = backgroundAt
         if (start != null && delay >= 0 && SystemClock.elapsedRealtime() - start >= delay * 1000L) {
             locked = true
@@ -75,11 +84,13 @@ class PrivacyGuard(private val host: MainActivity, private val changed: () -> Un
 
     fun reveal(call: PluginCall) {
         val privateView = call.getBoolean("privateView") == true
-        val allowed = call.getInt("generation") == generation && active && (!privateView || !locked)
+        val web = host.bridge?.webView
+        val allowed = web != null && call.getInt("generation") == generation && active && (!privateView || !locked)
         if (allowed) {
             if (privateView) checkSession = false
             shield?.let { (it.parent as? ViewGroup)?.removeView(it) }
-            host.bridge.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            host.finishOpening()
+            web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             shield = null
         }
         call.resolve(JSObject().put("shown", allowed))

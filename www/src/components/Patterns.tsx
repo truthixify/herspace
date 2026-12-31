@@ -1,3 +1,4 @@
+import { LoadingText } from './LoadingText';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Pin, PinOff } from 'lucide-react';
 import { z } from 'zod';
@@ -290,7 +291,11 @@ export function Patterns({ pinned, data, range, filter, open, list, add, refresh
                 : 'Review dismissed (' + view.dismissed.length + ')'}
             </button>
           )}
-          {!view && !error && <p role="status">Checking your entries…</p>}
+          {!view && !error && (
+            <p role="status">
+              <LoadingText>Checking your entries</LoadingText>
+            </p>
+          )}
           {items && !items.length && (
             <>
               <p>

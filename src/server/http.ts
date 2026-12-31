@@ -214,7 +214,7 @@ export async function serveWeb(
   path: string,
   response: ServerResponse,
   head: boolean,
-  releases = resolve('artifacts/latest'),
+  releases?: string,
 ) {
   if (path.startsWith('/download/') && path !== '/download/')
     return serveDownload(releases, path, response, head);

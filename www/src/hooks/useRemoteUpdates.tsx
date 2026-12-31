@@ -1,3 +1,4 @@
+import { LoadingText } from '../components/LoadingText';
 import { useEffect, useCallback, useRef, useState } from 'react';
 import { z } from 'zod';
 import { takeReminder } from '../native/lifecycle';
@@ -109,6 +110,8 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
   useEffect(() => {
     if (!device) return;
     mounted.current = true;
+    let active = true;
+    let latestOpening = 0;
     let queued: RemoteEvent | undefined;
     const receive = async (update: RemoteEvent) => {
       if (phone.suspended || document.hidden) {
@@ -119,6 +122,7 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
         void check();
         return;
       }
+      const opening = update.event === 'opened' ? ++latestOpening : undefined;
       try {
         const result =
           update.reference && /^[0-9a-f-]{36}$/.test(update.reference)
@@ -128,9 +132,9 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
                 'POST',
               )
             : undefined;
-        if (!mounted.current) return;
+        if (!active || (opening !== undefined && opening !== latestOpening)) return;
         await refresh();
-        if (mounted.current && update.event === 'opened') {
+        if (active && opening === latestOpening) {
           if (result?.current && result.marker && result.revision) {
             opened('');
             focus({ marker: result.marker, revision: result.revision });
@@ -140,12 +144,16 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
           }
         }
       } catch {
-        if (mounted.current && update.event === 'opened') opened('Reconnect to check this update.');
+        if (active && opening === latestOpening) {
+          focus(undefined);
+          opened('Reconnect to check this update.');
+        }
       }
     };
     const local = () => {
       const marker = takeReminder();
-      if (marker && mounted.current) {
+      if (marker && active) {
+        latestOpening++;
         opened('');
         focus({ marker });
         void refresh();
@@ -161,15 +169,16 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
         void receive(update);
       }
     };
-    const unsubscribe = receiveUpdates((update) => void receive(update));
+    const unsubscribe = receiveUpdates(receive);
     resume();
     window.addEventListener('herspace-reminder', local);
     window.addEventListener('online', resume);
     window.addEventListener('herspace-resume', resume);
     document.addEventListener('visibilitychange', resume);
     return () => {
+      active = false;
       mounted.current = false;
-      unsubscribe?.();
+      unsubscribe();
       window.removeEventListener('herspace-reminder', local);
       window.removeEventListener('online', resume);
       window.removeEventListener('herspace-resume', resume);
@@ -193,13 +202,15 @@ export function useRemoteUpdates(refresh: () => Promise<void>, paused: boolean) 
       </p>
       <p className="access-note" role="status">
         {message ||
-          (enabled
-            ? 'Registered on this device.'
-            : !state
-              ? 'Checking delivery…'
-              : available
-                ? 'Remote updates are off.'
-                : 'Remote updates aren’t available here. Check Today when you reconnect.')}
+          (enabled ? (
+            'Registered on this device.'
+          ) : !state ? (
+            <LoadingText>Checking delivery</LoadingText>
+          ) : available ? (
+            'Remote updates are off.'
+          ) : (
+            'Remote updates aren’t available here. Check Today when you reconnect.'
+          ))}
       </p>
       {(enabled || available) && (
         <button

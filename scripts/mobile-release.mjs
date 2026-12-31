@@ -1,3 +1,4 @@
+import { companionFiles, webRevision } from '../src/server/web-revision.ts';
 import { createHash, X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
@@ -93,18 +94,50 @@ export function source() {
   );
   const revision = command('git', ['rev-parse', 'HEAD']).toString().trim();
   requireCheck(/^[a-f0-9]{40}$/.test(revision), 'A source revision is required.');
-  return { appId, version, build, revision };
+  return { appId, version, build, revision, webSha256: webRevision(join(root, 'www/dist')) };
 }
-const walk = (dir, part = '') =>
+export const walk = (dir, part = '') =>
   readdirSync(join(dir, part), { withFileTypes: true }).flatMap((entry) => {
     const name = join(part, entry.name);
     requireCheck(!entry.isSymbolicLink(), 'App assets must be regular files.');
     return entry.isDirectory() ? walk(dir, name) : [name];
   });
-export function bundle(read) {
+export function approvedService(config) {
+  const { origin, linkOrigin } = config.plugins?.HerSpaceDevice ?? {};
+  const address = (value) =>
+    typeof value === 'string' &&
+    /^https:\/\/[a-z\d.-]+\.[a-z]{2,}$/.test(value) &&
+    new URL(value).origin === value;
+  requireCheck(
+    (rehearsal && !origin && !linkOrigin) ||
+      (address(origin) &&
+        address(linkOrigin) &&
+        origin !== linkOrigin &&
+        origin === env.HERSPACE_MOBILE_ORIGIN &&
+        linkOrigin === env.HERSPACE_LINK_ORIGIN),
+    'Sync the approved service and distinct verified return domain before packaging.',
+  );
+  return { origin, linkOrigin };
+}
+export function bundle(read, names) {
   const dist = join(root, 'www/dist');
   const hash = createHash('sha256');
-  for (const name of walk(dist).sort()) {
+  const files = companionFiles(dist);
+  const publicFiles = names
+    .filter((n) => n.startsWith('public/') && !n.endsWith('/'))
+    .map((n) => n.slice('public/'.length));
+  const allowed = new Set(files);
+  requireCheck(
+    new Set(publicFiles).size === publicFiles.length &&
+      publicFiles.every(
+        (n) =>
+          allowed.has(n) ||
+          (['cordova.js', 'cordova_plugins.js'].includes(n) && read('public/' + n).length === 0),
+      ) &&
+      files.every((n) => publicFiles.includes(n)),
+    'Unexpected, missing or duplicate companion assets.',
+  );
+  for (const name of files) {
     const bytes = read('public/' + name);
     requireCheck(
       bytes.equals(readFileSync(join(dist, name))),
@@ -120,6 +153,7 @@ export function bundle(read) {
       config.loggingBehavior === 'none',
     'Unexpected native configuration.',
   );
+  approvedService(config);
   delete config.packageClassList;
   const expected = json(join(root, 'android/app/src/main/assets/capacitor.config.json'));
   const ios = json(join(root, 'ios/App/App/capacitor.config.json'));
@@ -190,6 +224,68 @@ function checkPin(signer) {
     'Set HERSPACE_ANDROID_SIGNER_SHA256 to the trusted certificate fingerprint. Do not rotate it during an upgrade.',
   );
 }
+export function checkUpload(summary, release, linkOrigin) {
+  const hosts = linkOrigin ? [new URL(linkOrigin).host] : [];
+  requireCheck(
+    summary.packageName === release.appId &&
+      summary.versionName === release.version &&
+      summary.versionCode === String(release.build) &&
+      summary.minimum === '26' &&
+      summary.target === '37' &&
+      ['', 'false'].includes(summary.debuggable) &&
+      summary.launcher === true &&
+      summary.delivery === true &&
+      summary.privateDefaults === true &&
+      Array.isArray(summary.links) &&
+      summary.links.length === hosts.length &&
+      hosts.every((h) => summary.links.includes(h)),
+    'The signed Android bundle does not match the release identity, launcher, verified link and SDKs.',
+  );
+}
+function verifyUpload(aab, release, linkOrigin) {
+  const summary = command(
+    './gradlew',
+    [
+      '--console=plain',
+      '--offline',
+      '-q',
+      ':app:verifyHerSpaceBundle',
+      '-PherSpaceBundle=' + realpathSync(aab),
+    ],
+    { cwd: join(root, 'android') },
+  )
+    .toString()
+    .match(/^HerSpace bundle (.+)$/m);
+  requireCheck(summary, 'The Android bundle manifest was not confirmed.');
+  checkUpload(JSON.parse(summary[1]), release, linkOrigin);
+}
+export function verifyMessagingResources(resources, config) {
+  const clients = config.client?.filter(
+    (client) => client.client_info?.android_client_info?.package_name === appId,
+  );
+  requireCheck(
+    clients?.length === 1 && !config.private_key && config.type !== 'service_account',
+    'Select the approved Android client.',
+  );
+  const expected = {
+    google_app_id: clients[0].client_info?.mobilesdk_app_id,
+    gcm_defaultSenderId: config.project_info?.project_number,
+    project_id: config.project_info?.project_id,
+    google_api_key: clients[0].api_key?.[0]?.current_key,
+  };
+  const values = [
+    ...resources.matchAll(
+      /^ +resource 0x[0-9a-f]+ string\/(\w+)(?: [^\n]*)?\n +\(\) "([^"\n]+)"/gm,
+    ),
+  ];
+  for (const [id, value] of Object.entries(expected)) {
+    const matches = values.filter((entry) => entry[1] === id);
+    requireCheck(
+      typeof value === 'string' && matches.length === 1 && matches[0][2] === value,
+      'Signed APK does not match the approved Android client registration.',
+    );
+  }
+}
 export function verifyAndroid(apk, aab, release) {
   const signed = command(join(tools, 'apksigner'), [
     'verify',
@@ -244,16 +340,47 @@ export function verifyAndroid(apk, aab, release) {
     digest(new X509Certificate(certificates).raw) === signerSha256,
     'The Play bundle signer differs from the APK signer.',
   );
-  const embedded = (file, prefix) =>
-    bundle((name) => command('unzip', ['-p', file, prefix + name]));
+  const embedded = (file, prefix) => {
+    const names = command('unzip', ['-Z1', file])
+      .toString()
+      .split('\n')
+      .filter((n) => n.startsWith(prefix))
+      .map((n) => n.slice(prefix.length));
+    requireCheck(
+      names.filter((n) => n === 'capacitor.config.json').length === 1,
+      'Expected one native configuration.',
+    );
+    return bundle((name) => command('unzip', ['-p', file, prefix + name]), names);
+  };
   const bundleSha256 = embedded(apk, 'assets/');
+  const { linkOrigin } = approvedService(
+    json(join(root, 'android/app/src/main/assets/capacitor.config.json')),
+  );
+  verifyUpload(aab, release, linkOrigin);
+  if (!rehearsal) {
+    const manifest = command(join(sdk, 'cmdline-tools/latest/bin/apkanalyzer'), [
+      'manifest',
+      'print',
+      apk,
+    ]).toString();
+    requireCheck(
+      manifest.includes('android:autoVerify="true"') &&
+        manifest.includes('android:host="' + new URL(linkOrigin).host + '"') &&
+        manifest.includes('android:path="/identity/return"') &&
+        manifest.includes('android:allowBackup="false"') &&
+        !manifest.includes('android:usesCleartextTraffic="true"'),
+      'Missing verified app link or private storage settings in the signed APK.',
+    );
+    const resources = command(join(tools, 'aapt2'), ['dump', 'resources', apk]).toString();
+    verifyMessagingResources(resources, json(secret('HERSPACE_FIREBASE_ANDROID_FILE')));
+  }
   requireCheck(
     embedded(aab, 'base/assets/') === bundleSha256,
     'The APK and bundle contain different companions.',
   );
   return {
     android: { ...describe(apk), minSdk: 26, signerSha256, signatureVerified: true },
-    play: { ...describe(aab), signerSha256 },
+    play: { ...describe(aab), signerSha256, signatureVerified: true },
     bundleSha256,
   };
 }
@@ -261,6 +388,7 @@ export function buildAndroid() {
   const release = source();
   const { store, alias, pass, key } = signing();
   requireCleanRelease();
+  if (!rehearsal) secret('HERSPACE_FIREBASE_ANDROID_FILE');
   requireCheck(
     existsSync(join(tools, 'apksigner')),
     'Install Android build tools 37.0.0 and set ANDROID_HOME.',
@@ -331,6 +459,23 @@ export function installedAndroid(apk) {
     'Set ANDROID_SERIAL to the test device with this release installed.',
   );
   const adb = (...args) => command(join(sdk, 'platform-tools', 'adb'), ['-s', serial, ...args]);
+  if (!rehearsal) {
+    const property = (name) => adb('shell', 'getprop', name).toString().trim();
+    requireCheck(
+      !serial.startsWith('emulator-') &&
+        property('ro.boot.qemu') !== '1' &&
+        property('ro.kernel.qemu') !== '1' &&
+        property('ro.product.model') &&
+        !/emulator|sdk_gphone|goldfish|ranchu/i.test(
+          property('ro.product.device') +
+            ' ' +
+            property('ro.hardware') +
+            ' ' +
+            property('ro.product.model'),
+        ),
+      'Record a signed installation on physical hardware for public distribution.',
+    );
+  }
   const path = adb('shell', 'pm', 'path', appId)
     .toString()
     .trim()

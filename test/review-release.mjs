@@ -3,6 +3,36 @@ import { test } from 'node:test';
 import { extractText } from 'unpdf';
 import { choices, reviewAccount } from './review-harness.mjs';
 
+test('an accidentally joined measurement cannot change the approved review or leave the space', async (t) => {
+  const { save, read, outgoing, db } = await reviewAccount(t);
+  const original = await read();
+  for (const value of ['21.619.2', '12,3,5', '21.6 19.2', '<1..2', '1,245.2']) {
+    const decisions = structuredClone(choices);
+    decisions[0].result.value = value;
+    const response = await save(1, { decisions });
+    assert.equal(response.status, 422);
+    assert.match(response.body.error, /one number/);
+  }
+  assert.deepEqual(await read(), original);
+  assert.equal(db.prepare('SELECT count(*) n FROM report_reviews').get().n, 0);
+  assert.deepEqual(outgoing(), []);
+  let revision = 1;
+  for (const value of [
+    '<0.05',
+    '0.30–0.50',
+    'Not detected',
+    '1:160',
+    '1+',
+    '0.01234567890123456789',
+  ]) {
+    const decisions = structuredClone(choices);
+    decisions[0].result.value = value;
+    assert.equal((await save(revision++, { decisions })).status, 200);
+    assert.equal((await read()).decisions[0].result.value, value);
+  }
+  assert.deepEqual(outgoing(), []);
+});
+
 test('an amended, an excluded and a confirmed field have distinct provenance and only included fields reach the saved pair', async (t) => {
   const { a, record, bytes, read, save, outgoing, db } = await reviewAccount(t);
   const before = await read();

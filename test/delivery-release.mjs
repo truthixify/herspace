@@ -125,9 +125,26 @@ test('web creates a new future event with no phone connection. Only unregistered
   assert.equal(success(await pixel.observed(ref)).current, false);
   const observed = success(await ios.observed(ref));
   assert.equal(observed.marker, item.marker);
-  assert.ok(receipt(ios, item.marker).observed >= due);
-  assert.equal(receipt(ios, item.marker).tapped, null);
-  await ios.enable(apple(), 2);
+  const firstReceipt = receipt(ios, item.marker);
+  assert.ok(firstReceipt.observed >= due);
+  assert.equal(firstReceipt.tapped, null);
+  assert.equal(success(await ios.observed(ref)).marker, item.marker);
+  assert.equal(receipt(ios, item.marker).observed, firstReceipt.observed);
+  success(await ios.enable(apple(), 2));
+  assert.deepEqual(
+    success(await ios.observed(ref, 'opened')),
+    { current: false },
+    'An old registration can no longer resolve a current reminder',
+  );
+  const stale = receipt(ios, item.marker);
+  assert.equal(stale.observed, firstReceipt.observed);
+  assert.ok(stale.tapped >= stale.observed);
+  const webRef = receipt(browser, item.marker).ref;
+  success(await browser.disable());
+  assert.deepEqual(success(await browser.observed(webRef, 'opened')), { current: false });
+  assert.equal(receipt(browser, item.marker).tapped, null);
+  success(await browser.enable(webRegistration(), 2));
+  assert.deepEqual(success(await browser.observed(webRef)), { current: false });
   await drain();
   assert.equal(actions.requests.length, 3);
   assert.ok((await state()).reminders.some((r) => r.id === item.id));

@@ -1,4 +1,4 @@
-import { urgentHelp } from '../../../src/domain/safety-rules';
+import { urgentHelp, urgentHelpDetails } from '../../../src/domain/safety-rules';
 import { Urgent } from './Urgent';
 import {
   createContext,
@@ -9,35 +9,54 @@ import {
   useRef,
   type ReactNode,
 } from 'react';
-import { motion } from 'framer-motion';
-import { X, LifeBuoy } from 'lucide-react';
+import { domAnimation, LazyMotion, m } from 'framer-motion';
+import { ArrowLeft, X } from 'lucide-react';
 import { useCalmMotion } from '../motion';
 
-export const OpenGuidance = createContext<{ message?: string; status?: string }>({});
+export const OpenGuidance = createContext<{
+  message?: string;
+  status?: string;
+  revision?: string | number;
+}>({});
 
 export function Sheet({
   title,
   children,
   onClose,
   technical = false,
-  help = true,
+  wide = false,
+  back,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   technical?: boolean;
-  help?: boolean;
+  wide?: boolean;
+  back?: { label: string; action: () => void };
 }) {
-  const { message, status } = useContext(OpenGuidance);
+  const { message, status, revision } = useContext(OpenGuidance);
   const warning = useRef<HTMLDivElement>(null);
   const label = useId();
   const side = technical && window.matchMedia('(min-width:600px)').matches;
   const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLElement>(null);
   const { reduced, spring } = useCalmMotion();
   useLayoutEffect(() => {
     const node = ref.current!;
     node.showModal();
-    return () => node.close();
+    const header = heading.current!;
+    const section = header.parentElement!;
+    const measure = () => {
+      const inset = getComputedStyle(header).position === 'sticky' ? header.offsetHeight : 0;
+      section.style.scrollPaddingTop = inset + 'px';
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(header);
+    return () => {
+      observer?.disconnect();
+      node.close();
+    };
   }, []);
   useLayoutEffect(() => {
     const node = warning.current;
@@ -46,88 +65,84 @@ export function Sheet({
       node.scrollTop = 0;
       node.closest('.sheet-body')?.scrollTo({ top: 0 });
     }
-  }, [message]);
+  }, [message, revision]);
   return (
     <dialog
       ref={ref}
-      className={technical ? 'sheet technical' : 'sheet'}
+      className={technical ? 'sheet technical' : wide ? 'sheet sheet-wide' : 'sheet'}
       aria-labelledby={label}
       onCancel={(event) => {
+        // Cancelling a file picker also sends a cancel event through its parent dialog.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        if (back) back.action();
+        else onClose();
       }}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
     >
-      <motion.section
-        initial={reduced ? false : { x: side ? 48 : 0, y: side ? 0 : 20, opacity: 0 }}
-        animate={{ x: 0, y: 0, opacity: 1 }}
-        transition={spring}
-        className="sheet-body"
-      >
-        <header className="section-head">
-          <h2 id={label}>{title}</h2>
-          <div className="flex shrink-0">
-            {help && <HelpButton />}
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-              <X size={21} />
-            </button>
-          </div>
-        </header>
-        {help && message && (
-          <div
-            ref={warning}
-            tabIndex={0}
-            role="region"
-            aria-label="Urgent guidance"
-            className="check-warning"
-          >
-            <Urgent message={message} />
-            {status && <p role="status">{status}</p>}
-          </div>
-        )}
-        {children}
-      </motion.section>
+      <LazyMotion features={domAnimation}>
+        <m.section
+          initial={reduced ? false : { x: side ? 48 : 0, y: side ? 0 : 20, opacity: 0 }}
+          animate={{ x: 0, y: 0, opacity: 1 }}
+          transition={spring}
+          className="sheet-body"
+        >
+          <header className="section-head" ref={heading}>
+            {back && (
+              <button
+                type="button"
+                className="icon-btn sheet-back"
+                onClick={back.action}
+                aria-label={back.label}
+              >
+                <ArrowLeft size={20} />
+              </button>
+            )}
+            <h2 id={label}>{title}</h2>
+            <div className="flex shrink-0">
+              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+                <X size={21} />
+              </button>
+            </div>
+          </header>
+          {message && (
+            <div
+              ref={warning}
+              tabIndex={0}
+              role="region"
+              aria-label="Urgent guidance"
+              className="check-warning"
+            >
+              <Urgent message={message} />
+              {status && <p role="status">{status}</p>}
+            </div>
+          )}
+          {children}
+        </m.section>
+      </LazyMotion>
     </dialog>
   );
 }
 
-export function HelpButton({ label = false }: { label?: boolean }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className={label ? 'text-btn' : 'icon-btn'}
-        aria-label="Get urgent help"
-        title="Get urgent help"
-        onClick={() => setOpen(true)}
-      >
-        <LifeBuoy size={20} />
-        {label && 'Get urgent help'}
-      </button>
-      {open && <HelpDialog close={() => setOpen(false)} />}
-    </>
-  );
-}
-
-function HelpDialog({ close }: { close: () => void }) {
+export function HelpDialog({ close, support }: { close: () => void; support?: ReactNode }) {
   const { message } = useContext(OpenGuidance);
+  const [expanded, expand] = useState(false);
   return (
-    <Sheet title="Get urgent help" onClose={close} help={false}>
+    <Sheet title="Get urgent help" onClose={close}>
       <div className="form-stack">
-        <Urgent message={message ?? urgentHelp} />
-        <p>
-          If your baby’s movements have changed, you’re bleeding during pregnancy or you’re leaking
-          fluid, call your maternity team now. Don’t wait for a check-in or a reply.
-        </p>
-        <p>
-          If you might hurt yourself or someone else, call local emergency services now. Stay with
-          someone you trust if you can.
-        </p>
-        <p>HerSpace can’t monitor emergencies or call for you.</p>
+        {!message && <Urgent message={urgentHelp} />}
+        {urgentHelpDetails.map((text) => (
+          <p key={text}>{text}</p>
+        ))}
+        {support && (
+          <details className="app-support" onToggle={(event) => expand(event.currentTarget.open)}>
+            <summary>App support</summary>
+            {expanded && support}
+          </details>
+        )}
       </div>
     </Sheet>
   );

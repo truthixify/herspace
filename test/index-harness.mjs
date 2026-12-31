@@ -31,7 +31,10 @@ export async function attachIndex(
   const file = join(directory, 'isolated-index');
   const path = a.service.env.HERSPACE_DB_PATH;
   const db = new DatabaseSync(path);
-  t.after(() => db.close());
+  db.prepare('ATTACH DATABASE ? AS rights').run(path + '.rights');
+  t.after(() => {
+    if (db.isOpen) db.close();
+  });
   const calls = (op) => p.requests().filter((r) => r.path.endsWith('/' + op));
   const origin = '/v1/gateway/pinecone/' + role.connection + '/indexes/' + role.index;
   const route =

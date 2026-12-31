@@ -109,3 +109,17 @@ export function registration(
     )
     .get(profile, device, occurrence, dueAt, marker);
 }
+
+export function dueRegistrations(db: DatabaseSync, profile: string, device: string, now: Date) {
+  return db
+    .prepare(
+      `SELECT o.occurrence, o.marker, o.due_at FROM schedule_occurrences o
+     JOIN device_occurrences d ON d.profile_id=o.profile_id AND d.marker=o.marker
+     JOIN device_schedules s ON s.profile_id=d.profile_id AND s.device_id=d.device_id
+     WHERE o.profile_id=? AND d.device_id=? AND s.permission='granted'
+       AND o.ending='due' AND o.due_at>? AND o.due_at<=? AND d.registered_at<=o.due_at
+       AND NOT EXISTS(SELECT 1 FROM inbox_items i WHERE i.profile_id=o.profile_id AND i.marker=o.marker AND i.retired IS NOT NULL)
+       AND (d.ended_at IS NULL OR d.ended_at>=o.due_at)`,
+    )
+    .all(profile, device, new Date(now.getTime() - 86400000).toISOString(), now.toISOString());
+}

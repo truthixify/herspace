@@ -9,9 +9,16 @@ export async function daily(
   setup = { goal: 'cycle' },
   viewport = { width: 375, height: 812 },
   prepare,
-  { isolatedAudio = false } = {},
+  { isolatedAudio = false, engine = 'chrome', touch = false } = {},
 ) {
-  const s = await browserService(t, await privateServices(t), false, isolatedAudio);
+  const s = await browserService(
+    t,
+    await privateServices(t),
+    false,
+    isolatedAudio,
+    undefined,
+    engine,
+  );
   const a = await s.account();
   const result = await a.web.captured(
     'profile/setup',
@@ -28,6 +35,8 @@ export async function daily(
     const context = await s.browser.newContext({
       ignoreHTTPSErrors: true,
       viewport,
+      hasTouch: touch,
+      isMobile: touch && engine !== 'firefox',
       reducedMotion: 'reduce',
       timezoneId: 'UTC',
       colorScheme: 'light',

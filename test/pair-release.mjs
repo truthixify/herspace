@@ -1,33 +1,9 @@
 import { test } from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { destination } from './pair-harness.mjs';
+import { assertVerifiedPair, destination } from './pair-harness.mjs';
 import { planner } from './appointments-harness.mjs';
 import { reviewAccount } from './review-harness.mjs';
-function matches(v, approved) {
-  const stored = v.disk.read();
-  assert.equal(stored.length, 2);
-  const receipts = v.db.prepare('SELECT * FROM box_brief_parts ORDER BY part DESC').all();
-  assert.equal(receipts.length, 2);
-  const bytes = [Buffer.from(approved.pdfBase64, 'base64'), Buffer.from(approved.markdown)];
-  for (const [index, row] of receipts.entries()) {
-    const item = stored.find((i) => i.file.id === row.file_id);
-    assert.equal(item.file.file_version.id, row.version);
-    assert.equal(item.file.parent.id, '23');
-    assert.equal(item.file.owned_by.id, v.route.account);
-    assert.equal(item.mime, index === 0 ? 'application/pdf' : 'text/markdown');
-    assert.equal(row.bytes, bytes[index].length);
-    assert.ok(row.verified_at);
-    assert.equal(row.sha256, createHash('sha256').update(bytes[index]).digest('hex'));
-    assert.ok(Buffer.from(item.body, 'base64').equals(bytes[index]));
-    const fetched = v.p
-      .requests()
-      .filter((r) => r.path === v.api + 'files/' + row.file_id + '/content');
-    assert.ok(fetched.length > 0);
-    assert.ok(fetched.every((r) => r.query === '?version=' + row.version));
-  }
-  assert.equal(v.p.requests().filter((r) => r.method === 'DELETE').length, 0);
-}
 test('approval covers both bytes, current folder, and owner. Repeat checks both versions and removal blocks both IDs', async (t) => {
   const v = await destination(t);
   const { a, keep, lookup, deliver, writes, disk, db, remove, sync, list, apply, choose } = v;
@@ -42,12 +18,12 @@ test('approval covers both bytes, current folder, and owner. Repeat checks both 
   const delivered = await deliver(saved);
   assert.equal(delivered.status, 200, delivered.body.error);
   assert.equal(delivered.body.destination, 'box');
-  matches(v, saved);
+  assertVerifiedPair(v, saved);
   assert.equal(writes().length, 2);
   assert.ok(writes().every((w) => w.bytes < w.packageBytes && w.packageBytes <= 52428800));
   const replay = await deliver(saved, undefined, a.client('ios'));
   assert.equal(replay.status, 200, replay.body.error);
-  matches(v, saved);
+  assertVerifiedPair(v, saved);
   assert.equal(writes().length, 2);
   const read = await lookup(id);
   assert.equal(read.delivery.proofs.length, 2);
@@ -104,7 +80,7 @@ test('after one verified upload the second can be retried across a restart witho
     ['pdf', 'md', 'md'],
   );
   assert.deepEqual(v.disk.read()[0], pdf);
-  matches(v, saved);
+  assertVerifiedPair(v, saved);
 });
 for (const lose of ['pdf', 'markdown']) {
   test('lost ' + lose + ' response after commit reconciles by bytes before resuming', async (t) => {
@@ -121,9 +97,107 @@ for (const lose of ['pdf', 'markdown']) {
     assert.equal(resume.status, 200, resume.body.error);
     assert.equal(v.writes().length, 2);
     assert.deepEqual(v.disk.read().slice(0, before.length), before);
-    matches(v, saved);
+    assertVerifiedPair(v, saved);
   });
 }
+test('checking a saved pair reads both approved versions and cannot upload even after removal', async (t) => {
+  const v = await destination(t);
+  const saved = await v.keep();
+  const id = saved.record.id;
+  const proof = saved.delivery.offer.approval;
+  const phone = v.a.client('android');
+  const check = (approval = proof, other = {}) =>
+    phone.send('vault/visit-brief', {
+      headers: { 'if-match': '"' + approval + '"' },
+      body: { verifyBox: true, previewId: id, ...other },
+    });
+  assert.equal((await check()).status, 409);
+  assert.equal((await v.lookup(id)).destination, 'local');
+  assert.equal(v.writes().length, 0);
+  assert.equal((await v.deliver(saved)).status, 200);
+  const before = v.disk.read();
+  const start = v.p.requests().length;
+  assert.equal((await check(randomUUID())).status, 412);
+  assert.equal((await check(proof, { saveToBox: true })).status, 400);
+  assert.equal(v.p.requests().length, start);
+  const confirmed = await check();
+  assert.equal(confirmed.status, 200, confirmed.body.error);
+  assert.equal(confirmed.body.verifiedBox, true);
+  assert.equal(confirmed.body.markdown, saved.markdown);
+  assert.equal(confirmed.body.pdfBase64, saved.pdfBase64);
+  const reads = v.p.requests().slice(start);
+  assert.ok(reads.every((r) => r.method === 'GET'));
+  for (const { file } of before) {
+    assert.equal(
+      reads.filter(
+        (r) =>
+          r.path.endsWith('/' + file.id + '/content') &&
+          r.query === '?version=' + file.file_version.id,
+      ).length,
+      1,
+    );
+  }
+  v.configure({ corrupt: '.md' });
+  assert.equal((await check()).status, 409);
+  assert.equal((await v.lookup(id)).destination, 'partial');
+  v.configure();
+  v.disk.write(before.slice(1));
+  assert.equal((await check()).status, 409);
+  assert.deepEqual(v.disk.read(), before.slice(1));
+  v.disk.write(before);
+  assert.equal((await check()).body.verifiedBox, true);
+  assert.equal((await v.lookup(id)).destination, 'box');
+  assert.equal(v.writes().length, 2);
+  assert.deepEqual(v.disk.read(), before);
+  assert.ok(
+    v.db
+      .prepare('SELECT attempts FROM box_brief_parts')
+      .all()
+      .every((row) => row.attempts === 1),
+  );
+  assert.equal((await v.p.decide(v.consent, false)).status, 200);
+  const revoked = v.p.requests().length;
+  assert.equal((await check()).status, 403);
+  assert.equal(v.p.requests().length, revoked);
+});
+test('another device can withdraw Box while a comparison is waiting for the first version', async (t) => {
+  const v = await destination(t);
+  const brief = await v.keep();
+  assert.equal((await v.deliver(brief)).status, 200);
+  const [pdf, markdown] = v.disk.read();
+  const first = v.api + 'files/' + pdf.file.id + '/content';
+  const second = v.api + 'files/' + markdown.file.id + '/content';
+  v.raw[first] = { hold: true };
+  v.apply();
+  const phone = v.a.client('ios');
+  const requests = v.p.requests().length;
+  const check = () =>
+    phone.send('vault/visit-brief', {
+      headers: { 'if-match': '"' + brief.delivery.offer.approval + '"' },
+      body: { verifyBox: true, previewId: brief.record.id },
+    });
+  const pending = check();
+  try {
+    await v.untilRequest((r, index) => index >= requests && r.path === first);
+    assert.equal((await check()).status, 409);
+    assert.equal((await v.p.decide(v.consent, false)).status, 200);
+  } finally {
+    v.proceed();
+  }
+  assert.notEqual((await pending).status, 200);
+  assert.ok(
+    v.p
+      .requests()
+      .slice(requests)
+      .every((r) => r.path !== second),
+  );
+  assert.equal(v.writes().length, 2);
+  assert.deepEqual(v.disk.read(), [pdf, markdown]);
+  const existing = await v.lookup(brief.record.id);
+  assert.equal(existing.pdfBase64, brief.pdfBase64);
+  assert.equal(existing.delivery.offer, null);
+  assert.equal(existing.destination, 'partial');
+});
 test('a conflicting name, corrupt response, missing file or replacement version never triggers a rewrite', async (t) => {
   const v = await destination(t),
     saved = await v.keep();
@@ -144,7 +218,7 @@ test('a conflicting name, corrupt response, missing file or replacement version 
   assert.equal(v.writes().length, 1);
   v.configure();
   assert.equal((await v.deliver(saved)).status, 200);
-  matches(v, saved);
+  assertVerifiedPair(v, saved);
   const original = v.disk.read();
   v.disk.write(original.slice(1));
   assert.equal((await v.deliver(saved)).status, 409);
@@ -242,7 +316,7 @@ test('an abrupt personal process exit after the first write recovers the pending
   const retry = await v.deliver(saved);
   assert.equal(retry.status, 200, retry.body.error);
   assert.equal(v.writes().length, 2);
-  matches(v, saved);
+  assertVerifiedPair(v, saved);
 });
 test('the optional generic saved action is issued only once and only after both verifications', async (t) => {
   const v = await destination(t),
@@ -259,6 +333,15 @@ test('the optional generic saved action is issued only once and only after both 
   v.configure();
   assert.equal((await v.deliver(saved)).status, 200);
   assert.equal((await v.deliver(saved)).status, 200);
+  const verify = () =>
+    v.a.web.send('vault/visit-brief', {
+      headers: { 'if-match': '"' + saved.delivery.offer.approval + '"' },
+      body: { verifyBox: true, previewId: saved.record.id },
+    });
+  v.configure({ corrupt: '.md' });
+  assert.equal((await verify()).status, 409);
+  v.configure();
+  assert.equal((await verify()).body.verifiedBox, true);
   assert.equal(sent().length, 1);
   const [event] = sent();
   assert.equal(event.body.event.action, 'resource.saved');
